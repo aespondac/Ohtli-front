@@ -95,7 +95,14 @@ class _RegisterPageState extends State<RegisterPage> {
       );
       TextInput.finishAutofillContext();
       final fullName = '${_firstNameController.text.trim()} ${_lastNameController.text.trim()}'.trim();
-      await credential.user?.updateDisplayName(fullName);
+      // La cuenta ya existe: lo que sigue es de mejor esfuerzo. Si algo falla aquí (red del
+      // teléfono, token aún sin propagar…) no se debe decir «No pudimos crear la cuenta»:
+      // la persona ya puede entrar y el perfil se completa al iniciar sesión (main.dart).
+      try {
+        await credential.user?.updateDisplayName(fullName);
+      } catch (e) {
+        debugPrint('[registro] no se pudo guardar el nombre en Auth: $e');
+      }
 
       final user = credential.user;
       if (user != null) {
@@ -123,6 +130,13 @@ class _RegisterPageState extends State<RegisterPage> {
       );
       widget.onRegisterSuccess();
     } on FirebaseAuthException catch (e) {
+      debugPrint('[registro] error de Auth: ${e.code} ${e.message}');
+      // Si la cuenta sí se creó (falló algo después), se sigue como registro exitoso.
+      final current = FirebaseAuth.instance.currentUser;
+      if (current != null && current.email?.toLowerCase() == email.toLowerCase()) {
+        if (mounted) widget.onRegisterSuccess();
+        return;
+      }
       final message = switch (e.code) {
         'email-already-in-use' => 'Ya hay una cuenta con este correo. Inicia sesión o recupera tu contraseña.',
         'weak-password' || 'password-does-not-meet-requirements' =>
@@ -132,6 +146,12 @@ class _RegisterPageState extends State<RegisterPage> {
       };
       if (mounted) setState(() => _error = message);
     } catch (e) {
+      debugPrint('[registro] error: $e');
+      final current = FirebaseAuth.instance.currentUser;
+      if (current != null && current.email?.toLowerCase() == email.toLowerCase()) {
+        if (mounted) widget.onRegisterSuccess();
+        return;
+      }
       if (mounted) setState(() => _error = friendlyError(e));
     } finally {
       if (mounted) setState(() => _loadingEmail = false);
