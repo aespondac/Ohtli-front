@@ -52,4 +52,33 @@ function bearer(req) {
   return m ? m[1] : null;
 }
 
-module.exports = { isActive, inMaintenance, blocksRequest, bearer, isSuperToken, _reset: () => { cache = { at: 0, value: false }; } };
+/** Cierra las sesiones de todas las cuentas menos la del superusuario (revoca sus tokens de actualización). */
+async function revokeAllSessions(admin) {
+  let revoked = 0;
+  let token;
+  do {
+    const page = await admin.auth().listUsers(1000, token);
+    for (const u of page.users) {
+      if (u.email === SUPER_EMAIL) continue;
+      try {
+        await admin.auth().revokeRefreshTokens(u.uid);
+        revoked++;
+      } catch (e) {
+        console.error('maintenance: revocar', u.uid, e);
+      }
+    }
+    token = page.pageToken;
+  } while (token);
+  return revoked;
+}
+
+/** Instante en que empezó el mantenimiento vigente (ms), o null si no hay. */
+function activationMs(data, now) {
+  if (!isActive(data, now)) return null;
+  const upd = toMillis(data.updatedAt);
+  const start = toMillis(data.startAt);
+  if (data.enabled === true) return upd !== null ? upd : now;
+  return start;
+}
+
+module.exports = { revokeAllSessions, activationMs, isActive, inMaintenance, blocksRequest, bearer, isSuperToken, _reset: () => { cache = { at: 0, value: false }; } };

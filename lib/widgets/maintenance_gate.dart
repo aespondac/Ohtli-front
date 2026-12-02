@@ -85,6 +85,7 @@ class _MaintenanceGateState extends State<MaintenanceGate> {
   Timer? _boundary;
   Timer? _resync;
   Duration _skew = Duration.zero;
+  bool _signingOut = false;
   DateTime get _now => DateTime.now().add(_skew);
   User? _user = FirebaseAuth.instance.currentUser;
   // El superusuario entra por el inicio de sesión normal: mientras no haya sesión se deja
@@ -145,6 +146,16 @@ class _MaintenanceGateState extends State<MaintenanceGate> {
   Widget build(BuildContext context) {
     if (!_loaded) return ColoredBox(color: OhtliColors.cloudDancer);
     if (!_cfg.activeAt(_now) || isSuperUser(_user)) return widget.child;
+    // Con mantenimiento activo no queda ninguna sesión de otra persona: se cierra sola.
+    if (_user != null && !_signingOut) {
+      _signingOut = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        try {
+          await FirebaseAuth.instance.signOut();
+        } catch (_) {}
+        _signingOut = false;
+      });
+    }
     if (_user == null && _adminLogin) {
       return Stack(children: [
         Positioned.fill(child: widget.child),
@@ -210,9 +221,7 @@ class _MaintenanceScreen extends StatelessWidget {
                 style: TextStyle(fontSize: 15, height: 1.45, color: OhtliColors.subtleText),
               ),
               const SizedBox(height: 28),
-              if (signedIn)
-                TextButton(onPressed: () => FirebaseAuth.instance.signOut(), child: const Text('Cerrar sesión'))
-              else
+              if (!signedIn)
                 TextButton(onPressed: onAdmin, child: const Text('Acceso de administrador')),
             ]),
           ),

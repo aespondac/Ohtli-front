@@ -370,3 +370,23 @@ exports.placeFeedbackEmail = onDocumentCreated(
     console.log('[feedback] lugar', event.params.feedbackId, r);
   }
 );
+
+// Mantenimiento: al empezar (manual o por ventana) se cierran las sesiones de todos menos el
+// superusuario, una vez por activación (sessionsRevokedAt). Ver functions/maintenance.js.
+exports.maintenanceTick = onSchedule(
+  { schedule: 'every 1 minutes', region: 'us-central1', memory: '256MiB', timeoutSeconds: 300, maxInstances: 1, retryCount: 0 },
+  async () => {
+    const ref = admin.firestore().collection('app_config').doc('maintenance');
+    const snap = await ref.get();
+    if (!snap.exists) return;
+    const data = snap.data();
+    const now = Date.now();
+    const since = maintenance.activationMs(data, now);
+    if (since === null) return;
+    const done = data.sessionsRevokedAt && data.sessionsRevokedAt.toMillis ? data.sessionsRevokedAt.toMillis() : 0;
+    if (done >= since) return;
+    const n = await maintenance.revokeAllSessions(admin);
+    await ref.set({ sessionsRevokedAt: Timestamp.fromDate(new Date()) }, { merge: true });
+    console.log('[mantenimiento] sesiones cerradas:', n);
+  }
+);

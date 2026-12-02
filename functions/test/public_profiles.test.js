@@ -25,7 +25,7 @@ test('users/{uid} solo lo lee su dueño (o la restauración por correo)', () => 
   const users = block(rules, 'match /users/{userId} {');
   const ownRules = users.split('match /social/graph')[0];
   assert.doesNotMatch(ownRules, /allow read:\s*if true/);
-  assert.match(ownRules, /allow read: if request\.auth != null && \(\s*request\.auth\.uid == userId \|\| sameVerifiedEmailAs\(userId\)/);
+  assert.match(ownRules, /allow read: if \(?request\.auth != null && \(\s*request\.auth\.uid == userId \|\| sameVerifiedEmailAs\(userId\)/);
 });
 
 test('la regla de public_profiles acepta exactamente los campos de la app y del backfill', () => {
