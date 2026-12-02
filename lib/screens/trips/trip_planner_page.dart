@@ -25,6 +25,7 @@ import '../../services/option_trip.dart';
 import '../../services/mood_idea_service.dart';
 import '../../services/place_search.dart';
 import '../../services/trip_intent_service.dart';
+import '../../services/prompt_people.dart';
 import '../../services/friend_options.dart';
 import '../../services/group_trip_service.dart';
 import '../../services/manual_plan.dart';
@@ -39,6 +40,8 @@ import '../../widgets/ohtli_service_icon.dart';
 import '../../widgets/osrm_map_widget.dart';
 import '../../widgets/place_search_field.dart';
 import '../../widgets/prompt_chips.dart';
+import '../../widgets/ohtli_aurora.dart';
+import '../../widgets/address_picker_widget.dart';
 import '../../utils/friendly_errors.dart';
 import '../../widgets/poi_detail_dialog.dart';
 import '../../widgets/photo_credit.dart';
@@ -192,9 +195,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   Timer? _detectTimer;
   int _detectSeq = 0;
   List<String> _liveConflicts = [];
-  List<FriendOption> _detectedFriends = [];
-  bool _detectedSurprise = false;
-  bool _surpriseBlocked = false;
+  // Personas de la descripción: destinataria de la sorpresa y acompañantes
+  PeopleDetection _people = const PeopleDetection();
+  // Acompañantes de una sorpresa: se invitan como en el plan a mano (coautores, sin votación)
+  final Set<String> _surpriseCompanionIds = {};
+  // Detectando etiquetas (aviva la aurora) e inicio/final que no se encontraron en el mapa
+  bool _detecting = false;
+  List<(String, String)> _endpointIssues = [];
   bool _showAllDetail = false;
 
   /// La persona ya movió el presupuesto: el de su perfil ya no lo reemplaza al cargar.
@@ -1419,6 +1426,41 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           'status': 'chosen',
         }, SetOptions(merge: true));
       }
+      // Sorpresa con acompañantes («voy con Ian y es sorpresa para Sarahi»): se invitan como en el
+      // plan a mano; al aceptar se suman como coautores. La destinataria no se invita.
+      final companions = _companions == 'sorpresa'
+          ? [
+              for (final f in _friendOptions ?? const <FriendOption>[])
+                if (_surpriseCompanionIds.contains(f.uid) && f.uid != _surpriseTargetId) f,
+            ]
+          : const <FriendOption>[];
+      if (companions.isNotEmpty) {
+        final groupId = GroupTripService.newId();
+        await GroupTripService.createManual(
+          id: groupId,
+          tripId: trip.id,
+          title: trip.title,
+          travelDate: _selectedTravelDate,
+          invitees: companions,
+        );
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(user.uid)
+            .collection('trips')
+            .doc(trip.id)
+            .set({'groupTripId': groupId}, SetOptions(merge: true));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(
+              companions.length == 1
+                  ? 'Invitamos a ${companions.first.name}: cuando acepte, podrá editar contigo.'
+                  : 'Invitamos a ${companions.length} amigos: quien acepte podrá editar contigo.',
+              style: GoogleFonts.inter(),
+            ),
+            backgroundColor: OhtliColors.stormyTeal,
+          ));
+        }
+      }
 
       if (mounted) {
         setState(() => _isSavingTrip = false);
@@ -1700,6 +1742,14 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               painter: RouteBackgroundPainter(OhtliColors.routeLine),
             ),
           ),
+          // Aurora de «Cuéntanos tu viaje»: se aviva mientras se leen las etiquetas o el plan
+          if (_currentStep == PlannerStep.describe)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: OhtliAurora(active: _intentLoading || _detecting, height: isMobile ? 200 : 280),
+            ),
           SafeArea(
             child: Center(
               child: ConstrainedBox(
@@ -1920,7 +1970,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
   Widget _buildDescribeStep(bool isMobile) {
     final text = _customMoodController.plainText.trim();
-    final hasConflicts = _liveConflicts.isNotEmpty;
+    final hasConflicts = _liveConflicts.isNotEmpty || _endpointIssues.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1953,6 +2003,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             onChanged: (_) => _scheduleDetect(),
           ),
         ),
+        const SizedBox(height: 10),
+        _buildAddChipsBar(),
         if (hasConflicts) ...[
           const SizedBox(height: 14),
           _buildConflictsCard(),
@@ -2051,6 +2103,22 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
           ]),
           const SizedBox(height: 8),
+          for (final (kind, query) in _endpointIssues)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
+                Text('No encontramos «$query» en el mapa.', style: OhtliUi.body(size: 13)),
+                TextButton.icon(
+                  onPressed: () {
+                    final idx = _customMoodController.chips.indexWhere((c) => c.kind == kind);
+                    _addEndpointChip(kind, initialQuery: query, replaceIndex: idx >= 0 ? idx : null);
+                  },
+                  icon: const Icon(Icons.add_location_alt_rounded, size: 16),
+                  label: Text(kind == 'origin' ? 'Elegir el inicio en el mapa' : 'Elegir el final en el mapa'),
+                  style: TextButton.styleFrom(foregroundColor: OhtliColors.accentText),
+                ),
+              ]),
+            ),
           for (final c in _liveConflicts)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -2075,6 +2143,514 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     );
   }
 
+  // ==========================================
+  // Botones para agregar etiquetas y modales
+  // ==========================================
+  Widget _buildAddChipsBar() {
+    Widget btn(IconData icon, String label, VoidCallback onTap) => ActionChip(
+          avatar: Icon(icon, size: 16, color: OhtliColors.accentText),
+          label: Text(label),
+          labelStyle: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.accentText),
+          backgroundColor: OhtliColors.cardBg,
+          side: BorderSide(color: OhtliColors.stormyTeal.withValues(alpha: 0.25)),
+          shape: const StadiumBorder(),
+          visualDensity: VisualDensity.compact,
+          onPressed: _intentLoading ? null : onTap,
+        );
+    // Los botones de lo que ya está en el texto desaparecen; «Lugar» y «Amigos» admiten varios.
+    final has = {for (final c in _customMoodController.chips) c.kind};
+    final limit = has.contains('budget') || has.contains('places_count');
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 250),
+      curve: Curves.easeOut,
+      alignment: Alignment.topLeft,
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: [
+          btn(Icons.place_rounded, 'Lugar', _addPlaceChip),
+          if (!has.contains('origin')) btn(Icons.trip_origin_rounded, 'Inicio', () => _addEndpointChip('origin')),
+          if (!has.contains('destination') && !has.contains('round_trip'))
+            btn(Icons.flag_rounded, 'Final', () => _addEndpointChip('destination')),
+          if (!has.contains('date')) btn(Icons.event_rounded, 'Fecha', _addDateChip),
+          if (!has.contains('schedule')) btn(Icons.schedule_rounded, 'Horario', _addScheduleChip),
+          if (!limit) btn(Icons.payments_outlined, 'Presupuesto', _addBudgetChip),
+          if (!limit) btn(Icons.pin_outlined, 'Nº de lugares', _addPlacesCountChip),
+          if (!has.contains('transport')) btn(Icons.directions_rounded, 'Cómo te mueves', _addTransportChip),
+          btn(Icons.group_add_rounded, 'Amigos', _addFriendsChip),
+          if (!has.contains('surprise')) btn(Icons.card_giftcard_rounded, 'Sorpresa', _addSurpriseChip),
+        ],
+      ),
+    );
+  }
+
+  void _insertPinned(PromptChip chip) {
+    _customMoodController.insertChip(chip);
+    _scheduleDetect();
+  }
+
+  Future<T?> _sheet<T>(String title, Widget Function(BuildContext, StateSetter) body) {
+    return showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: OhtliColors.cloudDancer,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(20, 16, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.8, maxWidth: 640),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(width: 40, height: 4, decoration: BoxDecoration(color: OhtliColors.cardBorder, borderRadius: BorderRadius.circular(2))),
+                ),
+                const SizedBox(height: 14),
+                Text(title, style: OhtliUi.title(size: 20)),
+                const SizedBox(height: 14),
+                Flexible(child: body(ctx, setSheet)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// «+ Lugar»: busca en el catálogo y agrega el lugar como parada obligatoria.
+  Future<void> _addPlaceChip() async {
+    final ctrl = TextEditingController();
+    var results = <PlaceHit>[];
+    var loading = false;
+    Timer? debounce;
+    final picked = await _sheet<PlaceHit>('¿Qué lugar no te quieres perder?', (ctx, setSheet) {
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: 'Museo, parque, restaurante…',
+            prefixIcon: const Icon(Icons.search_rounded),
+            filled: true,
+            fillColor: OhtliColors.cardBg,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide.none),
+          ),
+          onChanged: (v) {
+            debounce?.cancel();
+            debounce = Timer(const Duration(milliseconds: 300), () async {
+              setSheet(() => loading = true);
+              final r = await searchCatalogPlaces(v, near: _selectedOriginCoords);
+              if (ctx.mounted && ctrl.text == v) {
+                setSheet(() {
+                  results = r;
+                  loading = false;
+                });
+              }
+            });
+          },
+        ),
+        const SizedBox(height: 10),
+        if (loading) const LinearProgressIndicator(minHeight: 2, color: OhtliColors.stormyTeal),
+        Flexible(
+          child: ListView(shrinkWrap: true, children: [
+            for (final p in results)
+              ListTile(
+                leading: CircleAvatar(
+                  backgroundImage: NetworkImage(p.photoUrl ??
+                      CdmxPhotos.sized(CdmxPhotos.forCategory(p.category, p.poiId.hashCode), 40, 2)),
+                ),
+                title: Text(p.name, style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
+                subtitle: Text([if (p.alcaldia != null) p.alcaldia!, if (p.category != null) p.category!].join(' · ')),
+                onTap: () => Navigator.of(ctx).pop(p),
+              ),
+            if (!loading && results.isEmpty && ctrl.text.trim().length >= 2)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text('No encontramos ese lugar en el catálogo.', style: OhtliUi.body(size: 13)),
+              ),
+          ]),
+        ),
+      ]);
+    });
+    debounce?.cancel();
+    if (picked == null || !mounted) return;
+    _insertPinned(PromptChip(
+      kind: 'place', text: picked.name, label: picked.name, icon: Icons.place_rounded,
+      photoUrl: picked.photoUrl ?? CdmxPhotos.sized(CdmxPhotos.forCategory(picked.category, picked.poiId.hashCode), 40, 2),
+      poiId: picked.poiId, pinned: true, data: {'poi_id': picked.poiId, 'name': picked.name},
+    ));
+  }
+
+  /// «+ Inicio» / «+ Final»: tus direcciones, Google Places o crear la dirección en el mapa.
+  Future<void> _addEndpointChip(String kind, {String? initialQuery, int? replaceIndex}) async {
+    final isOrigin = kind == 'origin';
+    final ctrl = TextEditingController(text: initialQuery ?? '');
+    final saved = [
+      for (final a in _userSavedAddresses)
+        if (a['lat'] is num && a['lng'] is num)
+          (name: (a['customName'] ?? a['street'] ?? 'Mi dirección').toString(),
+              lat: (a['lat'] as num).toDouble(), lng: (a['lng'] as num).toDouble()),
+    ];
+    final picked = await _sheet<({String name, double lat, double lng})>(
+      isOrigin ? '¿Dónde empiezas?' : '¿Dónde terminas?',
+      (ctx, setSheet) => SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          PlaceSearchField(
+            controller: ctrl,
+            onSelected: (name, lat, lng) => Navigator.of(ctx).pop((name: name, lat: lat, lng: lng)),
+            onCleared: () {},
+          ),
+          if (saved.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            Text('TUS DIRECCIONES', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final a in saved)
+                ActionChip(
+                  avatar: const Icon(Icons.home_rounded, size: 16),
+                  label: Text(a.name),
+                  onPressed: () => Navigator.of(ctx).pop(a),
+                ),
+            ]),
+          ],
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final created = await _createAddressOnMap(isOrigin: isOrigin, suggestedName: ctrl.text.trim());
+              if (created != null && ctx.mounted) Navigator.of(ctx).pop(created);
+            },
+            icon: const Icon(Icons.add_location_alt_rounded),
+            label: const Text('¿No aparece? Créala en el mapa'),
+            style: OutlinedButton.styleFrom(foregroundColor: OhtliColors.accentText, shape: const StadiumBorder()),
+          ),
+        ]),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final chip = PromptChip(
+      kind: kind,
+      text: replaceIndex != null ? _customMoodController.chips[replaceIndex].text : (isOrigin ? 'salgo de ${picked.name}' : 'termino en ${picked.name}'),
+      label: '${isOrigin ? 'Inicio' : 'Final'} · ${picked.name}',
+      icon: isOrigin ? Icons.trip_origin_rounded : Icons.flag_rounded,
+      pinned: true,
+      data: {'name': picked.name, 'lat': picked.lat, 'lng': picked.lng},
+    );
+    if (replaceIndex != null) {
+      // Reemplaza la etiqueta detectada (mismas palabras) por la fija con coordenadas
+      _customMoodController.replaceChip(replaceIndex, chip);
+      setState(() => _endpointIssues.removeWhere((e) => e.$1 == kind));
+      _scheduleDetect();
+    } else {
+      _insertPinned(chip);
+    }
+  }
+
+  /// Modal con el mapa (pin arrastrable) para crear una dirección que Google no encuentra.
+  /// Si la persona le pone nombre, se guarda también en «Tus direcciones».
+  Future<({String name, double lat, double lng})?> _createAddressOnMap({required bool isOrigin, String suggestedName = ''}) async {
+    Map<String, dynamic>? result;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760, maxHeight: 760),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: AddressPickerWidget(
+              initialAddress: suggestedName.isEmpty ? null : {'customName': suggestedName},
+              title: isOrigin ? 'Crear punto de inicio' : 'Crear punto final',
+              saveLabel: 'Usar esta dirección',
+              existingNames: [for (final a in _userSavedAddresses) (a['customName'] ?? '').toString()],
+              onSave: (addr) {
+                result = addr;
+                Navigator.of(ctx).pop();
+              },
+              onCancel: () => Navigator.of(ctx).pop(),
+            ),
+          ),
+        ),
+      ),
+    );
+    final r = result;
+    if (r == null || r['lat'] is! num || r['lng'] is! num) return null;
+    final name = (r['customName']?.toString().trim().isNotEmpty ?? false)
+        ? r['customName'].toString().trim()
+        : [r['street'], r['suburb']].where((x) => (x ?? '').toString().trim().isNotEmpty).join(', ');
+    final user = FirebaseAuth.instance.currentUser;
+    if (user != null && (r['customName']?.toString().trim().isNotEmpty ?? false)) {
+      try {
+        final list = [..._userSavedAddresses, r];
+        await UserPrivateData.save(user.uid, {'addresses': list});
+        if (mounted) setState(() => _userSavedAddresses = list);
+      } catch (e) {
+        debugPrint('[Planner] no se guardó la dirección: $e');
+      }
+    }
+    return (name: name.isEmpty ? 'Punto en el mapa' : name, lat: (r['lat'] as num).toDouble(), lng: (r['lng'] as num).toDouble());
+  }
+
+  static const List<String> _weekdaysLong = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+  static const List<String> _monthsLong = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
+    'septiembre', 'octubre', 'noviembre', 'diciembre'];
+
+  Future<void> _addDateChip() async {
+    final now = DateTime.now();
+    final d = await showDatePicker(
+      context: context,
+      initialDate: _selectedTravelDate.isBefore(now) ? now : _selectedTravelDate,
+      firstDate: DateTime(now.year, now.month, now.day),
+      lastDate: now.add(const Duration(days: 365)),
+      helpText: '¿Qué día vas?',
+    );
+    if (d == null || !mounted) return;
+    _insertPinned(PromptChip(
+      kind: 'date', text: 'el ${_weekdaysLong[d.weekday - 1]} ${d.day} de ${_monthsLong[d.month - 1]}',
+      label: _shortDate(d), icon: Icons.event_rounded, pinned: true,
+      data: {'date': DateTime(d.year, d.month, d.day, 12).toIso8601String()},
+    ));
+  }
+
+  Future<void> _addScheduleChip() async {
+    final picked = await _sheet<(TimeOfDay, TimeOfDay)>('¿En qué horario?', (ctx, setSheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final p in _schedulePresets)
+              ListTile(
+                leading: const Icon(Icons.schedule_rounded),
+                title: Text(p.$1),
+                onTap: () => Navigator.of(ctx).pop((p.$2, p.$3)),
+              ),
+            ListTile(
+              leading: const Icon(Icons.edit_calendar_rounded),
+              title: const Text('Otro horario'),
+              onTap: () async {
+                final a = await showTimePicker(context: ctx, initialTime: const TimeOfDay(hour: 10, minute: 0), helpText: '¿A qué hora empiezas?');
+                if (a == null || !ctx.mounted) return;
+                final b = await showTimePicker(context: ctx, initialTime: _addMinutes(a, 6 * 60), helpText: '¿A qué hora terminas?');
+                if (b == null || !ctx.mounted) return;
+                Navigator.of(ctx).pop((a, b));
+              },
+            ),
+          ],
+        ));
+    if (picked == null || !mounted) return;
+    final (a, b) = picked;
+    _insertPinned(PromptChip(
+      kind: 'schedule', text: 'de ${_fmtTime(a)} a ${_fmtTime(b)}', label: '${_fmtTime(a)} a ${_fmtTime(b)}',
+      icon: Icons.schedule_rounded, pinned: true, warning: b.hour * 60 + b.minute <= a.hour * 60 + a.minute,
+      data: {'start': _fmtTime(a), 'end': _fmtTime(b)},
+    ));
+  }
+
+  Future<void> _addBudgetChip() async {
+    final ctrl = TextEditingController(text: _budgetMxn.toStringAsFixed(0));
+    final value = await _sheet<double>('¿Cuánto quieres gastar por persona?', (ctx, setSheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+              decoration: InputDecoration(prefixText: '\$ ', suffixText: 'MXN', filled: true, fillColor: OhtliColors.cardBg,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none)),
+            ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: OhtliPrimaryButton(
+                label: 'Agregar',
+                icon: Icons.check_rounded,
+                onPressed: () {
+                  final v = double.tryParse(ctrl.text);
+                  if (v != null && v > 0) Navigator.of(ctx).pop(v);
+                },
+              ),
+            ),
+          ],
+        ));
+    if (value == null || !mounted) return;
+    _insertPinned(PromptChip(
+      kind: 'budget', text: 'con \$${value.toStringAsFixed(0)}', label: '\$${value.toStringAsFixed(0)}',
+      icon: Icons.payments_outlined, pinned: true, data: {'budget': value},
+    ));
+  }
+
+  Future<void> _addPlacesCountChip() async {
+    var n = _maxPlaces;
+    final value = await _sheet<int>('¿Cuántos lugares quieres visitar?', (ctx, setSheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              IconButton.filledTonal(onPressed: n > 2 ? () => setSheet(() => n--) : null, icon: const Icon(Icons.remove_rounded)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Text('$n', style: GoogleFonts.outfit(fontSize: 34, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
+              ),
+              IconButton.filledTonal(onPressed: n < 8 ? () => setSheet(() => n++) : null, icon: const Icon(Icons.add_rounded)),
+            ]),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: OhtliPrimaryButton(label: 'Agregar', icon: Icons.check_rounded, onPressed: () => Navigator.of(ctx).pop(n)),
+            ),
+          ],
+        ));
+    if (value == null || !mounted) return;
+    _insertPinned(PromptChip(
+      kind: 'places_count', text: '$value lugares', label: '$value lugares', icon: Icons.place_outlined,
+      pinned: true, data: {'places': value},
+    ));
+  }
+
+  static const Map<String, String> _modePhrases = {
+    'walking': 'a pie', 'bike': 'en bici', 'transit': 'en metro', 'mixto': 'caminando y en transporte público',
+    'taxi': 'en taxi', 'car': 'en auto',
+  };
+
+  Future<void> _addTransportChip() async {
+    final mode = await _sheet<PlannerMode>('¿Cómo te mueves?', (ctx, setSheet) => Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final m in kPlannerModes)
+            OhtliChoiceChip(label: m.label, icon: m.icon, selected: false, onTap: () => Navigator.of(ctx).pop(m)),
+        ]));
+    if (mode == null || !mounted) return;
+    _insertPinned(PromptChip(
+      kind: 'transport', text: _modePhrases[mode.id] ?? mode.label, label: mode.label, icon: mode.icon,
+      pinned: true, data: {'mode': mode.id},
+    ));
+  }
+
+  Widget _friendAvatar(FriendOption f) => CircleAvatar(
+        backgroundImage: f.photoUrl != null ? NetworkImage(f.photoUrl!) : null,
+        child: f.photoUrl == null ? Text(f.initials) : null,
+      );
+
+  Future<void> _addFriendsChip() async {
+    await _loadFriendOptions();
+    if (!mounted) return;
+    final chosen = <String>{};
+    final ok = await _sheet<bool>('¿Con quién vas?', (ctx, setSheet) {
+      final list = _friendOptions ?? const <FriendOption>[];
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        if (list.isEmpty) Text('Aún no tienes amigos en Ohtli.', style: OhtliUi.body(size: 13)),
+        Flexible(
+          child: ListView(shrinkWrap: true, children: [
+            for (final f in list)
+              CheckboxListTile(
+                value: chosen.contains(f.uid),
+                onChanged: (v) => setSheet(() => v == true ? chosen.add(f.uid) : chosen.remove(f.uid)),
+                secondary: _friendAvatar(f),
+                title: Text(f.name),
+                activeColor: OhtliColors.stormyTeal,
+              ),
+          ]),
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerRight,
+          child: OhtliPrimaryButton(label: 'Agregar', icon: Icons.check_rounded, onPressed: chosen.isEmpty ? null : () => Navigator.of(ctx).pop(true)),
+        ),
+      ]);
+    });
+    if (ok != true || !mounted) return;
+    for (final f in (_friendOptions ?? const <FriendOption>[]).where((f) => chosen.contains(f.uid))) {
+      final first = f.name.split(' ').first;
+      _customMoodController.insertChip(PromptChip(
+        kind: 'friend', text: 'con $first', label: first, icon: Icons.person_rounded, photoUrl: f.photoUrl,
+        friendUid: f.uid, pinned: true, data: {'uid': f.uid},
+      ));
+    }
+    _scheduleDetect();
+  }
+
+  /// «+ Sorpresa»: solo para mejores amigos mutuos (los demás aparecen sin poder elegirse).
+  Future<void> _addSurpriseChip() async {
+    await _loadFriendOptions();
+    if (!mounted) return;
+    final f = await _sheet<FriendOption>('¿Para quién es la sorpresa?', (ctx, setSheet) {
+      final list = _friendOptions ?? const <FriendOption>[];
+      return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Solo se puede preparar una sorpresa para un mejor amigo mutuo.', style: OhtliUi.body(size: 13)),
+        const SizedBox(height: 8),
+        Flexible(
+          child: ListView(shrinkWrap: true, children: [
+            for (final f in list)
+              ListTile(
+                enabled: f.isMutualCloseFriend,
+                leading: _friendAvatar(f),
+                title: Text(f.name),
+                subtitle: Text(f.isMutualCloseFriend ? 'Mejor amigo mutuo' : 'No es mejor amigo mutuo'),
+                onTap: () => Navigator.of(ctx).pop(f),
+              ),
+          ]),
+        ),
+      ]);
+    });
+    if (f == null || !mounted) return;
+    final first = f.name.split(' ').first;
+    _insertPinned(PromptChip(
+      kind: 'surprise', text: 'sorpresa para $first', label: 'Sorpresa · $first', icon: Icons.card_giftcard_rounded,
+      photoUrl: f.photoUrl, friendUid: f.uid, pinned: true, data: {'uid': f.uid},
+    ));
+  }
+
+  /// Lo que la persona fijó con botones manda sobre lo que se leyó del texto.
+  void _applyPinnedChips() {
+    for (final c in _customMoodController.chips.where((c) => c.pinned)) {
+      final d = c.data ?? const {};
+      switch (c.kind) {
+        case 'origin':
+          _selectedOriginName = d['name'].toString();
+          _selectedOriginCoords = {'lat': (d['lat'] as num).toDouble(), 'lng': (d['lng'] as num).toDouble()};
+          _originSearchController.text = _selectedOriginName;
+          _prefilled.add('origin');
+        case 'destination':
+          _destinationName = d['name'].toString();
+          _destinationCoords = {'lat': (d['lat'] as num).toDouble(), 'lng': (d['lng'] as num).toDouble()};
+          _destinationSearchController.text = _destinationName;
+          _selectedTopology = 'radio';
+          _openEnds = _selectedOriginCoords != null ? 'ambos' : 'fin';
+          _prefilled.add('destination');
+        case 'place':
+          final id = d['poi_id']?.toString();
+          if (id != null && !_requiredPlaces.any((p) => p.poiId == id)) {
+            _requiredPlaces.add(RequiredPlace(id, d['name']?.toString() ?? c.label));
+          }
+          _dismissedPlaceIds.remove(id);
+        case 'date':
+          final dt = DateTime.tryParse(d['date']?.toString() ?? '');
+          if (dt != null) {
+            _selectedTravelDate = dt;
+            _prefilled.add('travel_date');
+          }
+        case 'schedule':
+          _startTime = _parseHm(d['start']?.toString());
+          _endTime = _parseHm(d['end']?.toString());
+          if (_scheduleSet) _prefilled.add('schedule');
+        case 'budget':
+          _limitBy = 'budget';
+          _budgetMxn = (d['budget'] as num).toDouble();
+          _budgetController.text = _budgetMxn.toStringAsFixed(0);
+          _budgetTouched = true;
+          _prefilled.add('limit');
+        case 'places_count':
+          _limitBy = 'places';
+          _maxPlaces = (d['places'] as num).toInt().clamp(2, 8);
+          _prefilled.add('limit');
+        case 'transport':
+          _selectedTransportMode = d['mode'].toString();
+          _transportModeTouched = true;
+          _prefilled.add('transport_mode');
+      }
+    }
+  }
+
   void _scheduleDetect() {
     setState(() {});
     _detectTimer?.cancel();
@@ -2089,8 +2665,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       setState(() => _liveConflicts = []);
       return;
     }
+    setState(() => _detecting = true);
     final it = await TripIntentService.interpret(plain, near: _selectedOriginCoords, fast: true);
-    if (!mounted || seq != _detectSeq || plain != _customMoodController.plainText) return;
+    if (!mounted) return;
+    if (seq == _detectSeq) setState(() => _detecting = false);
+    if (seq != _detectSeq || plain != _customMoodController.plainText) return;
     _applyDetection(plain, it);
   }
 
@@ -2109,41 +2688,21 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     }
     conflicts.addAll([for (final c in serverConflicts) c.message]);
 
-    // Amigos por nombre (completo o de pila) y la sorpresa
-    final folded = _fold(plain);
-    final friends = <FriendOption>[];
-    for (final f in _friendOptions ?? const <FriendOption>[]) {
-      final full = _fold(f.name.trim());
-      final first = full.split(' ').first;
-      for (final cand in {full, if (first.length >= 3) first}) {
-        if (cand.isEmpty) continue;
-        final m = RegExp('(?<![a-z0-9])${RegExp.escape(cand)}(?![a-z0-9])').firstMatch(folded);
-        if (m != null) {
-          friends.add(f);
-          spans.add((m.start, m.end, (t) => PromptChip(
-                kind: 'friend', text: t, label: f.name.split(' ').first, icon: Icons.person_rounded,
-                photoUrl: f.photoUrl, friendUid: f.uid,
-                warning: _surpriseBlockedFor(f, folded)), 2));
-          break;
-        }
-      }
+    // Amigos por nombre: la destinataria de la sorpresa y los acompañantes (prompt_people.dart)
+    final people = detectPeople(plain, _friendOptions ?? const <FriendOption>[]);
+    for (final mf in people.friends) {
+      final f = mf.friend;
+      spans.add((mf.start, mf.end, (t) => PromptChip(
+            kind: 'friend', text: t, label: f.name.split(' ').first, icon: Icons.person_rounded,
+            photoUrl: f.photoUrl, friendUid: f.uid, warning: people.warnFor(mf)), 2));
     }
-    final surprise = RegExp(r'\b(sorpresa|sorprender(la|lo|le)?)\b').firstMatch(folded);
-    var surpriseBlocked = false;
-    if (surprise != null) {
-      String? problem;
-      if (friends.isEmpty) {
-        problem = '¿Para quién es la sorpresa? Escribe el nombre de tu mejor amigo.';
-      } else if (friends.length > 1) {
-        problem = 'La sorpresa es para una sola persona; menciona solo a tu mejor amigo.';
-      } else if (!friends.first.isMutualCloseFriend) {
-        problem = '${friends.first.name} no es tu mejor amigo mutuo: la sorpresa solo se puede preparar entre mejores amigos.';
-      }
-      surpriseBlocked = problem != null;
-      if (problem != null) conflicts.add(problem);
-      spans.add((surprise.start, surprise.end, (t) => PromptChip(
-            kind: 'surprise', text: t, label: 'Sorpresa', icon: Icons.card_giftcard_rounded, warning: surpriseBlocked), 2));
+    final word = people.surpriseWord;
+    if (word != null) {
+      spans.add((word.$1, word.$2, (t) => PromptChip(
+            kind: 'surprise', text: t, label: 'Sorpresa', icon: Icons.card_giftcard_rounded,
+            warning: !people.surpriseValid), 2));
     }
+    conflicts.addAll(people.conflicts);
 
     // Sin traslapes: gana el más largo; a igual largo, amigos y sorpresa sobre el motor
     spans.sort((a, b) {
@@ -2157,14 +2716,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     _customMoodController.applySpans([for (final k in kept) DetectedSpan(k.$1, k.$2, k.$3)]);
     setState(() {
       _liveConflicts = conflicts;
-      _detectedFriends = friends;
-      _detectedSurprise = surprise != null;
-      _surpriseBlocked = surpriseBlocked;
+      _people = people;
+      final kinds = {for (final c in _customMoodController.chips) if (!c.pinned) c.kind};
+      _endpointIssues = [for (final e in _endpointIssues) if (kinds.contains(e.$1)) e];
     });
   }
-
-  bool _surpriseBlockedFor(FriendOption f, String folded) =>
-      RegExp(r'\b(sorpresa|sorprender(la|lo|le)?)\b').hasMatch(folded) && !f.isMutualCloseFriend;
 
   /// Foto redonda de un lugar: la suya si el catálogo la tiene; si no, una de su tipo de lugar.
   String? _chipPhoto(IntentSpan sp) {
@@ -2248,18 +2804,30 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     }
     await _applyIntent(intent);
     if (!mounted) return;
+    setState(_applyPinnedChips);
+    if (_endpointIssues.isNotEmpty && !ignoreConflicts) {
+      setState(() => _intentLoading = false);
+      return;
+    }
     // Amigos y sorpresa detectados en el texto (una sorpresa no posible se omite)
     setState(() {
-      if (_detectedSurprise && !_surpriseBlocked && _detectedFriends.length == 1) {
+      final people = _people;
+      _surpriseCompanionIds.clear();
+      if (people.surpriseValid) {
+        // Sorpresa: el motor promedia solo organizador y destinataria; los acompañantes se
+        // invitan al crear el viaje como coautores (sin votación) y la destinataria no.
         _companions = 'sorpresa';
-        _surpriseTargetId = _detectedFriends.first.uid;
+        _surpriseTargetId = people.targets.first.uid;
         _invitedIds.clear();
-      } else if (_detectedFriends.isNotEmpty && !_detectedSurprise) {
+        _surpriseCompanionIds.addAll(people.companions.map((f) => f.uid).where((u) => u != _surpriseTargetId));
+      } else if (people.companions.isNotEmpty) {
+        // Sin sorpresa (o una sorpresa no posible que se omitió): viaje con amigos
         _companions = 'amigos';
+        _surpriseTargetId = null;
         _invitedIds
           ..clear()
-          ..addAll(_detectedFriends.map((f) => f.uid));
-      } else if (_detectedSurprise) {
+          ..addAll(people.companions.map((f) => f.uid));
+      } else if (people.isSurprise) {
         _companions = 'solo';
         _surpriseTargetId = null;
       }
@@ -2331,10 +2899,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       _dismissedPlaceIds.clear();
       _placesNotFound = it.placesNotFound;
     });
-    final origin = await _resolveEndpoint(it.origin, _originSearchController);
-    final dest = await _resolveEndpoint(it.destination, _destinationSearchController);
+    final pinnedKinds = {for (final c in _customMoodController.chips) if (c.pinned) c.kind};
+    final origin = pinnedKinds.contains('origin') ? null : await _resolveEndpoint(it.origin, _originSearchController);
+    final dest = pinnedKinds.contains('destination') ? null : await _resolveEndpoint(it.destination, _destinationSearchController);
     if (!mounted) return;
     setState(() {
+      _endpointIssues = [
+        if (origin == null && !pinnedKinds.contains('origin') && (it.origin?.query ?? '').isNotEmpty) ('origin', it.origin!.query!),
+        if (dest == null && !pinnedKinds.contains('destination') && (it.destination?.query ?? '').isNotEmpty)
+          ('destination', it.destination!.query!),
+      ];
       if (origin != null) {
         _selectedOriginName = origin.name;
         _selectedOriginCoords = {'lat': origin.lat, 'lng': origin.lng};

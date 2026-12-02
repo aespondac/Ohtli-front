@@ -40,6 +40,54 @@ class TripIntentService {
   }
 }
 
+/// Lugar del catálogo (botón «+ Lugar»).
+class PlaceHit {
+  final String poiId;
+  final String name;
+  final String? category;
+  final String? photoUrl;
+  final String? alcaldia;
+  final double? lat;
+  final double? lng;
+  const PlaceHit(this.poiId, this.name, {this.category, this.photoUrl, this.alcaldia, this.lat, this.lng});
+}
+
+/// Busca lugares del catálogo por nombre (GET /v1/places-search).
+Future<List<PlaceHit>> searchCatalogPlaces(String q, {Map<String, double>? near}) async {
+  final user = FirebaseAuth.instance.currentUser;
+  if (user == null || q.trim().length < 2) return const [];
+  String? token;
+  try {
+    token = await user.getIdToken();
+  } catch (_) {}
+  if (token == null) return const [];
+  for (final base in ItineraryBlackboardService.apiBases) {
+    try {
+      final uri = Uri.parse('$base/v1/places-search').replace(queryParameters: {
+        'q': q.trim(),
+        if (near != null) 'lat': '${near['lat']}',
+        if (near != null) 'lng': '${near['lng']}',
+      });
+      final res = await http.get(uri, headers: {'Authorization': 'Bearer $token'}).timeout(const Duration(seconds: 8));
+      if (res.statusCode == 200) {
+        final list = (jsonDecode(utf8.decode(res.bodyBytes)) as Map)['places'] as List? ?? const [];
+        return [
+          for (final p in list)
+            if (p is Map && p['poi_id'] != null)
+              PlaceHit(p['poi_id'].toString(), (p['name'] ?? '').toString(),
+                  category: p['category']?.toString(),
+                  photoUrl: (p['photo_url']?.toString().isNotEmpty ?? false) ? p['photo_url'].toString() : null,
+                  alcaldia: p['alcaldia']?.toString(),
+                  lat: ((p['location'] as Map?)?['lat'] as num?)?.toDouble(),
+                  lng: ((p['location'] as Map?)?['lng'] as num?)?.toDouble()),
+        ];
+      }
+      if (res.statusCode >= 400 && res.statusCode < 500) return const [];
+    } catch (_) {}
+  }
+  return const [];
+}
+
 /// Punto de inicio o final leído de la descripción: con coordenadas si es un lugar del catálogo,
 /// o solo el texto ([query]) para buscarlo con Google Places.
 class IntentEndpoint {
