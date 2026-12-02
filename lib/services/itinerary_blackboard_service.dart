@@ -478,6 +478,11 @@ class ItineraryBlackboardService {
       // Con el trazo por calles que calculó el motor, partido por tramo (cada traslado el suyo).
       TripContent(sections: withEngineRoute(sections, optionGeometry(chosenOption))),
     );
+    // Los tramos sin trazo (transporte público) se trazan en segundo plano con su línea.
+    traceStaleLegs(userId, tripId).catchError((Object e) {
+      debugPrint('[Blackboard] no se trazaron los tramos pendientes: $e');
+      return 0;
+    });
 
     // 3. Qué propuso el motor (se guarda aparte: Trip.toMap no lo escribe)
     if (recommended.isNotEmpty) {

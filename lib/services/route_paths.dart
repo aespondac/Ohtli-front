@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../models/trip_model.dart';
 import 'itinerary_blackboard_service.dart';
 import 'trip_branches.dart';
+import 'trip_service.dart';
 
 /// El trazo por calles de cada tramo del viaje. Cada traslado guarda el suyo (`path`) y qué une
 /// (`pathKey`): al aceptar un itinerario se parte el trazo que calculó el motor, y al editar
@@ -70,10 +71,20 @@ List<List<double>> decodePath(String encoded) {
 // Qué une cada tramo
 // ---------------------------------------------------------------------------
 
-/// Perfil de ruteo para el medio del traslado: a pie, en bici o en auto. El transporte público
-/// no tiene perfil (va en línea recta marcada como estimada).
+/// Perfil de ruteo para el medio del traslado: a pie, en bici, en auto o en transporte público
+/// (el motor lo rutea con el GTFS de la CDMX). Sin perfil ('other'), va en línea recta marcada
+/// como estimada. Debe coincidir con route_profile_for del motor: si no, las claves no cuadran
+/// y el editor volvería a trazar lo que escribió el motor.
 String? routeProfileFor(String mode) {
   switch (mode) {
+    case 'metro':
+    case 'metrobus':
+    case 'bus':
+    case 'trolebus':
+    case 'tren_ligero':
+    case 'cablebus':
+    case 'suburbano':
+      return 'transit';
     case 'walking':
     case 'trajinera':
       return 'foot';
@@ -233,9 +244,16 @@ List<TripSection> withEngineRoute(List<TripSection> sections, List<List<double>>
     }
     final bool anyPlaceAfter = sections.skip(i + 1).any((x) => x is PlaceSection);
     final int leg = seen == 0 ? 0 : (anyPlaceAfter ? seen : places.length);
+    final profile = routeProfileFor(s.mode);
+    // El trazo del motor es a pie: en transporte público el tramo se deja sin trazo para que
+    // se rutee con su línea (traceStaleLegs / el editor).
+    if (profile == 'transit') {
+      out.add(s);
+      continue;
+    }
     final from = seen == 0 ? start : stops[seen - 1]!;
     final to = anyPlaceAfter ? stops[seen]! : end;
-    final key = legKey(from, to, routeProfileFor(s.mode));
+    final key = legKey(from, to, profile);
     out.add(s.copyWith(path: encodePath(legs[leg]), pathKey: key, pathEstimated: false));
   }
   return out;
@@ -399,4 +417,30 @@ Future<Map<String, List<String>>> legDirections(List<TripSection> sections) asyn
     if (steps.isNotEmpty) out[t.id] = steps;
   }
   return out;
+}
+
+/// Traza en segundo plano los tramos de un viaje que no tienen trazo o lo tienen viejo (p. ej.
+/// los de transporte público recién aceptados). Escribe en transacción y solo donde el tramo
+/// sigue uniendo lo mismo, para no pisar a quien edite mientras tanto. Devuelve cuántos trazó.
+Future<int> traceStaleLegs(String ownerId, String tripId) async {
+  final service = TripService();
+  final content = await service.getTripContent(ownerId, tripId);
+  if (content == null) return 0;
+  final stale = staleLegs(content.sections);
+  if (stale.isEmpty) return 0;
+  final results = <String, (LegRequest, LegRoute)>{};
+  for (final r in stale.take(20)) {
+    results[r.transferId] = (r, await routeLeg(r));
+  }
+  final me = FirebaseAuth.instance.currentUser;
+  await service.changeTripContent(ownerId, tripId, (sections) {
+    final current = {for (final r in staleLegs(sections)) r.transferId: r.key};
+    return [
+      for (final s in sections)
+        (s is TransferSection && results[s.id] != null && current[s.id] == results[s.id]!.$1.key)
+            ? applyLeg(s, results[s.id]!.$1, results[s.id]!.$2)
+            : s,
+    ];
+  }, editorUid: me?.uid, editorName: me?.displayName);
+  return results.length;
 }

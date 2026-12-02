@@ -32,7 +32,9 @@ void main() {
       expect(routeProfileFor('walking'), 'foot');
       expect(routeProfileFor('bike'), 'bike');
       expect(routeProfileFor('taxi'), 'car');
-      expect(routeProfileFor('metro'), isNull);
+      expect(routeProfileFor('metro'), 'transit');
+      expect(routeProfileFor('metrobus'), 'transit');
+      expect(routeProfileFor('other'), isNull);
     });
 
     test('al aceptar, cada traslado se queda con su pedazo del trazo', () {
@@ -62,6 +64,12 @@ void main() {
       expect(pts('regreso').last, [19.0, -99.0]);
       // Recién aceptado nada está viejo.
       expect(staleLegs(withEngineRoute(sections, geometry)), isEmpty);
+
+      // En metro no se usa el trazo del motor (es a pie): queda pendiente para rutearse.
+      final metro = [for (final s in sections) s.id == 'ab' ? (s as TransferSection).copyWith(mode: 'metro') : s];
+      final routed = withEngineRoute(metro, geometry);
+      expect((routed.firstWhere((s) => s.id == 'ab') as TransferSection).path, isNull);
+      expect(staleLegs(routed).map((r) => (r.transferId, r.profile)), [('ab', 'transit')]);
     });
 
     test('al mover una parada solo se vuelven a trazar sus tramos', () {
