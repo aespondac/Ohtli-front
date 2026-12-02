@@ -25,6 +25,7 @@ import '../../services/option_trip.dart';
 import '../../services/mood_idea_service.dart';
 import '../../services/place_search.dart';
 import '../../services/trip_intent_service.dart';
+import '../../config/admin.dart' show isSuperUser;
 import '../../services/prompt_people.dart';
 import '../../services/friend_options.dart';
 import '../../services/group_trip_service.dart';
@@ -50,6 +51,11 @@ import '../places/places_page.dart';
 import 'trip_viewer_page.dart';
 import 'trip_editor_page.dart';
 import 'group_trip_page.dart';
+
+/// Valor para «Como venga» en las opciones de administrador (quita la opción).
+class _AdminReset {
+  const _AdminReset();
+}
 
 /// Un conflicto de «Cuéntanos tu viaje»: qué pasa y dónde está en el texto (para corregirlo).
 class _PromptConflict {
@@ -217,6 +223,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   bool _wantsDirections = false;
   // Foco de cada menú de etiquetas (Ruta, Cuándo, Plan, Con quién): con él se usa con teclado
   final Map<String, FocusNode> _menuFocus = {};
+  // Grupo «Admin» (solo superusuario): opciones del Agente Evaluador elegidas, por clave del motor
+  final Map<String, dynamic> _adminOptions = {};
   // Primera opción de cada menú: al abrirlo el foco entra ahí (flechas, Enter y Esc dentro del menú)
   final Map<String, FocusNode> _menuFirstItem = {};
   // Botones del Evaluador: zona a la que quiere ir, categorías a evitar y ritmo de visita
@@ -1130,6 +1138,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         zoneName: _zoneName,
         avoidCategories: _avoidCategories.isEmpty ? null : _avoidCategories.toList(),
         stayFactor: _stayFactor,
+        adminOptions: isSuperUser() && _adminOptions.isNotEmpty ? Map.of(_adminOptions) : null,
         dismissedPoiIds: _dismissedPlaceIds.toList(),
         withKids: _withKids ? true : null,
       );
@@ -2137,6 +2146,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             ],
           ),
         ),
+        _buildAdminOptionsRow(),
         if (hasConflicts) ...[
           const SizedBox(height: 14),
           _buildConflictsCard(),
@@ -2402,10 +2412,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       ('Con quién', Icons.groups_rounded, [
         (Icons.group_add_rounded, 'Amigos', _addFriendsChip),
         if (!has.contains('surprise')) (Icons.card_giftcard_rounded, 'Sorpresa', _addSurpriseChip),
-        if (!has.contains('kids'))
-          (Icons.child_care_rounded, 'Niños',
-              () => _placeChip(pinned('kids', 'con niños', 'Van niños', Icons.child_care_rounded), null)),
       ]),
+      // Solo el administrador: todas las opciones, estrategias y herramientas del Agente Evaluador
+      if (isSuperUser())
+        ('Admin', Icons.admin_panel_settings_rounded, [
+          for (final o in _adminOptionSpecs) (o.$1, o.$2, () => _pickAdminOption(o)),
+        ]),
     ];
     final label = GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.accentText);
     return Wrap(
@@ -2998,6 +3010,79 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     'Santa María la Ribera', 'Tlatelolco', 'Xochimilco', 'Tlalpan', 'Del Valle / Narvarte', 'Basílica de Guadalupe',
     'Ciudad Universitaria', 'Azcapotzalco',
   ];
+
+  /// Opciones del Agente Evaluador para el grupo «Admin»: ícono, nombre, clave del motor
+  /// (ItineraryRequest.admin_options) y valores posibles. Deben coincidir con ADMIN_OPTIONS del motor.
+  static const List<(IconData, String, String, List<(String, Object)>)> _adminOptionSpecs = [
+    (Icons.child_care_rounded, 'Niños', 'with_kids', [('Van niños', true), ('Sin niños', false)]),
+    (Icons.radar_rounded, 'Radio de búsqueda', 'radius_km', [('2 km', 2.0), ('4 km', 4.0), ('6 km', 6.0), ('10 km', 10.0), ('15 km', 15.0)]),
+    (Icons.filter_list_rounded, 'Candidatos por afinidad', 'top_k', [('24', 24), ('36', 36), ('60', 60), ('90', 90)]),
+    (Icons.travel_explore_rounded, 'Cosecha del Recolector', 'a2a_harvest', [('Activada', true), ('Desactivada', false)]),
+    (Icons.person_search_rounded, 'Ajuste personal (RF-12)', 'personal_feedback', [('Activado', true), ('Desactivado', false)]),
+    (Icons.psychology_rounded, 'Intención con Gemini', 'intent_llm', [('Gemini y reglas', true), ('Solo reglas', false)]),
+    (Icons.alt_route_rounded, 'Política del Generador', 'policy_arm',
+        [('Estándar', 'estandar'), ('Compacta', 'compacta'), ('Temática', 'tematica'), ('Variada', 'variada')]),
+    (Icons.account_balance_wallet_outlined, 'Estrategia de presupuesto', 'budget_strategy',
+        [('Usar el presupuesto', 'presupuesto'), ('Ahorro', 'ahorro'), ('Libre', 'libre')]),
+    (Icons.fact_check_rounded, 'Correcciones del Evaluador', 'max_corrections', [('Sin revisión', 0), ('1', 1), ('2', 2), ('3', 3)]),
+    (Icons.explore_rounded, 'Mínimo en la zona pedida', 'zone_share_min', [('50 %', 0.5), ('60 %', 0.6), ('80 %', 0.8), ('100 %', 1.0)]),
+  ];
+
+  String _adminLabel(String key, Object value) {
+    final spec = _adminOptionSpecs.firstWhere((o) => o.$3 == key);
+    final choice = spec.$4.where((c) => c.$2 == value).firstOrNull;
+    return '${spec.$2}: ${choice?.$1 ?? value}';
+  }
+
+  /// Elige el valor de una opción de administrador (o la quita).
+  Future<void> _pickAdminOption((IconData, String, String, List<(String, Object)>) spec) async {
+    final (icon, label, key, choices) = spec;
+    final picked = await _sheet<Object>(label, (ctx, setSheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Opción del Agente Evaluador (solo administrador).', style: OhtliUi.body(size: 12.5)),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final (cl, cv) in choices)
+                OhtliChoiceChip(label: cl, icon: icon, selected: _adminOptions[key] == cv, onTap: () => Navigator.of(ctx).pop(cv)),
+              if (_adminOptions.containsKey(key))
+                OhtliChoiceChip(label: 'Como venga', icon: Icons.restart_alt_rounded, selected: false,
+                    onTap: () => Navigator.of(ctx).pop(const _AdminReset())),
+            ]),
+          ],
+        ));
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (picked is _AdminReset) {
+        _adminOptions.remove(key);
+      } else {
+        _adminOptions[key] = picked;
+      }
+    });
+  }
+
+  /// Lo que el administrador fijó, bajo la caja: se quita con su ×.
+  Widget _buildAdminOptionsRow() {
+    if (!isSuperUser() || _adminOptions.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final e in _adminOptions.entries)
+          InputChip(
+            avatar: Icon(Icons.admin_panel_settings_rounded, size: 15, color: OhtliColors.accentText),
+            label: Text(_adminLabel(e.key, e.value)),
+            labelStyle: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: OhtliColors.accentText),
+            backgroundColor: OhtliColors.stormyTeal.withValues(alpha: 0.08),
+            side: BorderSide(color: OhtliColors.stormyTeal.withValues(alpha: 0.3)),
+            shape: const StadiumBorder(),
+            visualDensity: VisualDensity.compact,
+            deleteIcon: const Icon(Icons.close_rounded, size: 14),
+            onDeleted: () => setState(() => _adminOptions.remove(e.key)),
+          ),
+      ]),
+    );
+  }
 
   /// «+ Zona»: a qué zona quieres ir. El recorrido sale de tu inicio y busca los lugares ahí.
   Future<void> _addZoneChip({int? replaceIndex}) async {

@@ -63,6 +63,8 @@ class ItineraryBlackboardService {
     String? zoneName,
     List<String>? avoidCategories,
     double? stayFactor,
+    // Opciones del Agente Evaluador para el superusuario (el motor las ignora para los demás)
+    Map<String, dynamic>? adminOptions,
   }) async {
     final jobId = 'job_${const Uuid().v4()}';
     final nowUtc = DateTime.now().toUtc();
@@ -125,6 +127,7 @@ class ItineraryBlackboardService {
       'zone_name': ?zoneName,
       'avoid_categories': ?avoidCategories,
       'stay_factor': ?stayFactor,
+      'admin_options': ?adminOptions,
       'created_at': nowUtc.toIso8601String(),
     };
 
