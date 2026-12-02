@@ -200,6 +200,31 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   TripIntent? _intent;
   bool _intentLoading = false;
   Set<String> _prefilled = {};
+  // Valores del plan justo después de leer la descripción: lo que cambie después lo definió la
+  // persona a mano. Lo que ni dijo ni tocó queda a criterio de los agentes (defined_fields).
+  Map<String, String>? _intentSnapshot;
+
+  /// Firma de cada dato que los agentes pueden elegir si la persona no lo define.
+  Map<String, String> _planSignature() => {
+        'shape': '$_selectedTopology|$_openEnds',
+        'transport_mode': _selectedTransportMode,
+        'limit': '$_limitBy|$_budgetMxn|$_maxPlaces',
+        'budget_strategy': _budgetStrategy,
+        'travel_date': _selectedTravelDate.toIso8601String().substring(0, 10),
+        'schedule': _scheduleSet ? '${_fmtTime(_startTime!)}-${_fmtTime(_endTime!)}' : '',
+      };
+
+  /// Lo que la persona definió: lo que dijo en su descripción y lo que cambió a mano después.
+  /// Sin descripción (plan con el formulario de siempre) no se manda: todo cuenta como definido.
+  List<String>? _definedFields() {
+    final snap = _intentSnapshot;
+    if (_intent == null || snap == null) return null;
+    final now = _planSignature();
+    return {
+      for (final k in now.keys)
+        if (_prefilled.contains(k) || now[k] != snap[k]) k,
+    }.toList();
+  }
   final List<RequiredPlace> _requiredPlaces = [];
   final Set<String> _dismissedPlaceIds = {};
   List<String> _placesNotFound = [];
@@ -1155,6 +1180,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         adminOptions: isSuperUser() && _adminOptions.isNotEmpty ? Map.of(_adminOptions) : null,
         dismissedPoiIds: _dismissedPlaceIds.toList(),
         withKids: _withKids ? true : null,
+        definedFields: _definedFields(),
       );
 
       _activeJobId = jobId;
@@ -3588,7 +3614,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         _budgetTouched = true;
         filled.add('limit');
       }
-      if (it.budgetStrategy == 'ahorro') _budgetStrategy = 'ahorro';
+      if (it.budgetStrategy == 'ahorro') {
+        _budgetStrategy = 'ahorro';
+        filled.add('budget_strategy');
+      }
       if (it.travelDate != null) {
         _selectedTravelDate = it.travelDate!;
         filled.add('travel_date');
@@ -3603,6 +3632,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         _companions = it.companions!;
         filled.add('companions');
       }
+      if (it.roundTrip != null || it.destination != null) filled.add('shape');
       if (it.roundTrip == true) {
         _selectedTopology = 'anillo';
       } else if (it.destination != null) {
@@ -3641,6 +3671,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       }
       _prefilled = filled;
       _intent = it;
+      _intentSnapshot = _planSignature();
     });
   }
 
@@ -7107,6 +7138,26 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           ),
           const SizedBox(height: 12),
         ],
+        // Lo que el Agente Evaluador decidió por la persona (lo que no definió) y lo que no pudo
+        // resolver: se dice, no se esconde.
+        for (final (key, icon, color) in [
+          ('choices', Icons.auto_fix_high_rounded, OhtliColors.stormyTeal),
+          ('limitations', Icons.info_outline_rounded, OhtliColors.warning),
+        ])
+          for (final t in ((option[key] as List?) ?? const []).take(3))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Padding(padding: const EdgeInsets.only(top: 2), child: Icon(icon, size: 17, color: color)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${t.toString()[0].toUpperCase()}${t.toString().substring(1)}.',
+                    style: GoogleFonts.inter(fontSize: 13, color: textSecondary, height: 1.45),
+                  ),
+                ),
+              ]),
+            ),
         // Por qué la ruta va en ese orden (Recomendador).
         if ((option['route_rationale'] ?? '').toString().trim().isNotEmpty) ...[
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

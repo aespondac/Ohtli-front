@@ -65,6 +65,8 @@ class ItineraryBlackboardService {
     double? stayFactor,
     // Opciones del Agente Evaluador para el superusuario (el motor las ignora para los demás)
     Map<String, dynamic>? adminOptions,
+    // Lo que la persona definió (descripción o a mano); lo demás lo eligen los agentes.
+    List<String>? definedFields,
   }) async {
     final jobId = 'job_${const Uuid().v4()}';
     final nowUtc = DateTime.now().toUtc();
@@ -124,6 +126,7 @@ class ItineraryBlackboardService {
       'dismissed_poi_ids': ?dismissedPoiIds,
       'wants_directions': ?wantsDirections,
       'with_kids': ?withKids,
+      'defined_fields': ?definedFields,
       'zone_name': ?zoneName,
       'avoid_categories': ?avoidCategories,
       'stay_factor': ?stayFactor,
