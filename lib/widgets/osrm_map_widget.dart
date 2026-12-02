@@ -11,6 +11,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../services/route_paths.dart';
+import '../services/trip_transfers.dart';
 import '../theme/colors.dart';
 
 /// Visor cartográfico de rutas de Ohtli.
@@ -29,6 +31,9 @@ class OsrmMapWidget extends StatefulWidget {
   final Map<String, dynamic>? endPoint;
   final List<dynamic>? routeCoordinates; // Array of [lng, lat]
   final List<dynamic>? routeGeometry; // Lista de [lat, lng] o [[lat, lng], ...]
+  /// Tramos con su medio: cada uno se pinta de su color, los transbordos (cambio de medio) se
+  /// marcan y abajo va la leyenda. Si es null se dibuja [routeGeometry] de un solo color.
+  final List<RouteLegDraw>? routeLegs;
   final double height;
   final bool isDark;
   final String? title;
@@ -51,6 +56,7 @@ class OsrmMapWidget extends StatefulWidget {
     this.endPoint,
     this.routeCoordinates,
     this.routeGeometry,
+    this.routeLegs,
     this.height = 320,
     this.isDark = false,
     this.title,
@@ -280,7 +286,46 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
             const bounds = new google.maps.LatLngBounds();
             let hasBounds = false;
 
-            if (cfg.path && cfg.path.length >= 2) {
+            if (cfg.legs && cfg.legs.length > 0) {
+              // Un color por medio; a pie y las rectas sin trazo van punteadas. Donde cambia el
+              // medio de un tramo al siguiente se marca el transbordo.
+              cfg.legs.forEach((leg, i) => {
+                const pts = leg.points.map(pt => {
+                  const ll = { lat: pt[0], lng: pt[1] };
+                  bounds.extend(ll);
+                  hasBounds = true;
+                  return ll;
+                });
+                if (pts.length < 2) return;
+                const casing = new google.maps.Polyline({
+                  path: pts, geodesic: true,
+                  strokeColor: cfg.isDark ? "#0A090C" : "#FFFFFF",
+                  strokeOpacity: leg.dashed ? 0.55 : 0.78, strokeWeight: 7.5, zIndex: 1
+                });
+                casing.setMap(map);
+                state.polylines.push(casing);
+                const line = leg.dashed
+                  ? new google.maps.Polyline({
+                      path: pts, geodesic: true, strokeOpacity: 0, zIndex: 2,
+                      icons: [{ icon: { path: "M 0,-1 0,1", strokeOpacity: 1, strokeColor: leg.color, strokeWeight: 4, scale: 2.5 }, offset: "0", repeat: "11px" }]
+                    })
+                  : new google.maps.Polyline({
+                      path: pts, geodesic: true, strokeColor: leg.color, strokeOpacity: 0.96, strokeWeight: 5, zIndex: 2,
+                      icons: [{ icon: { path: google.maps.SymbolPath.FORWARD_OPEN_ARROW, scale: 2, strokeColor: "#FFFFFF", strokeWeight: 1.6 }, offset: "30px", repeat: "120px" }]
+                    });
+                line.setMap(map);
+                state.polylines.push(line);
+                const prev = i > 0 ? cfg.legs[i - 1] : null;
+                if (prev && prev.mode !== leg.mode) {
+                  const marker = new google.maps.Marker({
+                    position: pts[0], map: map, zIndex: 4,
+                    title: "Transbordo: " + prev.label + " → " + leg.label,
+                    icon: { path: google.maps.SymbolPath.CIRCLE, scale: 5.5, fillColor: "#FFFFFF", fillOpacity: 1, strokeColor: "#1F2A2A", strokeWeight: 2.5 }
+                  });
+                  state.markers.push(marker);
+                }
+              });
+            } else if (cfg.path && cfg.path.length >= 2) {
               const latLngPath = cfg.path.map(pt => {
                 const ll = { lat: pt[0], lng: pt[1] };
                 bounds.extend(ll);
@@ -414,6 +459,76 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
     }
   }
 
+  /// Los tramos para el mapa de Google: puntos, color, punteado (a pie o recta) y nombre del medio.
+  List<Map<String, dynamic>>? _legsConfig() {
+    final legs = widget.routeLegs;
+    if (legs == null || legs.isEmpty) return null;
+    return [
+      for (final l in legs)
+        {
+          'points': l.points,
+          'color': colorHex(transferModeColor(l.mode)),
+          'dashed': l.mode == 'walking' || l.estimated,
+          'mode': l.mode,
+          'label': transferModeOf(l.mode).label,
+        }
+    ];
+  }
+
+  /// Medios distintos del recorrido, en orden de aparición (para la leyenda).
+  List<String> get _legendModes {
+    final seen = <String>[];
+    for (final l in widget.routeLegs ?? const <RouteLegDraw>[]) {
+      if (!seen.contains(l.mode)) seen.add(l.mode);
+    }
+    return seen;
+  }
+
+  Widget _buildLegend() {
+    final fg = widget.isDark ? Colors.white70 : OhtliColors.onyx;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
+      decoration: BoxDecoration(
+        color: widget.isDark ? const Color(0xFF1A1B20) : Colors.white,
+        border: Border(top: BorderSide(color: widget.isDark ? Colors.white12 : OhtliColors.cardBorder)),
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          for (final m in _legendModes)
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Container(
+                width: 18,
+                height: 4,
+                decoration: BoxDecoration(color: transferModeColor(m), borderRadius: BorderRadius.circular(2)),
+              ),
+              const SizedBox(width: 5),
+              Icon(transferModeOf(m).icon, size: 13, color: transferModeColor(m)),
+              const SizedBox(width: 3),
+              Text(m == 'other' ? 'Sin trazo' : transferModeOf(m).label,
+                  style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: fg)),
+            ]),
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFF1F2A2A), width: 2),
+              ),
+            ),
+            const SizedBox(width: 5),
+            Text('Transbordo', style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: fg)),
+          ]),
+        ],
+      ),
+    );
+  }
+
   void _renderGoogleMap() {
     if (!mounted || !_useGoogleMaps) return;
     if (!globalContext.has('renderOhtliRouteMap')) return;
@@ -433,6 +548,7 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
               })
           .toList(),
       'path': _parsedPath,
+      'legs': _legsConfig(),
       'endpoints': _endpoints,
     };
 
@@ -714,6 +830,7 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
             Expanded(
               child: HtmlElementView(viewType: _viewType),
             ),
+            if (_legendModes.isNotEmpty) _buildLegend(),
 
             // Barra inferior compacta con controles fuera del PlatformView para garantizar clics
             if (!widget.compact)

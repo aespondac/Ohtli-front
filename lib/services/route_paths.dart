@@ -344,6 +344,43 @@ List<List<double>>? fullRoute(List<TripSection> sections) {
   return out.length >= 2 ? out : null;
 }
 
+/// Un tramo del recorrido para dibujarlo con el color de su medio.
+class RouteLegDraw {
+  final List<List<double>> points;
+  final String mode;
+  /// Línea recta: no hay trazo guardado (o el guardado es de respaldo).
+  final bool estimated;
+  const RouteLegDraw(this.points, this.mode, {this.estimated = false});
+}
+
+/// Lo mismo que [fullRoute], pero tramo por tramo y con su medio, para pintar cada uno de su
+/// color y marcar los transbordos. Donde dos paradas no tienen traslado entre ellas va una recta
+/// estimada ('other'). Null en los mismos casos que [fullRoute].
+List<RouteLegDraw>? fullRouteLegs(List<TripSection> sections) {
+  if (fullRoute(sections) == null) return null;
+  final out = <RouteLegDraw>[];
+  PlaceSection? last;
+  bool legDrawn = false;
+  for (final s in sections) {
+    if (s is TransferSection) {
+      if (s.path != null) {
+        final pts = decodePath(s.path!);
+        if (pts.length >= 2) out.add(RouteLegDraw(pts, s.mode, estimated: s.pathEstimated));
+        legDrawn = true;
+      }
+    } else if (s is PlaceSection) {
+      final c = _coords(s);
+      if (c == null) continue;
+      if (last != null && !legDrawn) {
+        out.add(RouteLegDraw([[last.lat!, last.lng!], [c.lat, c.lng]], 'other', estimated: true));
+      }
+      last = s;
+      legDrawn = false;
+    }
+  }
+  return out.isEmpty ? null : out;
+}
+
 // ---------------------------------------------------------------------------
 // Ruteo con el motor
 // ---------------------------------------------------------------------------

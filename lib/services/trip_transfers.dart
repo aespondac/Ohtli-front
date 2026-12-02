@@ -35,6 +35,43 @@ const List<TransferMode> kTransferModes = [
   TransferMode('other', 'Otro', '', Icons.alt_route_rounded, 15, 0, 0, 'transit'),
 ];
 
+/// Color de cada medio en el mapa del recorrido (un tramo, un color). A pie y la recta
+/// estimada se dibujan punteadas.
+Color transferModeColor(String mode) {
+  switch (mode) {
+    case 'walking':
+      return const Color(0xFF64748B);
+    case 'metro':
+      return const Color(0xFFE8590C);
+    case 'metrobus':
+      return const Color(0xFFC1121F);
+    case 'bus':
+      return const Color(0xFF7B2CBF);
+    case 'trolebus':
+      return const Color(0xFF2563EB);
+    case 'tren_ligero':
+      return const Color(0xFF0891B2);
+    case 'cablebus':
+      return const Color(0xFF059669);
+    case 'suburbano':
+      return const Color(0xFFB45309);
+    case 'bike':
+      return const Color(0xFF16A34A);
+    case 'scooter':
+      return const Color(0xFF65A30D);
+    case 'taxi':
+      return const Color(0xFFCA8A04);
+    case 'car':
+      return const Color(0xFF2C666E);
+    case 'trajinera':
+      return const Color(0xFFDB2777);
+    default:
+      return const Color(0xFF94A3B8);
+  }
+}
+
+String colorHex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+
 /// Medios de traslado que acepta el planificador con IA (motor: core/mobility.py).
 /// Los tramos cortos el motor los marca a pie aunque el medio elegido sea otro.
 class PlannerMode {

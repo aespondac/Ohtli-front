@@ -199,5 +199,33 @@ void main() {
       expect(route.last, [19.0, -96.0]);
       expect(fullRoute([p('A', 19, -98), p('B', 19, -97)]), isNull);
     });
+
+    test('tramos por medio para el mapa (US-33)', () {
+      final sections = <TripSection>[
+        p('A', 19.0, -98.0),
+        TransferSection(id: 'ab', mode: 'metro', path: encodePath([
+          [19.0, -98.0],
+          [19.05, -97.5],
+          [19.0, -97.0],
+        ])),
+        p('B', 19.0, -97.0),
+        TransferSection(id: 'bc', mode: 'walking', path: encodePath([
+          [19.0, -97.0],
+          [19.0, -96.5],
+        ])),
+        p('C', 19.0, -96.5),
+        p('D', 19.0, -96.0),
+      ];
+      final legs = fullRouteLegs(sections)!;
+      expect(legs.map((l) => l.mode), ['metro', 'walking', 'other']);
+      expect(legs[0].points.length, 3);
+      expect(legs[0].estimated, isFalse);
+      expect(legs[2].estimated, isTrue);
+      expect(legs[2].points, [
+        [19.0, -96.5],
+        [19.0, -96.0],
+      ]);
+      expect(fullRouteLegs([p('A', 19, -98), p('B', 19, -97)]), isNull);
+    });
   });
 }
