@@ -2390,9 +2390,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         if (!has.contains('origin')) (Icons.trip_origin_rounded, 'Inicio', () => _addEndpointChip('origin')),
         if (!has.contains('destination') && !has.contains('round_trip'))
           (Icons.flag_rounded, 'Final', () => _addEndpointChip('destination')),
-        if (!has.contains('round_trip') && !has.contains('destination'))
+        if (!has.contains('round_trip') && !has.contains('open_route') && !has.contains('destination'))
           (Icons.sync_rounded, 'Ida y vuelta',
               () => _placeChip(pinned('round_trip', 'ida y vuelta', 'Ida y vuelta', Icons.sync_rounded), null)),
+        // Abierta: termina donde acabe la última parada (o en el final, si se elige)
+        if (!has.contains('round_trip') && !has.contains('open_route'))
+          (Icons.east_rounded, 'Abierta',
+              () => _placeChip(pinned('open_route', 'sin regresar al inicio', 'Ruta abierta', Icons.east_rounded), null)),
         if (!has.contains('zone')) (Icons.explore_rounded, 'Zona', _addZoneChip),
         if (!has.contains('transport')) (Icons.directions_rounded, 'Medio', _addTransportChip),
       ]),
@@ -3216,7 +3220,15 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           _budgetStrategy = 'ahorro';
         case 'round_trip':
           _selectedTopology = 'anillo';
+        case 'open_route':
+          _selectedTopology = 'radio';
+          if (_destinationCoords == null) _openEnds = 'inicio';
       }
+    }
+    // «Ruta abierta» escrita en el texto (no del menú) también cuenta
+    if (_customMoodController.chips.any((c) => c.kind == 'open_route' && !c.pinned)) {
+      _selectedTopology = 'radio';
+      if (_destinationCoords == null) _openEnds = 'inicio';
     }
     // Evitar, ritmo, niños y ahorro también cuando vienen del texto (no solo de un botón)
     for (final c in _customMoodController.chips.where((c) => !c.pinned)) {
@@ -3462,6 +3474,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             value: v, warning: warning);
       case 'round_trip':
         return PromptChip(kind: 'round_trip', text: text, label: 'Ida y vuelta', icon: Icons.sync_rounded, warning: warning);
+      case 'open_route':
+        return PromptChip(kind: 'open_route', text: text, label: 'Ruta abierta', icon: Icons.east_rounded, warning: warning);
       case 'companions':
         final solo = v?.toString() == 'solo';
         return PromptChip(kind: 'companions', text: text, label: solo ? 'Solo yo' : 'Con amigos',
