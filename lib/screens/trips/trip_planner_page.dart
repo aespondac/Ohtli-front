@@ -3188,6 +3188,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         final mode = kPlannerModes.where((x) => x.id == v?.toString()).firstOrNull;
         return PromptChip(kind: 'transport', text: text, label: mode?.label ?? text, icon: mode?.icon ?? Icons.directions_rounded,
             warning: warning);
+      case 'zone':
+        // Zona a la que quiere ir («al zócalo»): el motor busca ahí aunque el inicio esté lejos
+        return PromptChip(kind: 'zone', text: text, label: 'Zona · ${sp.name ?? text}', icon: Icons.explore_rounded,
+            warning: warning);
       case 'round_trip':
         return PromptChip(kind: 'round_trip', text: text, label: 'Ida y vuelta', icon: Icons.sync_rounded, warning: warning);
       case 'companions':
