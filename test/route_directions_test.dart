@@ -190,6 +190,53 @@ void main() {
     expect(plannedDeparture(null, '10:30', now: now), isNull);
   });
 
+  test('lee la ruta del motor (GTFS de la CDMX): líneas, estaciones, frecuencia y trazo', () {
+    final r = parseEngineRoute({
+      'profile': 'transit',
+      'provider': 'GTFS de la CDMX (2026-02-16)',
+      'transit': [
+        {'system': 'Metro', 'line': 'Metro Línea 2', 'color': '#0071C1', 'headsign': 'Cuatro Caminos', 'from': 'Allende', 'to': 'Hidalgo', 'stops': 2, 'ride_s': 123, 'headway_s': 180},
+        {'system': 'Corredor', 'line': 'Corredor Z1', 'color': '#9B26B6', 'headsign': 'Punto 18', 'from': 'Eje 5 Norte', 'to': 'Punto 18', 'stops': 4, 'ride_s': 400, 'headway_s': 600},
+      ],
+      'routes': [
+        {
+          'distance': 8130.0,
+          'duration': 1680.0,
+          'geometry': {
+            'coordinates': [
+              [-99.1376, 19.4357],
+              [-99.1279, 19.4889],
+            ],
+          },
+        },
+      ],
+      'steps': [
+        {'instruction': 'Camina 100 m hasta Allende (Metro Línea 2)', 'distance_m': 97.6, 'duration_s': 78.1, 'name': 'Allende'},
+        {'instruction': 'Toma el Metro Línea 2 con dirección Cuatro Caminos', 'distance_m': 1256.2, 'duration_s': 213.0, 'name': 'Metro Línea 2'},
+        {'instruction': 'Toma el Corredor Z1', 'distance_m': 3000, 'duration_s': 500, 'name': 'Corredor Z1'},
+        {'instruction': 'Camina 730 m hasta tu destino', 'distance_m': 730.0, 'duration_s': 584.0, 'name': ''},
+        {'instruction': 'Llegaste a tu destino', 'distance_m': 0.0, 'duration_s': 0.0, 'name': ''},
+      ],
+    })!;
+    expect(r.durationText, '28 min');
+    expect(r.distanceText, '8,1 km');
+    expect(r.provider, startsWith('GTFS'));
+    expect(r.path, [
+      [19.4357, -99.1376],
+      [19.4889, -99.1279],
+    ]);
+    expect(r.steps.map((s) => s.mode), ['WALKING', 'TRANSIT', 'TRANSIT', 'WALKING']);
+    final l2 = r.transitSteps.first;
+    expect(l2.lineName, '2');
+    expect(l2.departureStop, 'Allende');
+    expect(l2.arrivalStop, 'Hidalgo');
+    expect(l2.numStops, 2);
+    expect(l2.headwayMins, 3);
+    expect(r.transitSteps[1].lineName, 'Z1');
+    expect(r.summary, 'Metro Línea 2 → Corredor Z1');
+    expect(r.steps.last.distanceText, '730 m');
+  });
+
   test('una respuesta vacía o rara no truena', () {
     expect(parseDirectionsResult({}), isEmpty);
     expect(parseDirectionsResult({'routes': ['x', {'legs': []}]}), isEmpty);

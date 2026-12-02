@@ -997,6 +997,12 @@ class _TripViewerPageState extends State<TripViewerPage> {
     web.window.open('https://www.google.com/maps/dir/?api=1&destination=$dest&travelmode=$travelMode', '_blank');
   }
 
+  /// Ubicación de una parada para pedirle la ruta al motor (null si no tiene).
+  LatLng? _legPoint(PlaceSection p) {
+    final c = _coordsOf(p);
+    return c == null ? null : (lat: c.$1, lng: c.$2);
+  }
+
   /// Bloque de traslado en la lectura: un conector compacto entre paradas.
   Widget _buildTransferViewer(TransferSection t, bool isDark) {
     final mode = transferModeOf(t.mode);
@@ -1070,6 +1076,8 @@ class _TripViewerPageState extends State<TripViewerPage> {
                       toLabel: to.title.trim().isEmpty ? 'Siguiente parada' : to.title.trim(),
                       origin: placeQuery(from),
                       destination: placeQuery(to),
+                      fromPoint: _legPoint(from),
+                      toPoint: _legPoint(to),
                       modeId: t.mode,
                       departure: plannedDeparture(_trip?.travelDate, from.departureTime ?? from.arrivalTime),
                       isDark: isDark,

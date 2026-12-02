@@ -5,6 +5,7 @@ import 'package:web/web.dart' as web;
 import '../services/cdmx_transit.dart';
 import '../services/route_directions.dart';
 import '../services/route_directions_web.dart';
+import '../services/route_paths.dart' show LatLng;
 import '../services/trip_transfers.dart';
 import '../theme/colors.dart';
 
@@ -18,6 +19,8 @@ Future<void> showRouteDirectionsSheet(
   required String origin,
   required String destination,
   required String modeId,
+  LatLng? fromPoint,
+  LatLng? toPoint,
   DateTime? departure,
   bool isDark = false,
   void Function(RouteOption option)? onUseRoute,
@@ -40,6 +43,8 @@ Future<void> showRouteDirectionsSheet(
         origin: origin,
         destination: destination,
         modeId: modeId,
+        fromPoint: fromPoint,
+        toPoint: toPoint,
         departure: departure,
         isDark: isDark,
         scrollController: scroll,
@@ -57,6 +62,9 @@ Future<void> showRouteDirectionsSheet(
 
 class RouteDirectionsView extends StatefulWidget {
   final String fromLabel, toLabel, origin, destination, modeId;
+
+  /// Coordenadas de las paradas: con ellas el motor de Ohtli da la ruta gratis.
+  final LatLng? fromPoint, toPoint;
   final DateTime? departure;
   final bool isDark;
   final ScrollController? scrollController;
@@ -74,6 +82,8 @@ class RouteDirectionsView extends StatefulWidget {
     required this.origin,
     required this.destination,
     required this.modeId,
+    this.fromPoint,
+    this.toPoint,
     this.departure,
     this.isDark = false,
     this.scrollController,
@@ -92,9 +102,17 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
   late Future<DirectionsResult> _future = _load();
   int _selected = 0;
 
+  /// Una ruta gratis del motor y una de Google Maps (si quedan consultas gratis en el mes).
   Future<DirectionsResult> _load() =>
       widget.loader?.call() ??
-      fetchRouteOptions(origin: widget.origin, destination: widget.destination, spec: _spec, departure: widget.departure);
+      fetchRouteChoices(
+        origin: widget.origin,
+        destination: widget.destination,
+        modeId: widget.modeId,
+        from: widget.fromPoint,
+        to: widget.toPoint,
+        departure: widget.departure,
+      );
 
   String get _mapsUrl =>
       googleMapsDirectionsUrl(origin: widget.origin, destination: widget.destination, travelMode: _spec.urlMode);
@@ -149,7 +167,13 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
                         Text(w, style: GoogleFonts.inter(fontSize: 11.5, height: 1.35, color: _sub)),
                     ],
                     const SizedBox(height: 10),
-                    Text('Rutas e indicaciones de Google Maps.', style: GoogleFonts.inter(fontSize: 11, color: _sub)),
+                    if (routes.isNotEmpty)
+                      Text(
+                        _isGoogle(routes[_selected])
+                            ? 'Ruta e indicaciones de Google Maps.'
+                            : 'Ruta de Ohtli con datos de © OpenStreetMap y el GTFS de la CDMX.',
+                        style: GoogleFonts.inter(fontSize: 11, color: _sub),
+                      ),
                   ],
                 ],
               ),
@@ -282,7 +306,11 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
                           ],
                         ),
                       ),
-                      if (selected) const Icon(Icons.check_circle_rounded, color: OhtliColors.stormyTeal, size: 20),
+                      _providerChip(r),
+                      if (selected) ...[
+                        const SizedBox(width: 6),
+                        const Icon(Icons.check_circle_rounded, color: OhtliColors.stormyTeal, size: 20),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 6),
@@ -308,6 +336,20 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
           ),
         ),
       ),
+    );
+  }
+
+  static bool _isGoogle(RouteOption r) => r.provider.startsWith('Google');
+
+  /// De dónde sale la ruta: la gratis de Ohtli (OSM + GTFS) o la de Google Maps.
+  Widget _providerChip(RouteOption r) {
+    final google = _isGoogle(r);
+    final Color c = google ? const Color(0xFF4285F4) : const Color(0xFF2E9E6B);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: c.withValues(alpha: widget.isDark ? 0.25 : 0.12), borderRadius: BorderRadius.circular(8)),
+      child: Text(google ? 'Google Maps' : 'Ohtli · gratis',
+          style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w700, color: widget.isDark ? Colors.white : c)),
     );
   }
 
@@ -411,6 +453,7 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
     final ride = [
       if (n != null && n > 0) n == 1 ? '1 parada' : '$n paradas',
       if (s.durationText.isNotEmpty) s.durationText,
+      if (s.headwayMins != null) 'pasa cada ${s.headwayMins} min',
     ].join(' · ');
     TextStyle station() => GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: _fg);
     return Padding(

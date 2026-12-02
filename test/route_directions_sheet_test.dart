@@ -97,6 +97,33 @@ void main() {
     expect(find.text('Reintentar'), findsOneWidget);
   });
 
+  testWidgets('una ruta gratis de Ohtli y una de Google Maps, cada una con su origen', (tester) async {
+    final engine = parseEngineRoute({
+      'profile': 'transit',
+      'provider': 'GTFS de la CDMX (2026-02-16)',
+      'transit': [
+        {'system': 'Metro', 'line': 'Metro Línea 2', 'color': '#0071C1', 'headsign': 'Cuatro Caminos', 'from': 'Allende', 'to': 'Hidalgo', 'stops': 2, 'ride_s': 123, 'headway_s': 180},
+      ],
+      'routes': [
+        {'distance': 8130.0, 'duration': 1680.0, 'geometry': {'coordinates': []}},
+      ],
+      'steps': [
+        {'instruction': 'Toma el Metro Línea 2', 'distance_m': 1256.2, 'duration_s': 213.0, 'name': 'Metro Línea 2'},
+      ],
+    })!;
+    final google = parseDirectionsResult(sampleTransit()).first;
+    await tester.pumpWidget(host(view(() async => DirectionsResult([engine, google]))));
+    await tester.pumpAndSettle();
+    expect(find.text('Ohtli · gratis'), findsOneWidget);
+    expect(find.text('Google Maps'), findsOneWidget);
+    // La primera (la gratis) va elegida: su atribución es la de OpenStreetMap y el GTFS.
+    final scroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(find.textContaining('OpenStreetMap'), 200, scrollable: scroll);
+    expect(find.textContaining('OpenStreetMap'), findsOneWidget);
+    expect(find.textContaining('pasa cada 3 min'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('si no hubo ruta solo en Metro, lo avisa', (tester) async {
     await tester.pumpWidget(host(view(() async => DirectionsResult(parseDirectionsResult(sampleTransit()), widenedTransit: true))));
     await tester.pumpAndSettle();

@@ -401,6 +401,25 @@ String _meters(num m) => m < 1000 ? '${(m / 10).round() * 10} m' : '${(m / 1000)
 /// Indicaciones de un tramo según el servicio de rutas del motor (steps: true). Vacío si el
 /// medio no tiene ruteo (transporte público) o si el servicio no las da.
 Future<List<String>> legSteps(LatLng from, LatLng to, String profile) async {
+  final data = await engineRouteJson(from, to, profile);
+  if (data == null) return const [];
+  final route = ((data['routes'] as List?) ?? const []).firstOrNull;
+  final raw = (data['steps'] as List?) ?? (route is Map ? route['steps'] as List? : null) ?? const [];
+  final out = <String>[];
+  for (final st in raw) {
+    if (st is! Map) continue;
+    final text = (st['instruction'] ?? '').toString().trim();
+    if (text.isEmpty) continue;
+    final d = (st['distance_m'] ?? st['distance']) as num?;
+    out.add(d != null && d >= 20 ? '$text · ${_meters(d)}' : text);
+  }
+  return out;
+}
+
+/// La ruta completa del motor (`/v1/osrm/route` con `steps: true`): trazo, distancia, tiempo,
+/// indicaciones y, en transporte público, las líneas del GTFS de la CDMX. Null si no responde
+/// o si solo pudo estimar una recta.
+Future<Map<String, dynamic>?> engineRouteJson(LatLng from, LatLng to, String profile) async {
   String? token;
   try {
     token = await FirebaseAuth.instance.currentUser?.getIdToken();
@@ -420,21 +439,12 @@ Future<List<String>> legSteps(LatLng from, LatLng to, String profile) async {
           )
           .timeout(const Duration(seconds: 15));
       if (res.statusCode != 200) continue;
-      final data = jsonDecode(res.body) as Map<String, dynamic>;
-      final route = ((data['routes'] as List?) ?? const []).firstOrNull;
-      final raw = (data['steps'] as List?) ?? (route is Map ? route['steps'] as List? : null) ?? const [];
-      final out = <String>[];
-      for (final st in raw) {
-        if (st is! Map) continue;
-        final text = (st['instruction'] ?? '').toString().trim();
-        if (text.isEmpty) continue;
-        final d = (st['distance_m'] ?? st['distance']) as num?;
-        out.add(d != null && d >= 20 ? '$text · ${_meters(d)}' : text);
-      }
-      return out;
+      final data = jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>;
+      if (data['estimated'] == true) return null;
+      return data;
     } catch (_) {}
   }
-  return const [];
+  return null;
 }
 
 /// Indicaciones de cada traslado que se pueda rutear, por id de traslado.
