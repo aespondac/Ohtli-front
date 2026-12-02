@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../models/trip_model.dart';
 import 'feedback_service.dart';
 import 'option_trip.dart';
+import 'route_paths.dart';
 import 'trip_transfers.dart';
 import 'trip_service.dart';
 
@@ -474,7 +475,8 @@ class ItineraryBlackboardService {
     await _tripService.updateTripContent(
       userId,
       tripId,
-      TripContent(sections: sections),
+      // Con el trazo por calles que calculó el motor, partido por tramo (cada traslado el suyo).
+      TripContent(sections: withEngineRoute(sections, optionGeometry(chosenOption))),
     );
 
     // 3. Qué propuso el motor (se guarda aparte: Trip.toMap no lo escribe)

@@ -600,6 +600,17 @@ class TransferSection extends TripSection {
   /// Rama del grupo por la que va este traslado (ver [SplitSection]). Sin rama, es de todos.
   final String? branchId;
 
+  /// Trazo del tramo por calles, como polilínea codificada (formato de Google, 5 decimales,
+  /// puntos lat/lng). Ver lib/services/route_paths.dart.
+  final String? path;
+
+  /// Qué une el trazo: "lat,lng>lat,lng|perfil". Si cambian las paradas vecinas o el medio,
+  /// deja de coincidir y el tramo se vuelve a trazar.
+  final String? pathKey;
+
+  /// El trazo es una línea recta de respaldo (sin ruteo por calles).
+  final bool pathEstimated;
+
   TransferSection({
     required super.id,
     this.mode = 'walking',
@@ -610,6 +621,9 @@ class TransferSection extends TripSection {
     this.currency = 'MXN',
     this.isEstimated = false,
     this.branchId,
+    this.path,
+    this.pathKey,
+    this.pathEstimated = false,
   }) : super(type: 'transfer');
 
   TransferSection copyWith({
@@ -624,6 +638,10 @@ class TransferSection extends TripSection {
     bool clearDistance = false,
     String? branchId,
     bool clearBranch = false,
+    String? path,
+    String? pathKey,
+    bool? pathEstimated,
+    bool clearPath = false,
   }) {
     return TransferSection(
       id: id,
@@ -635,6 +653,9 @@ class TransferSection extends TripSection {
       currency: currency ?? this.currency,
       isEstimated: isEstimated ?? this.isEstimated,
       branchId: clearBranch ? null : (branchId ?? this.branchId),
+      path: clearPath ? null : (path ?? this.path),
+      pathKey: clearPath ? null : (pathKey ?? this.pathKey),
+      pathEstimated: clearPath ? false : (pathEstimated ?? this.pathEstimated),
     );
   }
 
@@ -649,6 +670,9 @@ class TransferSection extends TripSection {
       currency: data['currency'] ?? 'MXN',
       isEstimated: data['isEstimated'] ?? false,
       branchId: (data['branchId'] as String?)?.isEmpty == true ? null : data['branchId'] as String?,
+      path: (data['path'] as String?)?.isEmpty == true ? null : data['path'] as String?,
+      pathKey: (data['pathKey'] as String?)?.isEmpty == true ? null : data['pathKey'] as String?,
+      pathEstimated: data['pathEstimated'] == true,
     );
   }
 
@@ -665,6 +689,9 @@ class TransferSection extends TripSection {
       'currency': currency,
       'isEstimated': isEstimated,
       if (branchId != null) 'branchId': branchId,
+      if (path != null) 'path': path,
+      if (pathKey != null) 'pathKey': pathKey,
+      if (pathEstimated) 'pathEstimated': true,
     };
   }
 }

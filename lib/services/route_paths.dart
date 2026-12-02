@@ -1,0 +1,338 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:http/http.dart' as http;
+
+import '../models/trip_model.dart';
+import 'itinerary_blackboard_service.dart';
+import 'trip_branches.dart';
+
+/// El trazo por calles de cada tramo del viaje. Cada traslado guarda el suyo (`path`) y qué une
+/// (`pathKey`): al aceptar un itinerario se parte el trazo que calculó el motor, y al editar
+/// se vuelven a trazar solo los tramos cuyas paradas o medio cambiaron.
+
+typedef LatLng = ({double lat, double lng});
+
+// ---------------------------------------------------------------------------
+// Polilínea codificada (formato de Google, 5 decimales)
+// ---------------------------------------------------------------------------
+String encodePath(List<List<double>> points) {
+  final out = StringBuffer();
+  int lastLat = 0, lastLng = 0;
+  // Con aritmética y no con operadores de bits: en la web los bits van en 32 sin signo.
+  void put(int v) {
+    var n = v < 0 ? -2 * v - 1 : 2 * v;
+    while (n >= 32) {
+      out.writeCharCode(32 + n % 32 + 63);
+      n = n ~/ 32;
+    }
+    out.writeCharCode(n + 63);
+  }
+
+  for (final p in points) {
+    final lat = (p[0] * 1e5).round();
+    final lng = (p[1] * 1e5).round();
+    put(lat - lastLat);
+    put(lng - lastLng);
+    lastLat = lat;
+    lastLng = lng;
+  }
+  return out.toString();
+}
+
+List<List<double>> decodePath(String encoded) {
+  final out = <List<double>>[];
+  int i = 0, lat = 0, lng = 0;
+  int next() {
+    int result = 0, factor = 1, b;
+    do {
+      b = encoded.codeUnitAt(i++) - 63;
+      result += (b % 32) * factor;
+      factor *= 32;
+    } while (b >= 32 && i < encoded.length);
+    return result.isOdd ? -((result + 1) ~/ 2) : result ~/ 2;
+  }
+
+  try {
+    while (i < encoded.length) {
+      lat += next();
+      lng += next();
+      out.add([lat / 1e5, lng / 1e5]);
+    }
+  } catch (_) {
+    // Un trazo dañado no debe tumbar el mapa: se usa lo que se alcanzó a leer.
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Qué une cada tramo
+// ---------------------------------------------------------------------------
+
+/// Perfil de ruteo para el medio del traslado: a pie, en bici o en auto. El transporte público
+/// no tiene perfil (va en línea recta marcada como estimada).
+String? routeProfileFor(String mode) {
+  switch (mode) {
+    case 'walking':
+    case 'trajinera':
+      return 'foot';
+    case 'bike':
+    case 'scooter':
+      return 'bike';
+    case 'taxi':
+    case 'car':
+      return 'car';
+    default:
+      return null;
+  }
+}
+
+String legKey(LatLng from, LatLng to, String? profile) =>
+    '${from.lat.toStringAsFixed(5)},${from.lng.toStringAsFixed(5)}>${to.lat.toStringAsFixed(5)},${to.lng.toStringAsFixed(5)}|${profile ?? 'recta'}';
+
+/// Los extremos guardados en una clave (para la salida y el regreso, que no son paradas).
+(LatLng, LatLng)? legEnds(String? key) {
+  if (key == null) return null;
+  final m = RegExp(r'^(-?[\d.]+),(-?[\d.]+)>(-?[\d.]+),(-?[\d.]+)\|').firstMatch(key);
+  if (m == null) return null;
+  double d(int g) => double.parse(m.group(g)!);
+  return ((lat: d(1), lng: d(2)), (lat: d(3), lng: d(4)));
+}
+
+LatLng? _coords(PlaceSection? p) => (p?.lat != null && p?.lng != null) ? (lat: p!.lat!, lng: p.lng!) : null;
+
+/// Un tramo por trazar.
+class LegRequest {
+  final String transferId;
+  final LatLng from;
+  final LatLng to;
+  final String? profile;
+  final String key;
+  const LegRequest(this.transferId, this.from, this.to, this.profile, this.key);
+}
+
+/// Los tramos cuyo trazo ya no corresponde (o nunca se trazó): sus paradas vecinas o su medio
+/// cambiaron. La salida y el regreso conservan su punto de partida y de llegada guardados.
+List<LegRequest> staleLegs(List<TripSection> sections) {
+  final out = <LegRequest>[];
+  for (int i = 0; i < sections.length; i++) {
+    final t = sections[i];
+    if (t is! TransferSection) continue;
+    final (prev, next) = transferEnds(sections, i);
+    final stored = legEnds(t.pathKey);
+    final from = _coords(prev) ?? stored?.$1;
+    final to = _coords(next) ?? stored?.$2;
+    if (from == null || to == null) continue;
+    final profile = routeProfileFor(t.mode);
+    final key = legKey(from, to, profile);
+    if (key != t.pathKey) out.add(LegRequest(t.id, from, to, profile, key));
+  }
+  return out;
+}
+
+/// Un tramo trazado.
+class LegRoute {
+  final List<List<double>> points;
+  final double? km;
+  final int? mins;
+
+  /// Línea recta de respaldo (sin ruteo por calles).
+  final bool estimated;
+  const LegRoute(this.points, {this.km, this.mins, this.estimated = false});
+
+  factory LegRoute.straight(LatLng a, LatLng b) => LegRoute([
+        [a.lat, a.lng],
+        [b.lat, b.lng],
+      ], estimated: true);
+}
+
+/// Pone el trazo en el traslado. Si los minutos y km los había calculado Ohtli, se cambian por
+/// los de la ruta; si los escribió la persona, se respetan.
+TransferSection applyLeg(TransferSection t, LegRequest req, LegRoute route) {
+  final useRoute = t.isEstimated && !route.estimated;
+  return t.copyWith(
+    path: encodePath(route.points),
+    pathKey: req.key,
+    pathEstimated: route.estimated,
+    durationMins: useRoute ? route.mins : null,
+    distanceKm: useRoute ? route.km : null,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Al aceptar: partir el trazo del motor por tramos
+// ---------------------------------------------------------------------------
+
+double _d2(List<double> p, LatLng q) {
+  final dy = p[0] - q.lat, dx = (p[1] - q.lng) * math.cos(q.lat * math.pi / 180);
+  return dx * dx + dy * dy;
+}
+
+/// Parte un trazo continuo (salida → paradas → llegada) en un tramo por cada hueco: antes de
+/// la primera parada, entre paradas y después de la última. Cada corte es el punto del trazo
+/// más cercano a la parada, siempre hacia adelante.
+List<List<List<double>>> splitRouteAtStops(List<List<double>> geometry, List<LatLng> stops) {
+  if (geometry.length < 2) return const [];
+  final cuts = <int>[0];
+  int from = 0;
+  for (final s in stops) {
+    int best = from;
+    double bestD = double.infinity;
+    for (int i = from; i < geometry.length; i++) {
+      final d = _d2(geometry[i], s);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    cuts.add(best);
+    from = best;
+  }
+  cuts.add(geometry.length - 1);
+  final last = geometry.length - 1;
+  return [
+    for (int k = 0; k + 1 < cuts.length; k++)
+      geometry.sublist(math.min(cuts[k], last - 1), math.min(geometry.length, math.max(cuts[k] + 1, cuts[k + 1]) + 1)),
+  ];
+}
+
+/// Lee el trazo de una opción del motor como puntos [lat, lng].
+List<List<double>> optionGeometry(Map option) {
+  final raw = (option['osm_route_geometry'] as List?) ??
+      (option['osm_route'] is Map ? (option['osm_route']['coordinates'] as List?) : null) ??
+      const [];
+  final out = <List<double>>[];
+  for (final pt in raw) {
+    if (pt is List && pt.length >= 2 && pt[0] is num && pt[1] is num) {
+      final a = (pt[0] as num).toDouble(), b = (pt[1] as num).toDouble();
+      // El motor da [lat, lng]; por si llega GeoJSON ([lng, lat]) en la CDMX (lat > 0, lng < 0).
+      out.add(a < 0 && b > 0 ? [b, a] : [a, b]);
+    }
+  }
+  return out;
+}
+
+/// Al aceptar un itinerario: cada traslado se queda con su pedazo del trazo del motor.
+List<TripSection> withEngineRoute(List<TripSection> sections, List<List<double>> geometry) {
+  final places = sections.whereType<PlaceSection>().toList();
+  final stops = [for (final p in places) _coords(p)];
+  if (geometry.length < 2 || stops.any((c) => c == null)) return sections;
+  final legs = splitRouteAtStops(geometry, stops.cast<LatLng>());
+  if (legs.length != places.length + 1) return sections;
+  final start = (lat: geometry.first[0], lng: geometry.first[1]);
+  final end = (lat: geometry.last[0], lng: geometry.last[1]);
+  final out = <TripSection>[];
+  int seen = 0;
+  for (int i = 0; i < sections.length; i++) {
+    final s = sections[i];
+    if (s is PlaceSection) seen++;
+    if (s is! TransferSection) {
+      out.add(s);
+      continue;
+    }
+    final bool anyPlaceAfter = sections.skip(i + 1).any((x) => x is PlaceSection);
+    final int leg = seen == 0 ? 0 : (anyPlaceAfter ? seen : places.length);
+    final from = seen == 0 ? start : stops[seen - 1]!;
+    final to = anyPlaceAfter ? stops[seen]! : end;
+    final key = legKey(from, to, routeProfileFor(s.mode));
+    out.add(s.copyWith(path: encodePath(legs[leg]), pathKey: key, pathEstimated: false));
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Para dibujar
+// ---------------------------------------------------------------------------
+
+/// El trazo del traslado que une [fromId] con [toId], si lo hay.
+List<List<double>>? pathBetween(List<TripSection> sections, String fromId, String toId) {
+  for (int i = 0; i < sections.length; i++) {
+    final t = sections[i];
+    if (t is! TransferSection || t.path == null) continue;
+    final (prev, next) = transferEnds(sections, i);
+    if (prev?.id == fromId && next?.id == toId) return decodePath(t.path!);
+  }
+  return null;
+}
+
+/// El recorrido completo sin ramas, de la salida a la llegada: el trazo guardado de cada tramo
+/// o una línea recta donde no lo hay. Null si ningún tramo tiene trazo (se dibuja como antes).
+List<List<double>>? fullRoute(List<TripSection> sections) {
+  if (hasBranches(sections) || !sections.any((s) => s is TransferSection && s.path != null)) return null;
+  final out = <List<double>>[];
+  void add(List<List<double>> pts) {
+    for (final p in pts) {
+      if (out.isNotEmpty && out.last[0] == p[0] && out.last[1] == p[1]) continue;
+      out.add(p);
+    }
+  }
+
+  PlaceSection? last;
+  bool legDrawn = false;
+  for (int i = 0; i < sections.length; i++) {
+    final s = sections[i];
+    if (s is TransferSection) {
+      if (s.path != null) {
+        add(decodePath(s.path!));
+        legDrawn = true;
+      }
+    } else if (s is PlaceSection) {
+      final c = _coords(s);
+      if (c == null) continue;
+      if (last != null && !legDrawn) add([[last.lat!, last.lng!], [c.lat, c.lng]]);
+      if (out.isEmpty) add([[c.lat, c.lng]]);
+      last = s;
+      legDrawn = false;
+    }
+  }
+  return out.length >= 2 ? out : null;
+}
+
+// ---------------------------------------------------------------------------
+// Ruteo con el motor
+// ---------------------------------------------------------------------------
+
+/// Traza un tramo con el servicio de rutas del motor (/v1/osrm/route). Sin perfil (transporte
+/// público) o si el servicio no responde, devuelve la línea recta marcada como estimada.
+Future<LegRoute> routeLeg(LegRequest req) async {
+  if (req.profile == null) return LegRoute.straight(req.from, req.to);
+  String? token;
+  try {
+    token = await FirebaseAuth.instance.currentUser?.getIdToken();
+  } catch (_) {}
+  for (final base in ItineraryBlackboardService.apiBases) {
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$base/v1/osrm/route'),
+            headers: {'Content-Type': 'application/json', 'Authorization': ?(token == null ? null : 'Bearer $token')},
+            body: jsonEncode({
+              'origin': {'lat': req.from.lat, 'lng': req.from.lng},
+              'destination': {'lat': req.to.lat, 'lng': req.to.lng},
+              'profile': req.profile,
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode != 200) continue;
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final route = ((data['routes'] as List?) ?? const []).firstOrNull;
+      if (route is! Map) continue;
+      final geo = route['geometry'];
+      final coords = geo is Map ? (geo['coordinates'] as List?) : null;
+      final pts = <List<double>>[
+        for (final c in coords ?? const [])
+          if (c is List && c.length >= 2) [(c[1] as num).toDouble(), (c[0] as num).toDouble()],
+      ];
+      if (pts.length < 2) continue;
+      final estimated = data['estimated'] == true;
+      return LegRoute(
+        pts,
+        km: double.parse((((route['distance'] as num?)?.toDouble() ?? 0) / 1000).toStringAsFixed(2)),
+        mins: (((route['duration'] as num?)?.toDouble() ?? 0) / 60).round().clamp(1, 1 << 20),
+        estimated: estimated,
+      );
+    } catch (_) {}
+  }
+  return LegRoute.straight(req.from, req.to);
+}

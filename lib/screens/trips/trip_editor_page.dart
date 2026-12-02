@@ -38,6 +38,7 @@ import 'widgets/proposal_block.dart';
 import 'widgets/trip_branch_ui.dart';
 import 'trip_sample.dart' show TripSample, kSampleMyUid, kSampleMyName;
 import '../../services/trip_branches.dart';
+import '../../services/route_paths.dart';
 import '../../widgets/transfer_mode_picker.dart';
 import '../../theme/cdmx_photos.dart';
 import '../../config/editorial.dart';
@@ -94,6 +95,9 @@ class _TripEditorPageState extends State<TripEditorPage> {
   bool _isPublishing = false;
   
   Timer? _debounceTimer;
+  // Trazo por calles: se vuelve a trazar con calma, después de que se deja de editar.
+  Timer? _routeTimer;
+  bool _routing = false;
 
   // --- Edición en vivo: el dueño y los coautores editan a la vez ---
   // Lo último sincronizado con la nube (la "base" del merge a 3 vías): lo que este editor
@@ -332,6 +336,7 @@ class _TripEditorPageState extends State<TripEditorPage> {
   void dispose() {
     _maybeInviteToLabs();
     _debounceTimer?.cancel();
+    _routeTimer?.cancel();
     _stopLive();
     for (final s in _voteSubs.values) {
       s.cancel();
@@ -1099,6 +1104,45 @@ class _TripEditorPageState extends State<TripEditorPage> {
     if (_applyingRemote) return;
     _saveToLocalCache();
     _recordUndoStep();
+    _scheduleRouteRefresh();
+  }
+
+  void _scheduleRouteRefresh() {
+    _routeTimer?.cancel();
+    _routeTimer = Timer(const Duration(seconds: 3), _refreshRoutes);
+  }
+
+  /// Vuelve a trazar por calles los tramos cuyas paradas vecinas o medio cambiaron (al mover,
+  /// agregar o quitar una parada, cambiar su ubicación o el medio del traslado). Los demás
+  /// conservan su trazo. Solo se aplica donde el tramo sigue uniendo lo mismo que se trazó.
+  Future<void> _refreshRoutes() async {
+    if (!mounted || _routing || _applyingRemote || _isNotes) return;
+    final stale = staleLegs(_sections);
+    if (stale.isEmpty) return;
+    _routing = true;
+    try {
+      final results = <String, (LegRequest, LegRoute)>{};
+      for (final req in stale.take(12)) {
+        results[req.transferId] = (req, await routeLeg(req));
+        if (!mounted) return;
+      }
+      if (!mounted || _applyingRemote) return;
+      final current = {for (final r in staleLegs(_sections)) r.transferId: r.key};
+      bool changed = false;
+      setState(() {
+        for (int i = 0; i < _sections.length; i++) {
+          final t = _sections[i];
+          if (t is! TransferSection) continue;
+          final hit = results[t.id];
+          if (hit == null || current[t.id] != hit.$1.key) continue;
+          _sections[i] = applyLeg(t, hit.$1, hit.$2);
+          changed = true;
+        }
+        if (changed) _onDataChanged();
+      });
+    } finally {
+      _routing = false;
+    }
   }
 
   // ---------------------------------------------------------------------------

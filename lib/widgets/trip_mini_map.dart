@@ -38,7 +38,10 @@ class MiniMapSegment {
   final int to;
   final Color? color;
 
-  const MiniMapSegment(this.from, this.to, {this.color});
+  /// Trazo por calles del tramo ([lat, lng]); sin él, línea recta entre las dos paradas.
+  final List<List<double>>? path;
+
+  const MiniMapSegment(this.from, this.to, {this.color, this.path});
 }
 
 /// Mapa estático con teselas de OpenStreetMap, la ruta punteada y las paradas numeradas.
@@ -182,6 +185,11 @@ class TripMiniMap extends StatelessWidget {
       }
 
       final points = [for (final s in stops) toView(_world(s.lat, s.lng, zoom))];
+      // Los tramos con trazo por calles se proyectan igual que las paradas.
+      final paths = [
+        for (final seg in segments ?? const <MiniMapSegment>[])
+          seg.path == null || seg.path!.length < 2 ? null : [for (final pt in seg.path!) toView(_world(pt[0], pt[1], zoom))],
+      ];
 
       return ClipRect(
         child: Stack(
@@ -193,7 +201,7 @@ class TripMiniMap extends StatelessWidget {
               child: ColoredBox(color: (isDark ? Colors.black : Colors.white).withValues(alpha: isDark ? 0.18 : 0.22)),
             ),
             Positioned.fill(
-              child: CustomPaint(painter: _RoutePainter(points: points, stops: stops, isDark: isDark, segments: segments)),
+              child: CustomPaint(painter: _RoutePainter(points: points, stops: stops, isDark: isDark, segments: segments, paths: paths)),
             ),
             for (final e in ends)
               Builder(builder: (_) {
@@ -232,7 +240,10 @@ class _RoutePainter extends CustomPainter {
   final bool isDark;
   final List<MiniMapSegment>? segments;
 
-  _RoutePainter({required this.points, required this.stops, required this.isDark, this.segments});
+  /// Trazo proyectado de cada tramo de [segments] (null = línea recta).
+  final List<List<Offset>?> paths;
+
+  _RoutePainter({required this.points, required this.stops, required this.isDark, this.segments, this.paths = const []});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -246,25 +257,37 @@ class _RoutePainter extends CustomPainter {
 
     final tramos = segments ??
         [for (int i = 0; i + 1 < points.length; i++) MiniMapSegment(i, i + 1)];
-    for (final seg in tramos) {
+    const dash = 7.0, gap = 5.0;
+    for (final (j, seg) in tramos.indexed) {
       if (seg.from < 0 || seg.to < 0 || seg.from >= points.length || seg.to >= points.length) continue;
       final line = Paint()
         ..color = seg.color ?? teal
         ..strokeWidth = 3
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke;
-      final a = points[seg.from];
-      final b = points[seg.to];
-      final d = b - a;
-      final len = d.distance;
-      if (len < 1) continue;
-      final dir = d / len;
-      const dash = 7.0, gap = 5.0;
-      for (double t = 0; t < len; t += dash + gap) {
-        final p1 = a + dir * t;
-        final p2 = a + dir * math.min(t + dash, len);
-        canvas.drawLine(p1, p2, halo);
-        canvas.drawLine(p1, p2, line);
+      // Por calles si el tramo tiene trazo; si no, recto entre las dos paradas. Los guiones
+      // siguen de un pedazo al otro para que la línea punteada se vea pareja.
+      final pts = (j < paths.length ? paths[j] : null) ?? [points[seg.from], points[seg.to]];
+      double phase = 0;
+      for (int i = 0; i + 1 < pts.length; i++) {
+        final a = pts[i];
+        final d = pts[i + 1] - a;
+        final len = d.distance;
+        if (len < 0.01) continue;
+        final dir = d / len;
+        double t = 0;
+        while (t < len) {
+          final inDash = phase < dash;
+          final step = math.min(len - t, inDash ? dash - phase : dash + gap - phase);
+          if (inDash) {
+            final p1 = a + dir * t;
+            final p2 = a + dir * (t + step);
+            canvas.drawLine(p1, p2, halo);
+            canvas.drawLine(p1, p2, line);
+          }
+          t += step;
+          phase = (phase + step) % (dash + gap);
+        }
       }
     }
 
@@ -301,5 +324,5 @@ class _RoutePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RoutePainter old) =>
-      old.points != points || old.isDark != isDark || old.stops != stops || old.segments != segments;
+      old.points != points || old.isDark != isDark || old.stops != stops || old.segments != segments || old.paths != paths;
 }

@@ -60,6 +60,7 @@ import '../../widgets/ohtli_ui.dart';
 import 'widgets/proposal_block.dart';
 import 'widgets/trip_branch_ui.dart';
 import '../../services/trip_branches.dart';
+import '../../services/route_paths.dart';
 
 class TripViewerPage extends StatefulWidget {
   final Trip? trip;
@@ -5806,12 +5807,16 @@ class _TripViewerPageState extends State<TripViewerPage> {
     final ends = _routeEnds;
 
     List<MiniMapSegment>? segments;
-    if (bv.active) {
+    // Con ramas o con trazo por calles guardado: un tramo por cada par de paradas que se unen.
+    final bool hasPaths = _sections.any((s) => s is TransferSection && s.path != null);
+    if (bv.active || hasPaths) {
       final pos = {for (int k = 0; k < withCoords.length; k++) withCoords[k].id: k};
       segments = [
         for (final p in withCoords)
           for (final f in bv.layout.from[p.id] ?? const <String>[])
-            if (pos[f] != null) MiniMapSegment(pos[f]!, pos[p.id]!, color: laneColor(p.id) ?? laneColor(f)),
+            if (pos[f] != null)
+              MiniMapSegment(pos[f]!, pos[p.id]!,
+                  color: bv.active ? (laneColor(p.id) ?? laneColor(f)) : null, path: pathBetween(_sections, f, p.id)),
       ];
     }
     return Material(
@@ -6028,6 +6033,8 @@ class _TripViewerPageState extends State<TripViewerPage> {
                     .toList(),
                 startPoint: ends.start?.toPoint(),
                 endPoint: ends.end?.toPoint(),
+                // El trazo por calles guardado de cada tramo (o recto donde falta).
+                routeGeometry: fullRoute(_sections),
                 height: math.min(620, size.height * 0.68),
                 isDark: isDark,
               ),
