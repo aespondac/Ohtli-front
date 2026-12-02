@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:web/web.dart' as web;
 
+import '../services/cdmx_transit.dart';
 import '../services/route_directions.dart';
 import '../services/route_directions_web.dart';
 import '../services/trip_transfers.dart';
@@ -332,37 +333,157 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
     return Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 2, runSpacing: 4, children: items);
   }
 
-  Widget _linePill(RouteStep s) {
-    final bg = _hex(s.lineColor) ?? OhtliColors.stormyTeal;
-    final fg = _hex(s.lineTextColor) ?? (bg.computeLuminance() > 0.5 ? Colors.black : Colors.white);
+  /// Insignia de la línea al estilo de la señalética de Movilidad Integrada: cuadro del color
+  /// oficial de la línea con su número (y el ícono del sistema para distinguir Metro de Metrobús).
+  Widget _linePill(RouteStep s) => _lineBadge(cdmxLineStyle(s));
+
+  Widget _lineBadge(TransitLineStyle st, {bool large = false}) {
+    final ink = Color(st.textColor);
+    final double size = large ? 30 : 22;
+    return Semantics(
+      label: st.longLabel,
+      child: Container(
+        constraints: BoxConstraints(minWidth: size, minHeight: size),
+        padding: EdgeInsets.symmetric(horizontal: large ? 6 : 4),
+        decoration: BoxDecoration(color: Color(st.color), borderRadius: BorderRadius.circular(large ? 7 : 5)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(_systemIcon(st), size: large ? 14 : 11, color: ink),
+            const SizedBox(width: 2),
+            Text(st.badgeText,
+                style: GoogleFonts.inter(fontSize: large ? 15 : 12, fontWeight: FontWeight.w900, height: 1, color: ink)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Estación en el trazo: círculo blanco con el borde del color de la línea; en un
+  /// transbordo, el borde lleva los colores de las dos líneas.
+  Widget _stationNode(Color line, {Color? transfer}) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(7)),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(_vehicleIcon(s.vehicleType), size: 13, color: fg),
-          const SizedBox(width: 3),
-          Text(s.lineName ?? s.lineLongName ?? s.vehicleName ?? '', style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w800, color: fg)),
-        ],
+      width: 20,
+      height: 20,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: line,
+        gradient: transfer == null
+            ? null
+            : SweepGradient(colors: [line, line, transfer, transfer], stops: const [0, 0.5, 0.5, 1]),
+      ),
+      alignment: Alignment.center,
+      child: Container(
+        width: 10,
+        height: 10,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: widget.isDark ? const Color(0xFF17171A) : Colors.white),
       ),
     );
   }
 
   /// El paso a paso de la ruta elegida.
   List<Widget> _steps(RouteOption r) {
+    final transfers = transferAfter(r.steps);
     return [
       Text('Paso a paso', style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w800, letterSpacing: 0.4, color: _sub)),
       const SizedBox(height: 8),
-      for (int i = 0; i < r.steps.length; i++) _step(r.steps[i], last: i == r.steps.length - 1),
+      for (int i = 0; i < r.steps.length; i++)
+        r.steps[i].isTransit
+            ? _transitStep(r.steps[i], last: i == r.steps.length - 1, transferTo: transfers[i])
+            : _step(r.steps[i], last: i == r.steps.length - 1),
     ];
   }
 
+  /// Un tramo en transporte: estación de subida, la línea (insignia, sentido, paradas) y la
+  /// estación de bajada sobre una franja del color de la línea; si ahí se cambia, el transbordo.
+  Widget _transitStep(RouteStep s, {required bool last, RouteStep? transferTo}) {
+    final st = cdmxLineStyle(s);
+    final line = Color(st.color);
+    final TransitLineStyle? next = transferTo == null ? null : cdmxLineStyle(transferTo);
+    final n = s.numStops;
+    final ride = [
+      if (n != null && n > 0) n == 1 ? '1 parada' : '$n paradas',
+      if (s.durationText.isNotEmpty) s.durationText,
+    ].join(' · ');
+    TextStyle station() => GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: _fg);
+    return Padding(
+      padding: EdgeInsets.only(bottom: last ? 0 : 14),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: 30,
+              child: Column(
+                children: [
+                  const SizedBox(height: 1),
+                  _stationNode(line),
+                  Expanded(child: Container(width: 6, color: line)),
+                  _stationNode(line, transfer: next == null ? null : Color(next.color)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: Text(s.departureStop ?? 'Estación de subida', style: station())),
+                      if (s.departureTime != null) Text('sale ${s.departureTime}', style: GoogleFonts.inter(fontSize: 12, color: _sub)),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      _lineBadge(st, large: true),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(st.longLabel, style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: _fg)),
+                            if ((s.headsign ?? '').isNotEmpty)
+                              Text('Dirección ${s.headsign}', style: GoogleFonts.inter(fontSize: 12.5, color: _sub)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (ride.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(ride, style: GoogleFonts.inter(fontSize: 12, color: _sub)),
+                    ),
+                  const SizedBox(height: 10),
+                  Text(s.arrivalStop ?? 'Estación de bajada', style: station()),
+                  if (next != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Row(
+                        children: [
+                          Icon(Icons.swap_horiz_rounded, size: 16, color: _sub),
+                          const SizedBox(width: 4),
+                          Text('Transbordo a ', style: GoogleFonts.inter(fontSize: 12, color: _sub)),
+                          _lineBadge(next),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _step(RouteStep s, {required bool last}) {
-    final Color tint = s.isTransit ? (_hex(s.lineColor) ?? OhtliColors.stormyTeal) : _sub;
-    final title = s.isTransit ? s.transitSentence : (s.instruction.isEmpty ? _modeLabel(s.mode) : s.instruction);
-    final meta = [if (s.durationText.isNotEmpty) s.durationText, if (s.distanceText.isNotEmpty) s.distanceText, if (s.departureTime != null) 'sale ${s.departureTime}']
-        .join(' · ');
+    final Color tint = _sub;
+    final title = s.instruction.isEmpty ? _modeLabel(s.mode) : s.instruction;
+    final meta = [if (s.durationText.isNotEmpty) s.durationText, if (s.distanceText.isNotEmpty) s.distanceText].join(' · ');
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -374,16 +495,15 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
                 Container(
                   width: 28,
                   height: 28,
-                  decoration: BoxDecoration(color: tint.withValues(alpha: s.isTransit ? 1 : 0.15), shape: BoxShape.circle),
-                  child: Icon(s.isTransit ? _vehicleIcon(s.vehicleType) : _modeIcon(s.mode),
-                      size: 15, color: s.isTransit ? (_hex(s.lineTextColor) ?? Colors.white) : _fg),
+                  decoration: BoxDecoration(color: tint.withValues(alpha: 0.15), shape: BoxShape.circle),
+                  child: Icon(_modeIcon(s.mode), size: 15, color: _fg),
                 ),
                 if (!last)
                   Expanded(
                     child: Container(
-                      width: s.isTransit ? 4 : 2,
+                      width: 2,
                       margin: const EdgeInsets.symmetric(vertical: 2),
-                      color: tint.withValues(alpha: s.isTransit ? 0.9 : 0.35),
+                      color: tint.withValues(alpha: 0.35),
                     ),
                   ),
               ],
@@ -445,13 +565,16 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
     );
   }
 
-  static Color? _hex(String? s) {
-    if (s == null) return null;
-    final h = s.replaceAll('#', '');
-    if (h.length != 6) return null;
-    final v = int.tryParse(h, radix: 16);
-    return v == null ? null : Color(0xFF000000 | v);
-  }
+  IconData _systemIcon(TransitLineStyle st) => switch (st.system?.id) {
+        'metro' => Icons.subway_rounded,
+        'metrobus' => Icons.directions_bus_filled_rounded,
+        'tren_ligero' => Icons.tram_rounded,
+        'trolebus' => Icons.electric_bolt_rounded,
+        'cablebus' => Icons.cable_rounded,
+        'suburbano' || 'interurbano' => Icons.train_rounded,
+        'rtp' || 'concesionado' || 'pumabus' => Icons.directions_bus_rounded,
+        _ => Icons.directions_transit_rounded,
+      };
 
   static IconData _modeIcon(String mode) => switch (mode) {
         'DRIVING' => Icons.directions_car_rounded,
@@ -466,13 +589,4 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
         _ => 'Camina',
       };
 
-  static IconData _vehicleIcon(String? type) => switch (type) {
-        'SUBWAY' || 'METRO_RAIL' => Icons.subway_rounded,
-        'BUS' || 'INTERCITY_BUS' || 'TROLLEYBUS' || 'SHARE_TAXI' => Icons.directions_bus_rounded,
-        'TRAM' || 'MONORAIL' || 'RAIL' => Icons.tram_rounded,
-        'HEAVY_RAIL' || 'COMMUTER_TRAIN' || 'HIGH_SPEED_TRAIN' || 'LONG_DISTANCE_TRAIN' => Icons.train_rounded,
-        'GONDOLA_LIFT' || 'CABLE_CAR' || 'FUNICULAR' => Icons.cable_rounded,
-        'FERRY' => Icons.directions_boat_rounded,
-        _ => Icons.directions_transit_rounded,
-      };
 }

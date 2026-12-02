@@ -82,6 +82,9 @@ class RouteStep {
   final int? numStops;
   final String? departureTime;
 
+  /// Quién opera la línea según Google ("Sistema de Transporte Colectivo Metro", "Metrobús"…).
+  final String? agencyName;
+
   /// Indicaciones finas dentro de un tramo a pie o en auto ("Gira a la derecha en…").
   final List<String> details;
 
@@ -102,6 +105,7 @@ class RouteStep {
     this.headsign,
     this.numStops,
     this.departureTime,
+    this.agencyName,
     this.details = const [],
   });
 
@@ -217,6 +221,7 @@ RouteStep _parseStep(Map<String, dynamic> s) {
     headsign: _str(transit?['headsign']),
     numStops: (transit?['num_stops'] as num?)?.toInt(),
     departureTime: _str(_text(transit?['departure_time'])),
+    agencyName: _str(((line?['agencies'] as List?)?.whereType<Map>().firstOrNull)?['name']),
     details: details,
   );
 }

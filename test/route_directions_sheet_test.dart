@@ -37,10 +37,19 @@ void main() {
     await tester.tap(find.text('31 min'));
     await tester.pumpAndSettle();
     // El paso a paso queda debajo de las rutas: se desplaza hasta él.
-    await tester.scrollUntilVisible(find.textContaining('Toma Metro 2 dirección Tasqueña'), 200, scrollable: find.byType(Scrollable).first);
-    expect(find.textContaining('Toma Metro 2 dirección Tasqueña'), findsOneWidget);
-    await tester.scrollUntilVisible(find.textContaining('baja en Insurgentes (5 paradas)'), 200, scrollable: find.byType(Scrollable).first);
-    expect(find.textContaining('baja en Insurgentes (5 paradas)'), findsOneWidget);
+    final scroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(find.text('Metro Línea 2'), 200, scrollable: scroll);
+    expect(find.text('Metro Línea 2'), findsOneWidget);
+    expect(find.text('Dirección Tasqueña'), findsOneWidget);
+    expect(find.text('1 parada · 7 min'), findsOneWidget);
+    // Se baja en Pino Suárez y ahí se cambia a la Línea 1.
+    await tester.scrollUntilVisible(find.text('Transbordo a '), 200, scrollable: scroll);
+    expect(find.text('Transbordo a '), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Metro Línea 1'), 200, scrollable: scroll);
+    expect(find.text('Dirección Observatorio'), findsOneWidget);
+    expect(find.text('5 paradas · 15 min'), findsOneWidget);
+    expect(find.text('Insurgentes'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.tap(find.text('Usar esta ruta'));
     expect(used?.durationMins, 31);
     expect(tester.takeException(), isNull);
