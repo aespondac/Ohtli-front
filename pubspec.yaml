@@ -87,6 +87,11 @@ flutter:
     # Inter y Outfit recortadas a caracteres latinos (woff2): google_fonts las toma de aquí
     # en lugar de descargar los TTF completos (~320 KB cada uno) de fonts.gstatic.com.
     - assets/google_fonts/
+    # Señalética de Movilidad Integrada (SEMOVI, Manual de integración gráfica y visual 2024):
+    # logotipos, identificadores de línea y pictogramas de estación. Ver tool/mi_signage/.
+    - assets/mi/sistemas/
+    - assets/mi/lineas/
+    - assets/mi/estaciones/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

@@ -3,11 +3,10 @@ import 'dart:math' as math;
 import 'route_directions.dart';
 
 /// Sistemas de transporte público de la CDMX y los colores oficiales de sus líneas, para
-/// mostrar las rutas al estilo de la señalética de Movilidad Integrada (cuadro del color de la
-/// línea con su número).
+/// mostrar las rutas con la señalética de Movilidad Integrada (ver mi_signage.dart: logotipos,
+/// identificadores de línea y pictogramas de estación del manual de SEMOVI).
 ///
-/// Los colores vienen del GTFS abierto de la CDMX (routes.txt, `route_color`). Los logotipos y
-/// los pictogramas de estación oficiales no se usan: son de SEMOVI / STC y piden autorización.
+/// Los colores vienen del GTFS abierto de la CDMX (routes.txt, `route_color`).
 
 class TransitSystem {
   final String id;

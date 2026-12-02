@@ -20,6 +20,9 @@ RouteDirectionsView view(Future<DirectionsResult> Function() loader, {String mod
       onUseRoute: onUse,
     );
 
+Finder asset(String name) =>
+    find.byWidgetPredicate((w) => w is Image && w.image is AssetImage && (w.image as AssetImage).assetName == name);
+
 void main() {
   GoogleFonts.config.allowRuntimeFetching = false;
 
@@ -40,6 +43,10 @@ void main() {
     final scroll = find.byType(Scrollable).first;
     await tester.scrollUntilVisible(find.text('Metro Línea 2'), 200, scrollable: scroll);
     expect(find.text('Metro Línea 2'), findsOneWidget);
+    // Señalética de Movilidad Integrada: logotipo del Metro, identificador de la línea y el
+    // pictograma de la estación (Zócalo, con el nombre que manda Google).
+    expect(asset('assets/mi/lineas/metro_2.png'), findsWidgets);
+    expect(asset('assets/mi/estaciones/metro_2_zocalo.png'), findsOneWidget);
     expect(find.text('Dirección Tasqueña'), findsOneWidget);
     expect(find.text('1 parada · 7 min'), findsOneWidget);
     // Se baja en Pino Suárez y ahí se cambia a la Línea 1.
@@ -49,6 +56,10 @@ void main() {
     expect(find.text('Dirección Observatorio'), findsOneWidget);
     expect(find.text('5 paradas · 15 min'), findsOneWidget);
     expect(find.text('Insurgentes'), findsOneWidget);
+    expect(asset('assets/mi/sistemas/metro.png'), findsWidgets);
+    expect(asset('assets/mi/lineas/metro_1.png'), findsWidgets);
+    expect(asset('assets/mi/estaciones/metro_1_insurgentes.png'), findsOneWidget);
+    expect(find.textContaining('Movilidad Integrada (SEMOVI)'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('Usar esta ruta'));
     expect(used?.durationMins, 31);

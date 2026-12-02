@@ -3,11 +3,13 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:web/web.dart' as web;
 
 import '../services/cdmx_transit.dart';
+import '../services/mi_signage.dart';
 import '../services/route_directions.dart';
 import '../services/route_directions_web.dart';
 import '../services/route_paths.dart' show LatLng;
 import '../services/trip_transfers.dart';
 import '../theme/colors.dart';
+import 'mi_line_badge.dart';
 
 /// Hoja "Cómo llegar" de un traslado: las rutas que convienen según el modo (Google Maps),
 /// el paso a paso de la elegida y el enlace para revisarla en Google Maps. En el editor,
@@ -169,9 +171,13 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
                     const SizedBox(height: 10),
                     if (routes.isNotEmpty)
                       Text(
-                        _isGoogle(routes[_selected])
-                            ? 'Ruta e indicaciones de Google Maps.'
-                            : 'Ruta de Ohtli con datos de © OpenStreetMap y el GTFS de la CDMX.',
+                        [
+                          _isGoogle(routes[_selected])
+                              ? 'Ruta e indicaciones de Google Maps.'
+                              : 'Ruta de Ohtli con datos de © OpenStreetMap y el GTFS de la CDMX.',
+                          if (routes[_selected].transitSteps.any((s) => isMiLine(cdmxLineStyle(s))))
+                            'Logotipos y pictogramas de Movilidad Integrada (SEMOVI).',
+                        ].join(' '),
                         style: GoogleFonts.inter(fontSize: 11, color: _sub),
                       ),
                   ],
@@ -375,41 +381,21 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
     return Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 2, runSpacing: 4, children: items);
   }
 
-  /// Insignia de la línea al estilo de la señalética de Movilidad Integrada: cuadro del color
-  /// oficial de la línea con su número (y el ícono del sistema para distinguir Metro de Metrobús).
+  /// Insignia de la línea como en la señalética de Movilidad Integrada: logotipo del organismo
+  /// e identificador de la línea.
   Widget _linePill(RouteStep s) => _lineBadge(cdmxLineStyle(s));
 
-  Widget _lineBadge(TransitLineStyle st, {bool large = false}) {
-    final ink = Color(st.textColor);
-    final double size = large ? 30 : 22;
-    return Semantics(
-      label: st.longLabel,
-      child: Container(
-        constraints: BoxConstraints(minWidth: size, minHeight: size),
-        padding: EdgeInsets.symmetric(horizontal: large ? 6 : 4),
-        decoration: BoxDecoration(color: Color(st.color), borderRadius: BorderRadius.circular(large ? 7 : 5)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (st.system == null) ...[
-              Icon(Icons.directions_transit_rounded, size: large ? 14 : 11, color: ink),
-              const SizedBox(width: 2),
-            ],
-            if (st.prefix.isNotEmpty) ...[
-              Text(st.prefix, style: GoogleFonts.inter(fontSize: large ? 10.5 : 8.5, fontWeight: FontWeight.w800, height: 1, color: ink)),
-              const SizedBox(width: 2),
-            ],
-            Text(st.badgeText,
-                style: GoogleFonts.inter(fontSize: large ? 15 : 12, fontWeight: FontWeight.w900, height: 1, color: ink)),
-          ],
-        ),
-      ),
-    );
+  Widget _lineBadge(TransitLineStyle st, {bool large = false}) => MiLineBadge(st, large: large);
+
+  /// Estación en el trazo: su pictograma oficial de Movilidad Integrada (que ya lleva los
+  /// colores de las líneas con que hace transbordo) o, si no lo hay, un círculo del color de la
+  /// línea; en un transbordo, el borde lleva los colores de las dos líneas.
+  Widget _stationMark(TransitLineStyle st, String? station, {Color? transfer}) {
+    final icon = miStationIcon(st.system, st.line, station);
+    if (icon == null) return _stationNode(Color(st.color), transfer: transfer);
+    return Image.asset(icon, width: 30, height: 30, filterQuality: FilterQuality.medium, semanticLabel: station);
   }
 
-  /// Estación en el trazo: círculo blanco con el borde del color de la línea; en un
-  /// transbordo, el borde lleva los colores de las dos líneas.
   Widget _stationNode(Color line, {Color? transfer}) {
     return Container(
       width: 20,
@@ -467,9 +453,9 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
               child: Column(
                 children: [
                   const SizedBox(height: 1),
-                  _stationNode(line),
+                  _stationMark(st, s.departureStop),
                   Expanded(child: Container(width: 6, color: line)),
-                  _stationNode(line, transfer: next == null ? null : Color(next.color)),
+                  _stationMark(st, s.arrivalStop, transfer: next == null ? null : Color(next.color)),
                 ],
               ),
             ),
