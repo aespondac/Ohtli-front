@@ -88,6 +88,9 @@ class RouteStep {
   /// Indicaciones finas dentro de un tramo a pie o en auto ("Gira a la derecha en…").
   final List<String> details;
 
+  /// Cada cuánto pasa el transporte (minutos), si se sabe (GTFS del motor).
+  final int? headwayMins;
+
   const RouteStep({
     required this.mode,
     required this.instruction,
@@ -107,6 +110,7 @@ class RouteStep {
     this.departureTime,
     this.agencyName,
     this.details = const [],
+    this.headwayMins,
   });
 
   bool get isTransit => mode == 'TRANSIT';
@@ -145,6 +149,12 @@ class RouteOption {
   final List<RouteStep> steps;
   final List<String> warnings;
 
+  /// Trazo de la ruta ([lat, lng]) para dibujarla en un mapa.
+  final List<List<double>> path;
+
+  /// Quién la calculó (p. ej. "GTFS de la CDMX" o "Google Maps").
+  final String provider;
+
   const RouteOption({
     required this.summary,
     required this.durationText,
@@ -155,6 +165,8 @@ class RouteOption {
     this.arrivalTime,
     this.steps = const [],
     this.warnings = const [],
+    this.path = const [],
+    this.provider = '',
   });
 
   List<RouteStep> get transitSteps => [for (final s in steps) if (s.isTransit) s];
@@ -255,10 +267,101 @@ List<RouteOption> parseDirectionsResult(Map<String, dynamic> json) {
       arrivalTime: _str(_text(legs.last['arrival_time'])),
       steps: steps,
       warnings: [for (final w in (r['warnings'] as List? ?? const [])) if (w is String && w.trim().isNotEmpty) w.trim()],
+      path: _latLngList(r['overview_path']),
+      provider: 'Google Maps',
     ));
   }
   out.sort((a, b) => a.durationSecs.compareTo(b.durationSecs));
   return out;
+}
+
+/// Puntos [lat, lng] de una lista que puede venir como {lat, lng} (Maps JS) o [lat, lng].
+List<List<double>> _latLngList(Object? raw) => [
+      for (final p in (raw as List? ?? const []))
+        if (p is Map && p['lat'] is num && p['lng'] is num)
+          [(p['lat'] as num).toDouble(), (p['lng'] as num).toDouble()]
+        else if (p is List && p.length >= 2 && p[0] is num && p[1] is num)
+          [(p[0] as num).toDouble(), (p[1] as num).toDouble()],
+    ];
+
+String _minsText(num secs) {
+  final m = (secs / 60).round().clamp(1, 1 << 20);
+  return m < 60 ? '$m min' : '${m ~/ 60} h${m % 60 == 0 ? '' : ' ${m % 60} min'}';
+}
+
+String _metersText(num meters) =>
+    meters < 1000 ? '${((meters / 10).round() * 10).clamp(10, 990)} m' : '${(meters / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
+
+/// Lee la ruta del motor de Ohtli (`/v1/osrm/route` con `steps: true`): OSRM por calles a pie,
+/// en bici o en auto, y el ruteador del GTFS de la CDMX en transporte público (con sus líneas,
+/// estaciones, frecuencia y colores). El motor da una sola ruta.
+RouteOption? parseEngineRoute(Map<String, dynamic> json) {
+  final route = ((json['routes'] as List?) ?? const []).whereType<Map>().firstOrNull;
+  if (route == null) return null;
+  final profile = (json['profile'] ?? '').toString();
+  final walkMode = switch (profile) { 'bike' => 'BICYCLING', 'car' => 'DRIVING', _ => 'WALKING' };
+  final transit = [for (final t in (json['transit'] as List? ?? const [])) if (t is Map) t];
+  var next = 0;
+  final steps = <RouteStep>[];
+  for (final raw in (json['steps'] as List? ?? const [])) {
+    if (raw is! Map) continue;
+    final text = (raw['instruction'] ?? '').toString().trim();
+    final meters = (raw['distance_m'] as num?) ?? 0;
+    final secs = (raw['duration_s'] as num?) ?? 0;
+    final name = (raw['name'] ?? '').toString();
+    // Los tramos en transporte llevan el nombre de su línea ("Metro Línea 2").
+    if (next < transit.length && name.isNotEmpty && name == transit[next]['line']) {
+      final t = transit[next++];
+      final ride = (t['ride_s'] as num?) ?? secs;
+      final headway = (t['headway_s'] as num?);
+      final lineLabel = (t['line'] ?? '').toString();
+      final short = RegExp(r'(?:L[ií]nea\s+)?([0-9A-Z]{1,4}(?:-[A-Z0-9]+)?)\s*$').firstMatch(lineLabel)?.group(1);
+      steps.add(RouteStep(
+        mode: 'TRANSIT',
+        instruction: text,
+        distanceText: _metersText(meters),
+        durationText: _minsText(ride),
+        durationSecs: ride.round(),
+        lineName: short,
+        lineLongName: lineLabel,
+        vehicleName: (t['system'] ?? '').toString(),
+        agencyName: (t['system'] ?? '').toString(),
+        lineColor: (t['color'] as String?),
+        departureStop: (t['from'] as String?),
+        arrivalStop: (t['to'] as String?),
+        headsign: (t['headsign'] as String?),
+        numStops: (t['stops'] as num?)?.toInt(),
+        headwayMins: headway == null ? null : (headway / 60).round().clamp(1, 120),
+      ));
+      continue;
+    }
+    if (meters <= 0 && text.startsWith('Llegaste')) continue;
+    steps.add(RouteStep(
+      mode: walkMode,
+      instruction: text,
+      distanceText: _metersText(meters),
+      durationText: _minsText(secs),
+      durationSecs: secs.round(),
+    ));
+  }
+  final secs = (route['duration'] as num?) ?? 0;
+  final meters = (route['distance'] as num?) ?? 0;
+  final geo = route['geometry'];
+  final coords = geo is Map ? (geo['coordinates'] as List?) : null;
+  final transitSteps = [for (final s in steps) if (s.isTransit) s];
+  return RouteOption(
+    summary: transitSteps.isNotEmpty ? transitSteps.map((s) => s.lineLongName ?? s.lineLabel).join(' → ') : (json['profile_label'] ?? '').toString(),
+    durationText: _minsText(secs),
+    durationSecs: secs.round(),
+    distanceText: _metersText(meters),
+    distanceMeters: meters.round(),
+    steps: steps,
+    path: [
+      for (final c in coords ?? const [])
+        if (c is List && c.length >= 2) [(c[1] as num).toDouble(), (c[0] as num).toDouble()],
+    ],
+    provider: (json['provider'] ?? 'Motor de Ohtli').toString(),
+  );
 }
 
 /// Etiquetas que ayudan a elegir entre las rutas ("Más rápida", "Menos transbordos"…).

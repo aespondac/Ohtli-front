@@ -6,7 +6,10 @@ import 'dart:js_interop_unsafe';
 import 'package:flutter/foundation.dart';
 
 import '../utils/web_helpers.dart';
+import 'google_directions_quota.dart';
 import 'route_directions.dart';
+import 'route_paths.dart' show LatLng, engineRouteJson, routeProfileFor;
+import 'trip_transfers.dart' show normalizeTransferMode;
 
 /// Pide a Google Maps (servicio de indicaciones de Maps JS) las rutas entre dos puntos.
 /// Usa la misma clave y el mismo `<script>` que el mapa de la ruta (OsrmMapWidget).
@@ -117,4 +120,57 @@ Future<DirectionsResult> fetchRouteOptions({
     if (wider != null) return DirectionsResult(wider, widenedTransit: true);
   }
   throw const DirectionsException(DirectionsFailure.noRoutes, 'Sin rutas');
+}
+
+/// Las rutas de la hoja «Cómo llegar»: por defecto, una gratis del motor de Ohtli (OSM y GTFS
+/// de la CDMX) y la mejor de Google Maps. Google solo se consulta si quedan consultas gratis
+/// en el mes ([GoogleDirectionsQuota]); si no, o si falla, queda solo la del motor. Si el motor
+/// no da ruta (p. ej. una parada sin ubicación), queda la de Google.
+Future<DirectionsResult> fetchRouteChoices({
+  required String origin,
+  required String destination,
+  required String modeId,
+  LatLng? from,
+  LatLng? to,
+  DateTime? departure,
+}) async {
+  final spec = directionsSpecFor(modeId);
+  final profile = routeProfileFor(normalizeTransferMode(modeId));
+
+  Future<RouteOption?> engine() async {
+    if (from == null || to == null || profile == null) return null;
+    try {
+      final json = await engineRouteJson(from, to, profile);
+      return json == null ? null : parseEngineRoute(json);
+    } catch (e) {
+      debugPrint('[Cómo llegar] el motor no dio ruta: $e');
+      return null;
+    }
+  }
+
+  Future<RouteOption?> google() async {
+    // Primero que cargue Maps: así no se aparta una consulta que no se va a hacer.
+    if (!await ensureGoogleMapsJs()) return null;
+    if (!await GoogleDirectionsQuota.tryReserve()) return null;
+    try {
+      final request = <String, Object?>{
+        'origin': origin,
+        'destination': destination,
+        'travelMode': spec.travelMode,
+        'provideRouteAlternatives': true,
+        'region': 'mx',
+        if (spec.isTransit) 'transitOptions': {if (spec.transitModes.isNotEmpty) 'modes': spec.transitModes},
+      };
+      final routes = parseDirectionsResult(await _route(request, departure));
+      return routes.isEmpty ? null : routes.first;
+    } catch (e) {
+      debugPrint('[Cómo llegar] Google no dio ruta: $e');
+      return null;
+    }
+  }
+
+  final (free, paid) = await (engine(), google()).wait;
+  final routes = [?free, ?paid];
+  if (routes.isEmpty) throw const DirectionsException(DirectionsFailure.noRoutes, 'Sin rutas');
+  return DirectionsResult(routes);
 }

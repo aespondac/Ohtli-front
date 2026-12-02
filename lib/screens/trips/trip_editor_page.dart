@@ -6343,6 +6343,8 @@ class _TripEditorPageState extends State<TripEditorPage> {
       toLabel: to.title.trim().isEmpty ? 'Siguiente parada' : to.title.trim(),
       origin: placeQuery(from),
       destination: placeQuery(to),
+      fromPoint: from.lat != null && from.lng != null ? (lat: from.lat!, lng: from.lng!) : null,
+      toPoint: to.lat != null && to.lng != null ? (lat: to.lat!, lng: to.lng!) : null,
       modeId: t.mode,
       departure: plannedDeparture(_travelDate, from.departureTime ?? from.arrivalTime),
       isDark: isDark,
