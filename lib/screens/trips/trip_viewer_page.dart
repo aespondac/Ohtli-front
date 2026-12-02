@@ -1069,7 +1069,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
                 ],
                 if (canRoute && !_isPreview)
                   TextButton.icon(
-                    // Las rutas que convienen con este modo, paso a paso, y el enlace a Google Maps.
+                    // La ruta del motor y la de Google Maps (si hay cupo), paso a paso, y el enlace a Google Maps.
                     onPressed: () => showRouteDirectionsSheet(
                       context,
                       fromLabel: from.title.trim().isEmpty ? 'Parada anterior' : from.title.trim(),

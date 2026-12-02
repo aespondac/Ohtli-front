@@ -54,7 +54,7 @@ class ItineraryBlackboardService {
     // los que quitó: el motor también busca nombres en mood_text y no repone los quitados.
     List<String>? requiredPoiIds,
     List<String>? dismissedPoiIds,
-    // «Con indicaciones»: la persona pidió el paso a paso (Google Maps) de cada traslado
+    // «Con indicaciones»: la persona pidió el paso a paso (Ohtli y Google Maps) de cada traslado
     bool? wantsDirections,
   }) async {
     final jobId = 'job_${const Uuid().v4()}';

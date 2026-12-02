@@ -6331,7 +6331,7 @@ class _TripEditorPageState extends State<TripEditorPage> {
     );
   }
 
-  /// "Cómo llegar" de un traslado: las rutas que convienen con su modo (Google Maps). La que se
+  /// "Cómo llegar" de un traslado: la ruta gratis del motor y la de Google Maps (si hay cupo). La que se
   /// elija llena el tiempo, la distancia y las líneas del traslado.
   void _showTransferDirections(String sid, PlaceSection from, PlaceSection to, bool isDark) {
     final i = _idx(sid);

@@ -210,7 +210,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   final Set<String> _surpriseCompanionIds = {};
   // Detectando etiquetas (aviva la aurora) e inicio/final que no se encontraron en el mapa
   bool _detecting = false;
-  // «Con indicaciones»: paso a paso de Google Maps (servicio externo); el aviso se muestra una vez
+  // «Con indicaciones»: paso a paso del motor de Ohtli y, si hay cupo, de Google Maps (servicio
+  // externo); el aviso se muestra una vez
   bool _wantsDirections = false;
   bool _directionsNoticeShown = false;
   List<(String, String)> _endpointIssues = [];
@@ -2439,7 +2440,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     }
   }
 
-  /// Indicaciones paso a paso (Google Maps): opción del formulario, desactivada por defecto.
+  /// Indicaciones paso a paso (Ohtli y Google Maps): opción del formulario, desactivada por defecto.
   /// Al activarla se muestra el aviso del servicio externo.
   Widget _buildDirectionsToggle() {
     return OhtliSurface(
@@ -2452,7 +2453,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         secondary: Icon(Icons.turn_right_rounded, color: OhtliColors.accentText),
         title: Text('Indicaciones paso a paso',
             style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
-        subtitle: Text('De cada traslado, con Google Maps (servicio externo). Sin ellas por defecto.',
+        subtitle: Text('De cada traslado: una ruta de Ohtli y otra de Google Maps (servicio externo). Sin ellas por defecto.',
             style: OhtliUi.body(size: 12)),
         onChanged: (v) {
           setState(() => _wantsDirections = v);
@@ -2462,8 +2463,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     );
   }
 
-  /// La primera vez que aparece la etiqueta «Con indicaciones»: aviso de que el paso a paso lo
-  /// ofrece un servicio externo (Google Maps).
+  /// La primera vez que aparece la etiqueta «Con indicaciones»: aviso de que parte del paso a paso
+  /// lo ofrece un servicio externo (Google Maps).
   Future<void> _maybeShowDirectionsNotice() async {
     if (_directionsNoticeShown || !mounted) return;
     if (!_customMoodController.chips.any((c) => c.kind == 'directions')) return;
@@ -2481,9 +2482,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
           child: Text(
-            'Las indicaciones paso a paso de cada traslado las ofrece Google Maps, un servicio externo a Ohtli. '
-            'Pueden no reflejar obras, cierres, cambios en el transporte o situaciones de riesgo, y Ohtli no '
-            'controla esa información. Revisa el camino antes de salir y durante el recorrido.',
+            'Cada traslado trae una ruta de Ohtli, hecha con datos abiertos (OpenStreetMap y el GTFS de la CDMX), '
+            'y otra de Google Maps, un servicio externo a Ohtli, mientras haya consultas disponibles en el mes. '
+            'Ninguna refleja siempre obras, cierres, cambios en el transporte o situaciones de riesgo, y Ohtli no '
+            'controla la información de terceros. Revisa el camino antes de salir y durante el recorrido.',
             style: OhtliUi.body(size: 14),
           ),
         ),
