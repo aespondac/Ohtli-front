@@ -45,6 +45,7 @@ import 'screens/login/sso_bridge_page.dart';
 import 'firebase_options.dart';
 import 'screens/trips/trip_screens.dart' deferred as trips;
 import 'widgets/ohtli_toasts.dart';
+import 'widgets/maintenance_gate.dart';
 import 'services/app_diagnostics.dart';
 
 
@@ -216,7 +217,7 @@ class OhtliApp extends StatelessWidget {
               ),
               // Los avisos (showSnackBar) salen como toasts arriba; abajo solo la conexión
               // RepaintBoundary: la captura de pantalla que acompaña a "Enviar comentarios"
-              child: RepaintBoundary(key: AppDiagnostics.screenKey, child: OhtliToastMessenger(child: child!)),
+              child: RepaintBoundary(key: AppDiagnostics.screenKey, child: OhtliToastMessenger(child: MaintenanceGate(child: child!))),
             );
           },
         );

@@ -1,0 +1,146 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+
+import '../config/admin.dart';
+import '../theme/colors.dart';
+
+/// Modo mantenimiento: con `app_config/maintenance.enabled == true` solo el superusuario
+/// puede usar la app; el resto ve esta pantalla. Quitarlo = poner `enabled: false`
+/// (o borrar el documento), sin publicar nada.
+///
+/// Es un bloqueo de la interfaz: si falla la lectura del documento la app queda abierta
+/// (mejor eso que dejar a todos fuera por un error de red).
+class MaintenanceGate extends StatefulWidget {
+  const MaintenanceGate({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<MaintenanceGate> createState() => _MaintenanceGateState();
+}
+
+class _MaintenanceGateState extends State<MaintenanceGate> {
+  static const _loadTimeout = Duration(seconds: 4);
+
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _sub;
+  StreamSubscription<User?>? _authSub;
+  Timer? _timer;
+  bool _loaded = false;
+  bool _enabled = false;
+  String? _message;
+  User? _user = FirebaseAuth.instance.currentUser;
+  // El superusuario entra por el inicio de sesión normal: mientras no haya sesión se deja
+  // pasar a la app (solo muestra el acceso), y con sesión ya decide el correo.
+  bool _adminLogin = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(_loadTimeout, () {
+      if (mounted && !_loaded) setState(() => _loaded = true);
+    });
+    _sub = FirebaseFirestore.instance.collection('app_config').doc('maintenance').snapshots().listen((snap) {
+      if (!mounted) return;
+      setState(() {
+        _loaded = true;
+        _enabled = snap.data()?['enabled'] == true;
+        _message = (snap.data()?['message'] as String?)?.trim();
+      });
+    }, onError: (Object _) {
+      if (mounted) setState(() => _loaded = true);
+    });
+    _authSub = FirebaseAuth.instance.userChanges().listen((u) {
+      if (mounted) setState(() => _user = u);
+    });
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _authSub?.cancel();
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_loaded) return ColoredBox(color: OhtliColors.cloudDancer);
+    if (!_enabled || isSuperUser(_user)) return widget.child;
+    if (_user == null && _adminLogin) {
+      return Stack(children: [
+        Positioned.fill(child: widget.child),
+        Positioned(
+          left: 0,
+          right: 0,
+          top: 0,
+          child: Material(
+            color: OhtliColors.xoconostle,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(children: [
+                  const Expanded(
+                    child: Text('Mantenimiento: solo el administrador puede iniciar sesión.',
+                        style: TextStyle(color: Colors.white, fontSize: 12.5)),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _adminLogin = false),
+                    child: const Text('Volver', style: TextStyle(color: Colors.white)),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      ]);
+    }
+    return _MaintenanceScreen(
+      message: (_message ?? '').isEmpty ? null : _message,
+      signedIn: _user != null,
+      onAdmin: () => setState(() => _adminLogin = true),
+    );
+  }
+}
+
+class _MaintenanceScreen extends StatelessWidget {
+  const _MaintenanceScreen({required this.message, required this.signedIn, required this.onAdmin});
+  final String? message;
+  final bool signedIn;
+  final VoidCallback onAdmin;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: OhtliColors.cloudDancer,
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(32),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.construction_rounded, size: 56, color: OhtliColors.accentText),
+              const SizedBox(height: 20),
+              Text('Ohtli está en mantenimiento',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
+              const SizedBox(height: 12),
+              Text(
+                message ?? 'Estamos haciendo ajustes para mejorar tu experiencia. Vuelve en un rato: tus viajes siguen guardados.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 15, height: 1.45, color: OhtliColors.subtleText),
+              ),
+              const SizedBox(height: 28),
+              if (signedIn)
+                TextButton(onPressed: () => FirebaseAuth.instance.signOut(), child: const Text('Cerrar sesión'))
+              else
+                TextButton(onPressed: onAdmin, child: const Text('Acceso de administrador')),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
