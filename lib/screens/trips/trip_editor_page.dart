@@ -55,6 +55,7 @@ import '../../services/trip_endpoints.dart';
 import '../../widgets/route_endpoint_pin.dart';
 import '../../widgets/trip_mini_map.dart';
 import '../../widgets/place_search_field.dart';
+import '../../services/schedule_service.dart';
 
 class TripEditorPage extends StatefulWidget {
   final Trip trip;
@@ -1104,8 +1105,14 @@ class _TripEditorPageState extends State<TripEditorPage> {
   }
 
   // Local caching & debounced auto-save triggers
+  /// Paradas que, con el último «Ajustar horarios», quedan fuera de su horario (id → aviso).
+  /// Cualquier otro cambio las borra: ya no corresponderían al viaje.
+  Map<String, String> _hourWarnings = const {};
+  bool _keepHourWarnings = false;
+
   void _onDataChanged() {
     if (_applyingRemote) return;
+    if (!_keepHourWarnings && _hourWarnings.isNotEmpty) _hourWarnings = const {};
     _saveToLocalCache();
     _recordUndoStep();
     _scheduleRouteRefresh();
@@ -3293,6 +3300,8 @@ class _TripEditorPageState extends State<TripEditorPage> {
       if (s.title.trim().isEmpty) out.add(('Una parada no tiene nombre', s.id));
       if ((s.arrivalTime ?? '').trim().isEmpty) out.add(('$name no tiene hora', s.id));
       if (seenPlace && transferBefore(_sections, i) == null) out.add(('Falta el traslado a $name', s.id));
+      final hours = _hourWarnings[s.id];
+      if (hours != null) out.add(('$name: $hours', s.id));
       seenPlace = true;
     }
     return out;
@@ -6069,17 +6078,39 @@ class _TripEditorPageState extends State<TripEditorPage> {
       if (picked == null || !mounted) return;
       start = _formatTime(picked);
     }
+    // Sin bifurcaciones, el motor recalcula con los mismos traslados y además revisa el horario de
+    // cada lugar el día del viaje; si no responde, se usa el cálculo local.
+    Map<String, StopSchedule>? engine;
+    if (!hasBranches(_sections)) {
+      engine = await ScheduleService.recalculate(_sections, startTime: start, travelDate: _travelDate);
+      if (!mounted) return;
+    }
+    final warnings = <String, String>{
+      for (final e in (engine ?? const <String, StopSchedule>{}).entries)
+        if (e.value.warningText != null) e.key: e.value.warningText!,
+    };
     setState(() {
-      _sections = hasBranches(_sections)
-          ? recalculateScheduleByBranch(_sections, startTime: start)
-          : recalculateSchedule(_sections, startTime: start);
+      _sections = engine != null
+          ? ScheduleService.apply(_sections, engine)
+          : hasBranches(_sections)
+              ? recalculateScheduleByBranch(_sections, startTime: start)
+              : recalculateSchedule(_sections, startTime: start);
       _forceNewUndoStep = true;
+      _hourWarnings = warnings;
+      _keepHourWarnings = true;
       _onDataChanged();
+      _keepHourWarnings = false;
     });
+    final n = warnings.length;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text('Horarios ajustados con las estancias y los traslados.', style: GoogleFonts.inter()),
-      backgroundColor: OhtliColors.stormyTeal,
-      action: SnackBarAction(label: 'Deshacer', textColor: OhtliColors.accent, onPressed: _undo),
+      content: Text(
+        n == 0
+            ? 'Horarios ajustados con las estancias y los traslados.'
+            : 'Horarios ajustados. ${n == 1 ? 'Una parada queda' : '$n paradas quedan'} fuera de su horario; revisa los pendientes.',
+        style: GoogleFonts.inter(),
+      ),
+      backgroundColor: n == 0 ? OhtliColors.stormyTeal : OhtliColors.warning,
+      action: SnackBarAction(label: 'Deshacer', textColor: n == 0 ? OhtliColors.accent : Colors.white, onPressed: _undo),
     ));
   }
 
