@@ -240,6 +240,31 @@ class PoiSuggestionService {
   /// Endpoints de administración del motor (también los usa PlaceFeedbackService).
   static Future<Map<String, dynamic>> postAdmin(String path, Map<String, dynamic> body) => _postToEngine(path, body);
 
+  /// GET autenticado a los endpoints de administración del motor (auditoría de viajes).
+  static Future<Map<String, dynamic>> getAdmin(String path) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) throw StateError('Inicia sesión.');
+    final token = await user.getIdToken();
+    final headers = {'Authorization': 'Bearer $token'};
+    http.Response? res;
+    Object? lastError;
+    for (final base in [_primaryApiUrl, _secondaryApiUrl]) {
+      try {
+        res = await http.get(Uri.parse('$base$path'), headers: headers).timeout(const Duration(seconds: 60));
+        break;
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    if (res == null) throw lastError ?? StateError('No pudimos conectar con el servidor.');
+    final decoded = res.body.isNotEmpty ? jsonDecode(utf8.decode(res.bodyBytes)) : {};
+    if (res.statusCode >= 400) {
+      final detail = decoded is Map ? (decoded['detail'] ?? '').toString() : '';
+      throw StateError(detail.isNotEmpty ? detail : 'El servidor respondió ${res.statusCode}.');
+    }
+    return decoded is Map ? Map<String, dynamic>.from(decoded) : {};
+  }
+
   static Future<Map<String, dynamic>> _postToEngine(String path, Map<String, dynamic> body) async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) throw StateError('Inicia sesión.');

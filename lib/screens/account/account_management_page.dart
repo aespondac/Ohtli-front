@@ -28,6 +28,7 @@ import '../../utils/friendly_errors.dart';
 import 'public_profile_page.dart';
 import '../admin/place_suggestions_page.dart';
 import '../admin/explore_featured_page.dart';
+import '../admin/trip_audit_page.dart';
 import '../admin/admin_inbox_page.dart';
 import '../../services/admin_inbox.dart';
 import '../trips/trip_screens.dart' deferred as trips;
@@ -1841,6 +1842,12 @@ class _AccountManagementPageState extends State<AccountManagementPage> {
             subtitle: subtitle,
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AdminInboxPage(initial: section))),
           ),
+        _SettingsItem(
+          icon: Icons.manage_search_rounded,
+          title: 'Auditoría de viajes',
+          subtitle: 'Por qué un viaje no cumplió lo pedido',
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TripAuditPage())),
+        ),
         _SettingsItem(
           icon: Icons.push_pin_outlined,
           title: 'Destacados de Explorar',
