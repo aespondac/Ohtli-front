@@ -201,6 +201,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   final Set<String> _surpriseCompanionIds = {};
   // Detectando etiquetas (aviva la aurora) e inicio/final que no se encontraron en el mapa
   bool _detecting = false;
+  // «Con indicaciones»: paso a paso de Google Maps (servicio externo); el aviso se muestra una vez
+  bool _wantsDirections = false;
+  bool _directionsNoticeShown = false;
   List<(String, String)> _endpointIssues = [];
   bool _showAllDetail = false;
 
@@ -1100,6 +1103,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         startTime: _scheduleSet ? _fmtTime(_startTime!) : null,
         endTime: _scheduleSet ? _fmtTime(_endTime!) : null,
         requiredPoiIds: [for (final p in _requiredPlaces) p.poiId],
+        wantsDirections: _wantsDirections ? true : null,
         dismissedPoiIds: _dismissedPlaceIds.toList(),
       );
 
@@ -1749,7 +1753,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               left: 0,
               right: 0,
               bottom: 0,
-              child: OhtliAurora(active: _intentLoading || _detecting, height: isMobile ? 200 : 280),
+              child: OhtliAurora(active: _intentLoading || _detecting, height: isMobile ? 230 : 330),
             ),
           SafeArea(
             child: Center(
@@ -1954,12 +1958,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // ==========================================
   // PASO 0: DESCRIBE TU VIAJE (plan con IA)
   // ==========================================
-  static const List<String> _describeExamples = [
-    'El sábado en la tarde quiero ir al Museo Soumaya y tomar un café cerca. Salgo de la colonia Roma, en metro, con unos 400 pesos.',
-    'Mañana con mis amigos, 4 lugares por el Centro: el Templo Mayor y una cantina tradicional. De 11 a 7, caminando.',
-    'Un domingo tranquilo en bici por Coyoacán: la Casa Azul, un mercado y un helado. Algo barato.',
-  ];
-
   static const Map<String, String> _missingLabels = {
     'origin': 'Punto de inicio',
     'destination': 'Punto final',
@@ -1972,96 +1970,59 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   Widget _buildDescribeStep(bool isMobile) {
     final text = _customMoodController.plainText.trim();
     final hasConflicts = _liveConflicts.isNotEmpty || _endpointIssues.isNotEmpty;
+    final canSend = text.length >= 3 && !_intentLoading && !hasConflicts;
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Cuéntanos tu viaje', style: OhtliUi.title(size: isMobile ? 26 : 32)),
-        const SizedBox(height: 6),
-        Text(
-          'Escríbelo como se lo contarías a alguien: qué quieres ver o comer, lugares que no te quieres perder, '
-          'cuándo, desde dónde, cómo te mueves, con quién vas y cuánto quieres gastar.',
-          style: OhtliUi.body(size: 14),
-        ),
-        const SizedBox(height: 22),
-        OhtliSurface(
-          radius: 22,
-          padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
-          child: TextField(
-            controller: _customMoodController,
-            minLines: isMobile ? 5 : 4,
-            maxLines: 10,
-            maxLength: 1200,
-            autofocus: true,
-            style: GoogleFonts.inter(fontSize: 15.5, color: OhtliColors.onyx, height: 1.9),
-            cursorColor: OhtliColors.stormyTeal,
-            decoration: InputDecoration(
-              hintText: 'Quiero ir al Museo Soumaya el sábado en la tarde, salgo de la Roma en metro, con 400 pesos…',
-              hintStyle: GoogleFonts.inter(fontSize: 14.5, color: OhtliColors.subtleText),
-              border: InputBorder.none,
-              isDense: true,
-              counterText: '',
+        SizedBox(height: isMobile ? 8 : 36),
+        // Encabezado centrado
+        Center(
+          child: Container(
+            width: 44,
+            height: 44,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [OhtliColors.stormyTeal, OhtliColors.xoconostle],
+              ),
             ),
-            onChanged: (_) => _scheduleDetect(),
-          ),
-        ),
-        const SizedBox(height: 10),
-        _buildAddChipsBar(),
-        if (hasConflicts) ...[
-          const SizedBox(height: 14),
-          _buildConflictsCard(),
-        ],
-        if (text.isEmpty) ...[
-          const SizedBox(height: 14),
-          Text('O empieza con un ejemplo', style: OhtliUi.body(size: 12.5)),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final e in _describeExamples)
-                ActionChip(
-                  label: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 520),
-                    child: Text(e, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  ),
-                  labelStyle: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.accentText, height: 1.35),
-                  backgroundColor: OhtliColors.stormyTeal.withValues(alpha: 0.08),
-                  side: BorderSide(color: OhtliColors.stormyTeal.withValues(alpha: 0.25)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  onPressed: () {
-                    _customMoodController.setPlain(e);
-                    setState(() {});
-                    _detectNow();
-                  },
-                ),
-            ],
-          ),
-        ],
-        const SizedBox(height: 24),
-        Align(
-          alignment: Alignment.centerRight,
-          child: OhtliPrimaryButton(
-            label: _intentLoading ? 'Leyendo tu viaje…' : 'Armar mi plan',
-            icon: Icons.auto_awesome_rounded,
-            highlight: true,
-            loading: _intentLoading,
-            onPressed: text.length < 3 || _intentLoading || hasConflicts ? null : () => _analyzeDescription(),
+            child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 22),
           ),
         ),
         const SizedBox(height: 14),
-        // Aviso de IA (Términos, sección 6)
+        Text('Cuéntanos tu viaje', textAlign: TextAlign.center, style: OhtliUi.title(size: isMobile ? 28 : 36)),
+        const SizedBox(height: 8),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Text(
+              'Escríbelo como se lo contarías a alguien: qué quieres ver o comer, cuándo, desde dónde, '
+              'cómo te mueves, con quién vas y cuánto quieres gastar.',
+              textAlign: TextAlign.center,
+              style: OhtliUi.body(size: 14),
+            ),
+          ),
+        ),
+        SizedBox(height: isMobile ? 18 : 26),
+        // Aviso de IA (Términos, sección 6), arriba de la caja
         Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.auto_awesome_outlined, size: 15, color: OhtliColors.subtleText),
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Icon(Icons.info_outline_rounded, size: 14, color: OhtliColors.subtleText),
+            ),
             const SizedBox(width: 6),
-            Expanded(
+            Flexible(
               child: Text.rich(
                 TextSpan(
-                  style: OhtliUi.body(size: 12),
+                  style: OhtliUi.body(size: 11.5),
                   children: [
                     const TextSpan(
-                        text: 'La IA de Ohtli puede cometer errores: te recomendamos verificar siempre lo que se llenó y los resultados. '
+                        text: 'La IA de Ohtli puede cometer errores: verifica siempre lo que se llenó y los resultados. '
                             'Lo que le escribes es tu responsabilidad. '),
                     TextSpan(
                       text: 'Términos',
@@ -2074,14 +2035,92 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             ),
           ],
         ),
-        const SizedBox(height: 32),
-        // Controles avanzados: el formulario completo o el plan a mano
-        Text('CONTROLES AVANZADOS', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
-        const SizedBox(height: 6),
+        const SizedBox(height: 10),
+        // La caja: texto con etiquetas y, abajo, los botones para agregar y el de enviar
+        Container(
+          decoration: BoxDecoration(
+            color: OhtliColors.cardBg,
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: OhtliColors.stormyTeal.withValues(alpha: 0.22)),
+            boxShadow: [
+              BoxShadow(color: OhtliColors.stormyTeal.withValues(alpha: 0.10), blurRadius: 28, offset: const Offset(0, 10)),
+              BoxShadow(color: OhtliColors.xoconostle.withValues(alpha: 0.06), blurRadius: 40, offset: const Offset(0, 16)),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 18, 22, 6),
+                child: TextField(
+                  controller: _customMoodController,
+                  minLines: isMobile ? 4 : 3,
+                  maxLines: 9,
+                  maxLength: 1200,
+                  autofocus: true,
+                  style: GoogleFonts.inter(fontSize: 16, color: OhtliColors.onyx, height: 1.9),
+                  cursorColor: OhtliColors.stormyTeal,
+                  decoration: InputDecoration(
+                    hintText: 'Quiero ir al Museo Soumaya el sábado en la tarde, salgo de la Roma en metro, con 400 pesos…',
+                    hintStyle: GoogleFonts.inter(fontSize: 15, color: OhtliColors.subtleText),
+                    border: InputBorder.none,
+                    isDense: true,
+                    counterText: '',
+                  ),
+                  onChanged: (_) => _scheduleDetect(),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 10, 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(child: _buildAddChipsBar()),
+                    const SizedBox(width: 10),
+                    _buildSendButton(canSend),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (hasConflicts) ...[
+          const SizedBox(height: 14),
+          _buildConflictsCard(),
+        ],
+        // Las ideas se desvanecen al escribir, pero su espacio se conserva: si no, la pantalla
+        // centrada brincaba hacia abajo con la primera letra.
+        SizedBox(height: isMobile ? 22 : 30),
+        AnimatedOpacity(
+          duration: const Duration(milliseconds: 250),
+          opacity: text.isEmpty ? 1 : 0,
+          child: IgnorePointer(
+            ignoring: text.isNotEmpty,
+            child: Visibility(
+              visible: text.isEmpty || !isMobile,
+              maintainSize: !isMobile,
+              maintainAnimation: !isMobile,
+              maintainState: !isMobile,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('IDEAS PARA EMPEZAR', textAlign: TextAlign.center, style: OhtliUi.eyebrow(OhtliColors.subtleText)),
+                  const SizedBox(height: 12),
+                  _buildSuggestionCards(isMobile),
+                ],
+              ),
+            ),
+          ),
+        ),
+        SizedBox(height: isMobile ? 26 : 36),
+        // Controles avanzados: discretos, al final
         Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
           spacing: 4,
-          runSpacing: 4,
+          runSpacing: 2,
           children: [
+            Text('CONTROLES AVANZADOS', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
             TextButton.icon(
               onPressed: _intentLoading
                   ? null
@@ -2090,7 +2129,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                         _currentStep = PlannerStep.startingPoint;
                       }),
               icon: const Icon(Icons.tune_rounded, size: 16),
-              label: const Text('Llenar el formulario completo'),
+              label: const Text('Formulario completo'),
               style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
             ),
             TextButton.icon(
@@ -2101,12 +2140,126 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                         _currentStep = PlannerStep.startingPoint;
                       }),
               icon: const Icon(Icons.edit_note_rounded, size: 18),
-              label: const Text('Armar el plan a mano'),
+              label: const Text('Plan a mano'),
               style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
             ),
           ],
         ),
+        SizedBox(height: isMobile ? 120 : 160), // espacio para la aurora
       ],
+    );
+  }
+
+  /// Botón de enviar dentro de la caja (círculo con degradado teal → xoconostle).
+  Widget _buildSendButton(bool enabled) {
+    return Tooltip(
+      message: 'Armar mi plan',
+      child: Semantics(
+        button: true,
+        label: 'Armar mi plan',
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 200),
+          opacity: enabled || _intentLoading ? 1 : 0.45,
+          child: Material(
+            color: Colors.transparent,
+            shape: const CircleBorder(),
+            child: Ink(
+              width: 48,
+              height: 48,
+              decoration: const ShapeDecoration(
+                shape: CircleBorder(),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [OhtliColors.stormyTeal, OhtliColors.xoconostle],
+                ),
+              ),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: enabled ? () => _analyzeDescription() : null,
+                child: Center(
+                  child: _intentLoading
+                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
+                      : const Icon(Icons.arrow_upward_rounded, color: Colors.white, size: 24),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  static const List<(IconData, String, String)> _describeIdeas = [
+    (Icons.museum_rounded, 'Sábado de museos',
+        'El sábado en la tarde quiero ir al Museo Soumaya y tomar un café cerca. Salgo de la colonia Roma, en metro, con unos 400 pesos.'),
+    (Icons.groups_rounded, 'Con amigos por el Centro',
+        'Mañana con mis amigos, 4 lugares por el Centro: el Templo Mayor y una cantina tradicional. De 11 a 7, caminando.'),
+    (Icons.pedal_bike_rounded, 'Domingo en bici',
+        'Un domingo tranquilo en bici por Coyoacán: la Casa Azul, un mercado y un helado. Algo barato.'),
+  ];
+
+  /// Ideas para empezar: tarjetas del mismo alto, tres por fila (una por fila en móvil).
+  Widget _buildSuggestionCards(bool isMobile) {
+    const accents = [OhtliColors.stormyTeal, OhtliColors.xoconostle, OhtliColors.cempasuchil];
+    Widget card(int i) {
+      final (icon, title, body) = _describeIdeas[i];
+      final accent = accents[i % accents.length];
+      return Material(
+        color: OhtliColors.cardBg.withValues(alpha: 0.85),
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () {
+            _customMoodController.setPlain(body);
+            setState(() {});
+            _detectNow();
+          },
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: OhtliColors.cardBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(color: accent.withValues(alpha: 0.15), shape: BoxShape.circle),
+                    child: Icon(icon, size: 17, color: accent),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
+                  ),
+                ]),
+                const SizedBox(height: 8),
+                Text(body, maxLines: 4, overflow: TextOverflow.ellipsis, style: OhtliUi.body(size: 12.5)),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (isMobile) {
+      return Column(children: [
+        for (var i = 0; i < _describeIdeas.length; i++) ...[if (i > 0) const SizedBox(height: 10), card(i)],
+      ]);
+    }
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < _describeIdeas.length; i++) ...[if (i > 0) const SizedBox(width: 12), Expanded(child: card(i))],
+        ],
+      ),
     );
   }
 
@@ -2174,15 +2327,22 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // Botones para agregar etiquetas y modales
   // ==========================================
   Widget _buildAddChipsBar() {
-    Widget btn(IconData icon, String label, VoidCallback onTap) => ActionChip(
-          avatar: Icon(icon, size: 16, color: OhtliColors.accentText),
-          label: Text(label),
-          labelStyle: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.accentText),
-          backgroundColor: OhtliColors.cardBg,
-          side: BorderSide(color: OhtliColors.stormyTeal.withValues(alpha: 0.25)),
+    // Botones compactos dentro de la caja, como en un asistente: icono y palabra corta
+    Widget btn(IconData icon, String label, VoidCallback onTap) => Material(
+          color: OhtliColors.stormyTeal.withValues(alpha: 0.07),
           shape: const StadiumBorder(),
-          visualDensity: VisualDensity.compact,
-          onPressed: _intentLoading ? null : onTap,
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: _intentLoading ? null : onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, size: 15, color: OhtliColors.accentText),
+                const SizedBox(width: 5),
+                Text(label, style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
+              ]),
+            ),
+          ),
         );
     // Los botones de lo que ya está en el texto desaparecen; «Lugar» y «Amigos» admiten varios.
     final has = {for (final c in _customMoodController.chips) c.kind};
@@ -2195,17 +2355,18 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         spacing: 6,
         runSpacing: 6,
         children: [
-          btn(Icons.place_rounded, 'Lugar', _addPlaceChip),
+          btn(Icons.add_location_alt_rounded, 'Lugar', _addPlaceChip),
           if (!has.contains('origin')) btn(Icons.trip_origin_rounded, 'Inicio', () => _addEndpointChip('origin')),
           if (!has.contains('destination') && !has.contains('round_trip'))
             btn(Icons.flag_rounded, 'Final', () => _addEndpointChip('destination')),
           if (!has.contains('date')) btn(Icons.event_rounded, 'Fecha', _addDateChip),
           if (!has.contains('schedule')) btn(Icons.schedule_rounded, 'Horario', _addScheduleChip),
           if (!limit) btn(Icons.payments_outlined, 'Presupuesto', _addBudgetChip),
-          if (!limit) btn(Icons.pin_outlined, 'Nº de lugares', _addPlacesCountChip),
-          if (!has.contains('transport')) btn(Icons.directions_rounded, 'Cómo te mueves', _addTransportChip),
+          if (!limit) btn(Icons.pin_outlined, 'Nº lugares', _addPlacesCountChip),
+          if (!has.contains('transport')) btn(Icons.directions_rounded, 'Medio', _addTransportChip),
           btn(Icons.group_add_rounded, 'Amigos', _addFriendsChip),
           if (!has.contains('surprise')) btn(Icons.card_giftcard_rounded, 'Sorpresa', _addSurpriseChip),
+
         ],
       ),
     );
@@ -2250,6 +2411,61 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         _customMoodController.removeChipAt(index);
         _scheduleDetect();
     }
+  }
+
+  /// Indicaciones paso a paso (Google Maps): opción del formulario, desactivada por defecto.
+  /// Al activarla se muestra el aviso del servicio externo.
+  Widget _buildDirectionsToggle() {
+    return OhtliSurface(
+      radius: 18,
+      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+      child: SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        value: _wantsDirections,
+        activeThumbColor: OhtliColors.stormyTeal,
+        secondary: Icon(Icons.turn_right_rounded, color: OhtliColors.accentText),
+        title: Text('Indicaciones paso a paso',
+            style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
+        subtitle: Text('De cada traslado, con Google Maps (servicio externo). Sin ellas por defecto.',
+            style: OhtliUi.body(size: 12)),
+        onChanged: (v) {
+          setState(() => _wantsDirections = v);
+          if (v) _showDirectionsNotice();
+        },
+      ),
+    );
+  }
+
+  /// La primera vez que aparece la etiqueta «Con indicaciones»: aviso de que el paso a paso lo
+  /// ofrece un servicio externo (Google Maps).
+  Future<void> _maybeShowDirectionsNotice() async {
+    if (_directionsNoticeShown || !mounted) return;
+    if (!_customMoodController.chips.any((c) => c.kind == 'directions')) return;
+    await _showDirectionsNotice();
+  }
+
+  Future<void> _showDirectionsNotice() async {
+    if (_directionsNoticeShown || !mounted) return;
+    _directionsNoticeShown = true;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.turn_right_rounded, color: OhtliColors.stormyTeal),
+        title: Text('Indicaciones de un servicio externo', style: GoogleFonts.outfit(fontWeight: FontWeight.w800)),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Text(
+            'Las indicaciones paso a paso de cada traslado las ofrece Google Maps, un servicio externo a Ohtli. '
+            'Pueden no reflejar obras, cierres, cambios en el transporte o situaciones de riesgo, y Ohtli no '
+            'controla esa información. Revisa el camino antes de salir y durante el recorrido.',
+            style: OhtliUi.body(size: 14),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Entendido')),
+        ],
+      ),
+    );
   }
 
   void _insertPinned(PromptChip chip) {
@@ -2722,7 +2938,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   void _scheduleDetect() {
     setState(() {});
     _detectTimer?.cancel();
-    _detectTimer = Timer(const Duration(milliseconds: 650), _detectNow);
+    _detectTimer = Timer(const Duration(milliseconds: 800), _detectNow);
   }
 
   /// Detección rápida (reglas y catálogo, sin Gemini) para ir marcando etiquetas.
@@ -2770,6 +2986,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             kind: 'friend', text: t, label: f.name.split(' ').first, icon: Icons.person_rounded,
             photoUrl: f.photoUrl, friendUid: f.uid, warning: people.warnFor(mf)), 2));
     }
+    // Indicaciones paso a paso («con indicaciones», «paso a paso», «cómo llegar»)
+    final directions = RegExp(r'\b(con |y |quiero )?(indicaciones( paso a paso)?|paso a paso|como llegar)\b')
+        .firstMatch(_fold(plain));
+    if (directions != null) {
+      spans.add((directions.start, directions.end, (t) => PromptChip(
+            kind: 'directions', text: t, label: 'Con indicaciones', icon: Icons.turn_right_rounded), 2));
+    }
     final word = people.surpriseWord;
     if (word != null) {
       spans.add((word.$1, word.$2, (t) => PromptChip(
@@ -2788,9 +3011,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       if (kept.every((k) => sp.$2 <= k.$1 || sp.$1 >= k.$2)) kept.add(sp);
     }
     _customMoodController.applySpans([for (final k in kept) DetectedSpan(k.$1, k.$2, k.$3)]);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowDirectionsNotice());
     setState(() {
       _liveConflicts = conflicts;
       _people = people;
+      if (_customMoodController.chips.any((c) => c.kind == 'directions')) _wantsDirections = true;
       final kinds = {for (final c in _customMoodController.chips) if (!c.pinned) c.kind};
       _endpointIssues = [for (final e in _endpointIssues) if (kinds.contains(e.$1)) e];
     });
@@ -3082,6 +3307,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           _buildGroupDeadlines(),
         ],
       ]),
+      if (_showAllDetail)
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          label('INDICACIONES'),
+          _buildDirectionsToggle(),
+        ]),
       if (_showAllDetail && (_requiredPlaces.isNotEmpty || _placesNotFound.isNotEmpty))
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           label('LUGARES QUE SÍ O SÍ QUIERES VISITAR'),
@@ -4537,6 +4767,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         const SizedBox(height: 28),
         label('HORARIO'),
         _buildScheduleSurface(),
+        const SizedBox(height: 28),
+        label('INDICACIONES'),
+        _buildDirectionsToggle(),
         if (_requiredPlaces.isNotEmpty || _placesNotFound.isNotEmpty) ...[
           const SizedBox(height: 28),
           label('LUGARES QUE SÍ O SÍ QUIERES VISITAR'),

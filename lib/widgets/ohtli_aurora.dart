@@ -99,20 +99,20 @@ class _AuroraPainter extends CustomPainter {
 
   // Oscuro: tonos saturados que se suman y brillan. Teal y xoconostle dominan; cempasúchil acentúa.
   static const List<Color> _darkPalette = [
-    Color(0xFF2FA4AE), // teal luminoso
-    Color(0xFFB4497F), // xoconostle luminoso
-    Color(0xFF1F7A84), // teal tormenta
-    Color(0xFF8C3A66), // xoconostle profundo
-    Color(0xFFE2711D), // cempasúchil (acento)
+    Color(0xFF19B8C4), // teal luminoso
+    Color(0xFFD2468E), // xoconostle luminoso
+    Color(0xFF138E99), // teal intenso
+    Color(0xFFA8326F), // xoconostle intenso
+    Color(0xFFF07A22), // cempasúchil (acento)
   ];
 
   // Claro: pasteles luminosos, sin grises (sobre el fondo cálido los tonos oscuros se veían sucios).
   static const List<Color> _lightPalette = [
-    Color(0xFF3FAFB9), // teal vivo
-    Color(0xFFD46A9C), // xoconostle vivo
-    Color(0xFF2C8F99), // teal medio
-    Color(0xFFB8578A), // xoconostle medio
-    Color(0xFFF29A55), // cempasúchil (acento)
+    Color(0xFF14AEBB), // teal vivo
+    Color(0xFFE0569A), // xoconostle vivo
+    Color(0xFF2496A1), // teal medio
+    Color(0xFFC8407F), // xoconostle medio
+    Color(0xFFF58A3A), // cempasúchil (acento)
   ];
 
   // Cinco manchas: tres de teal, dos de xoconostle; el cempasúchil solo aparece al rotar los tonos
@@ -145,8 +145,8 @@ class _AuroraPainter extends CustomPainter {
     final rect = Offset.zero & size;
     canvas.saveLayer(rect, Paint());
 
-    final grow = 1 + 0.35 * energy;
-    final strength = dark ? (0.62 + 0.35 * energy) : (0.92 + 0.08 * energy);
+    final grow = 1 + 0.45 * energy;
+    final strength = dark ? (0.55 + 0.3 * energy) : 1.0;
     for (var k = 0; k < _blobs.length; k++) {
       final b = _blobs[k];
       final x = w * (0.5 + 0.48 * math.sin(phase * b.speed + b.offset));
@@ -169,6 +169,19 @@ class _AuroraPainter extends CustomPainter {
             color.withValues(alpha: 0),
           ], const [0.0, 0.55, 1.0])
           ..maskFilter = MaskFilter.blur(BlurStyle.normal, dark ? 24 : 18),
+      );
+      // Núcleo más claro y brillante: le da profundidad y luz a cada mancha
+      final core = Color.lerp(color, Colors.white, dark ? 0.35 : 0.25)!;
+      canvas.drawCircle(
+        Offset(0, -ry * 0.12),
+        ry * (0.42 + 0.1 * energy),
+        Paint()
+          ..blendMode = dark ? BlendMode.plus : BlendMode.lighten
+          ..shader = ui.Gradient.radial(Offset(0, -ry * 0.12), ry * (0.42 + 0.1 * energy), [
+            core.withValues(alpha: dark ? 0.3 + 0.25 * energy : 0.6 + 0.3 * energy),
+            core.withValues(alpha: 0),
+          ])
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 16),
       );
       canvas.restore();
     }

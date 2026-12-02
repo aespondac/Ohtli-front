@@ -195,8 +195,7 @@ class PromptChipController extends TextEditingController {
 
   /// Vuelve etiquetas los tramos detectados en el texto plano.
   /// - Las etiquetas fijas (de botones) se conservan y ganan cualquier traslape.
-  /// - No toca la palabra que se está escribiendo (un tramo que llega hasta el cursor y que aún no
-  ///   era etiqueta).
+  /// - No toca un tramo que se está editando por dentro (el cursor en medio).
   /// - Una etiqueta que ya existía con el mismo dato conserva su objeto (y no repite la animación).
   void applySpans(List<DetectedSpan> spans) {
     final plain = plainText;
@@ -219,8 +218,10 @@ class PromptChipController extends TextEditingController {
     for (final sp in all) {
       if (sp.start < pos || sp.end > plain.length || sp.end <= sp.start) continue;
       final old = existing[(sp.start, sp.end)];
-      final touchesCursor = cursorPlain >= sp.start && cursorPlain <= sp.end;
-      if (old == null && touchesCursor) continue;
+      // Tras la pausa de escritura se marca también la última palabra (antes «quiero ahorrar» al
+      // final no se volvía etiqueta); solo se respeta el tramo que se está editando por dentro.
+      final insideCursor = cursorPlain > sp.start && cursorPlain < sp.end;
+      if (old == null && insideCursor) continue;
       final words = plain.substring(sp.start, sp.end);
       final built = sp.build(words);
       if (!built.pinned && isDismissed(built.kind, words)) continue;
@@ -315,16 +316,15 @@ class PromptChipController extends TextEditingController {
 
 /// Etiqueta redonda: foto (lugar, amigo) o icono (fecha, presupuesto, horario…).
 ///
-/// Conversión animada: primero las palabras originales se iluminan de izquierda a derecha con
-/// teal y xoconostle; luego se transforman en la etiqueta, que se asienta con un pequeño rebote y
-/// un halo que se apaga. Solo la primera vez (ver [PromptChip.createdAt]).
+/// Al aparecer, la etiqueta crece y se aclara, le pasa un brillo teal y xoconostle de lado a lado,
+/// y su icono o foto brota con un rebote. Solo la primera vez (ver [PromptChip.createdAt]).
 class PromptChipView extends StatefulWidget {
   final PromptChip chip;
   final TextStyle? textStyle;
   final void Function(Offset globalPosition)? onTap;
   const PromptChipView({super.key, required this.chip, this.textStyle, this.onTap});
 
-  static const Duration entrance = Duration(milliseconds: 1150);
+  static const Duration entrance = Duration(milliseconds: 950);
 
   @override
   State<PromptChipView> createState() => _PromptChipViewState();
@@ -333,8 +333,6 @@ class PromptChipView extends StatefulWidget {
 class _PromptChipViewState extends State<PromptChipView> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: PromptChipView.entrance);
   bool _hover = false;
-
-  static const double _wordsEnd = 0.42; // hasta aquí se ven las palabras iluminándose
 
   @override
   void initState() {
@@ -354,7 +352,7 @@ class _PromptChipViewState extends State<PromptChipView> with SingleTickerProvid
     super.dispose();
   }
 
-  Widget _chipBody(Color color, {double glow = 0}) {
+  Widget _chipBody(Color color, {double glow = 0, double iconScale = 1}) {
     final chip = widget.chip;
     final photo = chip.photoUrl;
     return Container(
@@ -373,10 +371,12 @@ class _PromptChipViewState extends State<PromptChipView> with SingleTickerProvid
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (photo != null)
-            CircleAvatar(radius: 10, backgroundImage: NetworkImage(photo), backgroundColor: color.withValues(alpha: 0.2))
-          else
-            Icon(chip.warning ? Icons.warning_amber_rounded : chip.icon, size: 15, color: color),
+          Transform.scale(
+            scale: iconScale,
+            child: photo != null
+                ? CircleAvatar(radius: 10, backgroundImage: NetworkImage(photo), backgroundColor: color.withValues(alpha: 0.2))
+                : Icon(chip.warning ? Icons.warning_amber_rounded : chip.icon, size: 15, color: color),
+          ),
           const SizedBox(width: 5),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 260),
@@ -392,37 +392,6 @@ class _PromptChipViewState extends State<PromptChipView> with SingleTickerProvid
     );
   }
 
-  /// Las palabras originales con un resaltado que las recorre de izquierda a derecha.
-  Widget _words(double p) {
-    final style = (widget.textStyle ?? GoogleFonts.inter(fontSize: 15.5, color: OhtliColors.onyx)).copyWith(height: 1.2);
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: FractionallySizedBox(
-              widthFactor: p.clamp(0.02, 1.0),
-              heightFactor: 1,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                  gradient: LinearGradient(colors: [
-                    OhtliColors.stormyTeal.withValues(alpha: 0.35),
-                    OhtliColors.xoconostle.withValues(alpha: 0.35),
-                  ]),
-                ),
-              ),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
-          child: Text(widget.chip.text, style: style, maxLines: 1),
-        ),
-      ],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final chip = widget.chip;
@@ -432,13 +401,30 @@ class _PromptChipViewState extends State<PromptChipView> with SingleTickerProvid
       builder: (context, _) {
         final t = _c.value;
         if (t >= 1) return _chipBody(color);
-        if (t < _wordsEnd) return _words(Curves.easeOutCubic.transform(t / _wordsEnd));
-        final u = (t - _wordsEnd) / (1 - _wordsEnd);
+        // Crece y aparece (0–50 %), pasa un brillo (25–100 %) y el icono o la foto brota (20–80 %)
+        final grow = Curves.easeOutBack.transform((t / 0.5).clamp(0.0, 1.0));
+        final fade = Curves.easeOut.transform((t / 0.3).clamp(0.0, 1.0));
+        final sweep = ((t - 0.25) / 0.75).clamp(0.0, 1.0);
+        final pop = Curves.elasticOut.transform(((t - 0.2) / 0.6).clamp(0.0, 1.0));
         return Opacity(
-          opacity: Curves.easeOut.transform((u * 2.2).clamp(0.0, 1.0)),
+          opacity: fade,
           child: Transform.scale(
-            scale: 0.82 + 0.18 * Curves.easeOutBack.transform(u),
-            child: _chipBody(color, glow: 1 - Curves.easeOut.transform(u)),
+            scale: 0.65 + 0.35 * grow,
+            child: ShaderMask(
+              blendMode: BlendMode.srcATop,
+              shaderCallback: (rect) => LinearGradient(
+                begin: Alignment(-1.8 + 3.6 * sweep, 0),
+                end: Alignment(-0.6 + 3.6 * sweep, 0),
+                colors: [
+                  Colors.transparent,
+                  OhtliColors.stormyTeal.withValues(alpha: 0.45 * (1 - sweep)),
+                  OhtliColors.xoconostle.withValues(alpha: 0.45 * (1 - sweep)),
+                  Colors.transparent,
+                ],
+                stops: const [0, 0.4, 0.6, 1],
+              ).createShader(rect),
+              child: _chipBody(color, glow: 0.6 * (1 - Curves.easeOut.transform(t)), iconScale: pop),
+            ),
           ),
         );
       },
