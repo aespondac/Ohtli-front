@@ -63,6 +63,8 @@ import '../../services/trip_branches.dart';
 import '../../services/route_paths.dart';
 import '../../widgets/pdf_options_dialog.dart';
 import '../legal/legal_content.dart' show kRouteDisclaimer, kRouteDisclaimerTitle;
+import '../../services/route_directions.dart';
+import '../../widgets/route_directions_sheet.dart';
 
 class TripViewerPage extends StatefulWidget {
   final Trip? trip;
@@ -1004,11 +1006,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
     final bv = BranchView.of(_sections);
     final lane = bv.branchOf(t.id);
     final Color tint = lane == null ? OhtliColors.stormyTeal : branchColor(bv.indexOf(lane.id));
-    String loc(PlaceSection p) =>
-        (p.lat != null && p.lng != null) ? '${p.lat},${p.lng}' : Uri.encodeComponent('${p.title}, Ciudad de México');
-    final String? routeUrl = (from != null && to != null)
-        ? 'https://www.google.com/maps/dir/?api=1&origin=${loc(from)}&destination=${loc(to)}&travelmode=${mode.googleTravelMode}'
-        : null;
+    final bool canRoute = from != null && to != null;
     final Color sub = isDark ? Colors.white60 : OhtliColors.subtleText;
 
     return Row(
@@ -1063,16 +1061,27 @@ class _TripViewerPageState extends State<TripViewerPage> {
                   const SizedBox(height: 4),
                   Text(t.notes.trim(), style: GoogleFonts.inter(fontSize: 13, height: 1.4, color: sub)),
                 ],
-                if (routeUrl != null && !_isPreview)
+                if (canRoute && !_isPreview)
                   TextButton.icon(
-                    onPressed: () => web.window.open(routeUrl, '_blank'),
+                    // Las rutas que convienen con este modo, paso a paso, y el enlace a Google Maps.
+                    onPressed: () => showRouteDirectionsSheet(
+                      context,
+                      fromLabel: from.title.trim().isEmpty ? 'Parada anterior' : from.title.trim(),
+                      toLabel: to.title.trim().isEmpty ? 'Siguiente parada' : to.title.trim(),
+                      origin: placeQuery(from),
+                      destination: placeQuery(to),
+                      modeId: t.mode,
+                      departure: plannedDeparture(_trip?.travelDate, from.departureTime ?? from.arrivalTime),
+                      isDark: isDark,
+                      onOpenMaps: () => FeedbackService.directions(_catalogPoiOf(to), surface: 'trip'),
+                    ),
                     style: TextButton.styleFrom(
                       foregroundColor: OhtliColors.stormyTeal,
                       padding: EdgeInsets.zero,
                       visualDensity: VisualDensity.compact,
                     ),
-                    icon: const Icon(Icons.open_in_new_rounded, size: 14),
-                    label: Text('Ver ruta', style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    icon: const Icon(Icons.directions_rounded, size: 16),
+                    label: Text('Cómo llegar', style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600)),
                   ),
               ],
             ),

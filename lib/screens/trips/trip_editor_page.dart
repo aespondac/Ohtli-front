@@ -30,6 +30,8 @@ import 'trip_viewer_page.dart';
 import '../places/places_page.dart';
 import '../../models/poi_model.dart';
 import '../../services/trip_transfers.dart';
+import '../../services/route_directions.dart';
+import '../../widgets/route_directions_sheet.dart';
 import '../../services/section_merge.dart';
 import '../../services/trip_changes.dart';
 import '../../services/proposal_votes.dart';
@@ -6221,6 +6223,17 @@ class _TripEditorPageState extends State<TripEditorPage> {
               icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
               label: Text('Estimar con el mapa', style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700)),
             ),
+            if (a != null && b != null)
+              OutlinedButton.icon(
+                onPressed: () => _showTransferDirections(sid, a, b, isDark),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: isDark ? Colors.white : OhtliColors.stormyTeal,
+                  side: BorderSide(color: OhtliColors.stormyTeal.withValues(alpha: 0.5)),
+                  shape: const StadiumBorder(),
+                ),
+                icon: const Icon(Icons.directions_rounded, size: 17),
+                label: Text('Cómo llegar', style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700)),
+              ),
             if (t.isEstimated)
               Tooltip(
                 message: 'Calculado por Ohtli a partir de la ubicación de las paradas. Puedes corregirlo.',
@@ -6276,6 +6289,41 @@ class _TripEditorPageState extends State<TripEditorPage> {
           decoration: deco(mode.id == 'walking' ? 'Indicaciones (opcional)' : 'Línea, dirección o dónde bajar (opcional)'),
         ),
       ],
+    );
+  }
+
+  /// "Cómo llegar" de un traslado: las rutas que convienen con su modo (Google Maps). La que se
+  /// elija llena el tiempo, la distancia y las líneas del traslado.
+  void _showTransferDirections(String sid, PlaceSection from, PlaceSection to, bool isDark) {
+    final i = _idx(sid);
+    if (i < 0 || _sections[i] is! TransferSection) return;
+    final t = _sections[i] as TransferSection;
+    showRouteDirectionsSheet(
+      context,
+      fromLabel: from.title.trim().isEmpty ? 'Parada anterior' : from.title.trim(),
+      toLabel: to.title.trim().isEmpty ? 'Siguiente parada' : to.title.trim(),
+      origin: placeQuery(from),
+      destination: placeQuery(to),
+      modeId: t.mode,
+      departure: plannedDeparture(_travelDate, from.departureTime ?? from.arrivalTime),
+      isDark: isDark,
+      onUseRoute: (route) {
+              _replaceTransfer(sid, (x) => x.copyWith(
+                    durationMins: route.durationMins,
+                    distanceKm: route.distanceKm,
+                    notes: route.notesText.isEmpty ? x.notes : route.notesText,
+                    isEstimated: false,
+                  ));
+              // Los campos del traslado muestran los datos nuevos.
+              setState(() {
+                _dropBlockEditors(sid);
+                _blockGen[sid] = (_blockGen[sid] ?? 0) + 1;
+              });
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                content: Text('Ruta aplicada: ${route.durationText}${route.summary.isEmpty ? '' : ' · ${route.summary}'}', style: GoogleFonts.inter()),
+                backgroundColor: OhtliColors.stormyTeal,
+              ));
+            },
     );
   }
 
