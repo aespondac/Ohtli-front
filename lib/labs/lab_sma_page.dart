@@ -143,6 +143,51 @@ class _LabSmaPanelState extends State<LabSmaPanel> {
   };
   static const _originLabels = {'ag': 'Elegidas por el AG', 'relleno': 'Relleno del TOPTW', 'reintento': 'Agregadas en el reintento'};
 
+  static const _toolLabels = {
+    'corregir_candidatos': 'Corregir candidatos',
+    'quitar_no_accesibles': 'Quitar no accesibles',
+    'agregar_abiertos_en_horario': 'Agregar abiertos en el horario',
+    'ruta_compacta': 'Ruta compacta',
+    'acortar_estancias': 'Acortar estancias',
+    'menos_paradas': 'Una parada menos',
+    'ampliar_busqueda': 'Ampliar la búsqueda',
+    'ruta_sin_regreso': 'Ruta sin regreso',
+    'ampliar_jornada': 'Ampliar la jornada',
+  };
+
+  /// Herramientas del Agente Evaluador: qué tan seguido mejoraron la revisión (señal al momento) y
+  /// el IER de las solicitudes que salieron de ellas frente al de todas (señal del Crítico). Es lo
+  /// que el agente aprende para elegir herramienta (core.policies.tool_confidence).
+  List<Widget> _evaluatorTools(Map c) {
+    final ev = (c['evaluador_tools'] as Map?) ?? {};
+    final tools = ((ev['tools'] as Map?) ?? {}).entries.toList()
+      ..sort((a, b) => ((b.value as Map)['tried'] as num).compareTo((a.value as Map)['tried'] as num));
+    if (tools.isEmpty) return const [];
+    return [
+      Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Herramientas del Agente Evaluador: cuántas veces mejoraron el plan',
+              style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: OhtliColors.subtleText)),
+          const SizedBox(height: 6),
+          LabBars(maxValue: 1, data: [
+            for (final t in tools)
+              MapEntry('${_toolLabels[t.key] ?? t.key} (${(t.value as Map)['tried']})',
+                  ((t.value as Map)['kept_rate'] as num? ?? 0).toDouble()),
+          ]),
+          const SizedBox(height: 6),
+          for (final t in tools)
+            if ((t.value as Map)['ier'] != null)
+              Text(
+                '${_toolLabels[t.key] ?? t.key}: IER ${fmtNum((t.value as Map)['ier'], digits: 2)} '
+                'en ${(t.value as Map)['matured']} solicitudes maduras (todas: ${fmtNum(ev['ier_all'], digits: 2)})',
+                style: labCell(),
+              ),
+        ]),
+      ),
+    ];
+  }
+
   /// Señales nuevas del Crítico: tasa de cambios por origen de parada, motivos de descarte y
   /// señales implícitas (alternativas abiertas, segundos viéndolas, tiempo para decidir).
   List<Widget> _criticExtras(Map c) {
@@ -242,6 +287,7 @@ class _LabSmaPanelState extends State<LabSmaPanel> {
             _group('IER por intención (Comparador)', c['by_intent_category'] as Map?),
             _group('IER por causa probable (auditoría)', c['by_audit_code'] as Map?),
             ..._criticExtras(c),
+            ..._evaluatorTools(c),
           ],
         ]),
       ),
