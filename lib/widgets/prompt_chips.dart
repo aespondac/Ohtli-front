@@ -62,7 +62,47 @@ class PromptChipController extends TextEditingController {
   static const String marker = '￼';
   final List<PromptChip> chips = [];
 
+  /// Etiquetas que la persona dejó como texto («Dejar como texto»): la detección no las vuelve a
+  /// marcar. Clave: tipo y palabras.
+  final Set<String> dismissed = {};
+
+  /// De esas, las que tenían conflicto (aviso): esas sí se omiten del plan. Las demás siguen siendo
+  /// parte de la intención (categorías, tono y datos), solo sin etiqueta.
+  final Set<String> dismissedConflicts = {};
+
+  /// Toque en una etiqueta (menú: dejar como texto, quitar…).
+  void Function(int index, PromptChip chip, Offset globalPosition)? onChipTap;
+
   PromptChipController({super.text});
+
+  static String dismissKey(String kind, String text) => '$kind|${text.trim().toLowerCase()}';
+  bool isDismissed(String kind, String text) => dismissed.contains(dismissKey(kind, text));
+  bool isDismissedText(String text) => dismissed.any((k) => k.endsWith('|${text.trim().toLowerCase()}'));
+
+  bool isDismissedConflict(String kind, String text) => dismissedConflicts.contains(dismissKey(kind, text));
+  bool isDismissedConflictText(String text) =>
+      dismissedConflicts.any((k) => k.endsWith('|${text.trim().toLowerCase()}'));
+
+  /// Tipos de conflicto que la persona dejó como texto (se omiten) y que no tienen otra etiqueta.
+  Set<String> get dismissedConflictKinds {
+    final present = {for (final c in chips) c.kind};
+    return {for (final k in dismissedConflicts) k.split('|').first}.difference(present);
+  }
+
+  /// Deja la etiqueta [index] como texto normal (sus palabras se quedan) y no la vuelve a marcar.
+  void unchip(int index) {
+    var seen = -1;
+    for (var k = 0; k < text.length; k++) {
+      if (text[k] == marker && ++seen == index) {
+        final chip = chips.removeAt(index);
+        dismissed.add(dismissKey(chip.kind, chip.text));
+        if (chip.warning) dismissedConflicts.add(dismissKey(chip.kind, chip.text));
+        final newText = text.substring(0, k) + chip.text + text.substring(k + 1);
+        super.value = TextEditingValue(text: newText, selection: TextSelection.collapsed(offset: k + chip.text.length));
+        return;
+      }
+    }
+  }
 
   /// Texto con las palabras originales en lugar de las etiquetas.
   String get plainText {
@@ -82,6 +122,8 @@ class PromptChipController extends TextEditingController {
   /// Reemplaza todo el contenido por texto plano (sin etiquetas).
   void setPlain(String value) {
     chips.clear();
+    dismissed.clear();
+    dismissedConflicts.clear();
     super.value = TextEditingValue(text: value, selection: TextSelection.collapsed(offset: value.length));
   }
 
@@ -179,11 +221,13 @@ class PromptChipController extends TextEditingController {
       final old = existing[(sp.start, sp.end)];
       final touchesCursor = cursorPlain >= sp.start && cursorPlain <= sp.end;
       if (old == null && touchesCursor) continue;
+      final words = plain.substring(sp.start, sp.end);
+      final built = sp.build(words);
+      if (!built.pinned && isDismissed(built.kind, words)) continue;
       if (newCursor == null && cursorPlain <= sp.start) newCursor = b.length + (cursorPlain - pos);
       b.write(plain.substring(pos, sp.start));
       if (newCursor == null && cursorPlain < sp.end) newCursor = b.length + 1;
       b.write(marker);
-      final built = sp.build(plain.substring(sp.start, sp.end));
       newChips.add(old != null && (old.pinned || old.sameAs(built)) ? old : built);
       pos = sp.end;
     }
@@ -249,10 +293,16 @@ class PromptChipController extends TextEditingController {
           children.add(TextSpan(text: buf.toString()));
           buf.clear();
         }
+        final index = i;
         final chip = chips[i++];
         children.add(WidgetSpan(
           alignment: PlaceholderAlignment.middle,
-          child: PromptChipView(key: ObjectKey(chip), chip: chip),
+          child: PromptChipView(
+            key: ObjectKey(chip),
+            chip: chip,
+            textStyle: style,
+            onTap: onChipTap == null ? null : (pos) => onChipTap!(index, chip, pos),
+          ),
         ));
       } else {
         buf.write(ch);
@@ -264,12 +314,17 @@ class PromptChipController extends TextEditingController {
 }
 
 /// Etiqueta redonda: foto (lugar, amigo) o icono (fecha, presupuesto, horario…).
-/// Al aparecer, crece desde las palabras y pasa un brillo con los colores de Ohtli.
+///
+/// Conversión animada: primero las palabras originales se iluminan de izquierda a derecha con
+/// teal y xoconostle; luego se transforman en la etiqueta, que se asienta con un pequeño rebote y
+/// un halo que se apaga. Solo la primera vez (ver [PromptChip.createdAt]).
 class PromptChipView extends StatefulWidget {
   final PromptChip chip;
-  const PromptChipView({super.key, required this.chip});
+  final TextStyle? textStyle;
+  final void Function(Offset globalPosition)? onTap;
+  const PromptChipView({super.key, required this.chip, this.textStyle, this.onTap});
 
-  static const Duration entrance = Duration(milliseconds: 900);
+  static const Duration entrance = Duration(milliseconds: 1150);
 
   @override
   State<PromptChipView> createState() => _PromptChipViewState();
@@ -277,12 +332,16 @@ class PromptChipView extends StatefulWidget {
 
 class _PromptChipViewState extends State<PromptChipView> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: PromptChipView.entrance);
+  bool _hover = false;
+
+  static const double _wordsEnd = 0.42; // hasta aquí se ven las palabras iluminándose
 
   @override
   void initState() {
     super.initState();
     final age = DateTime.now().difference(widget.chip.createdAt);
-    if (age >= PromptChipView.entrance) {
+    final reduce = WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.disableAnimations;
+    if (age >= PromptChipView.entrance || reduce) {
       _c.value = 1;
     } else {
       _c.forward(from: age.inMilliseconds / PromptChipView.entrance.inMilliseconds);
@@ -295,17 +354,21 @@ class _PromptChipViewState extends State<PromptChipView> with SingleTickerProvid
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _chipBody(Color color, {double glow = 0}) {
     final chip = widget.chip;
-    final color = chip.warning ? OhtliColors.warning : OhtliColors.accentText;
     final photo = chip.photoUrl;
-    final body = Container(
+    return Container(
       padding: EdgeInsets.fromLTRB(photo != null ? 3 : 8, 3, 10, 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.13),
+        color: color.withValues(alpha: _hover ? 0.22 : 0.13),
         borderRadius: BorderRadius.circular(30),
         border: Border.all(color: color.withValues(alpha: chip.warning ? 0.7 : (chip.pinned ? 0.6 : 0.35))),
+        boxShadow: glow > 0
+            ? [
+                BoxShadow(color: OhtliColors.stormyTeal.withValues(alpha: 0.55 * glow), blurRadius: 4 + 14 * glow, spreadRadius: 1 + 3 * glow),
+                BoxShadow(color: OhtliColors.xoconostle.withValues(alpha: 0.35 * glow), blurRadius: 10 + 18 * glow),
+              ]
+            : null,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -327,41 +390,76 @@ class _PromptChipViewState extends State<PromptChipView> with SingleTickerProvid
         ],
       ),
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
-      child: AnimatedBuilder(
-        animation: _c,
-        child: body,
-        builder: (context, child) {
-          final t = _c.value;
-          if (t >= 1) return child!;
-          // Crece y aparece (0–45 %) y luego pasa un brillo de lado a lado (30–100 %)
-          final grow = Curves.easeOutBack.transform((t / 0.45).clamp(0.0, 1.0));
-          final fade = Curves.easeOut.transform((t / 0.35).clamp(0.0, 1.0));
-          final sweep = ((t - 0.3) / 0.7).clamp(0.0, 1.0);
-          return Opacity(
-            opacity: fade,
-            child: Transform.scale(
-              scale: 0.7 + 0.3 * grow,
-              child: ShaderMask(
-                blendMode: BlendMode.srcATop,
-                shaderCallback: (rect) => LinearGradient(
-                  begin: Alignment(-1.6 + 3.2 * sweep, 0),
-                  end: Alignment(-0.6 + 3.2 * sweep, 0),
-                  colors: [
-                    Colors.transparent,
-                    OhtliColors.cempasuchil.withValues(alpha: 0.35 * (1 - sweep)),
-                    OhtliColors.xoconostle.withValues(alpha: 0.35 * (1 - sweep)),
-                    Colors.transparent,
-                  ],
-                  stops: const [0, 0.4, 0.6, 1],
-                ).createShader(rect),
-                child: child,
+  }
+
+  /// Las palabras originales con un resaltado que las recorre de izquierda a derecha.
+  Widget _words(double p) {
+    final style = (widget.textStyle ?? GoogleFonts.inter(fontSize: 15.5, color: OhtliColors.onyx)).copyWith(height: 1.2);
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: FractionallySizedBox(
+              widthFactor: p.clamp(0.02, 1.0),
+              heightFactor: 1,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(8),
+                  gradient: LinearGradient(colors: [
+                    OhtliColors.stormyTeal.withValues(alpha: 0.35),
+                    OhtliColors.xoconostle.withValues(alpha: 0.35),
+                  ]),
+                ),
               ),
             ),
-          );
-        },
-      ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+          child: Text(widget.chip.text, style: style, maxLines: 1),
+        ),
+      ],
     );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final chip = widget.chip;
+    final color = chip.warning ? OhtliColors.warning : OhtliColors.accentText;
+    final animated = AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        final t = _c.value;
+        if (t >= 1) return _chipBody(color);
+        if (t < _wordsEnd) return _words(Curves.easeOutCubic.transform(t / _wordsEnd));
+        final u = (t - _wordsEnd) / (1 - _wordsEnd);
+        return Opacity(
+          opacity: Curves.easeOut.transform((u * 2.2).clamp(0.0, 1.0)),
+          child: Transform.scale(
+            scale: 0.82 + 0.18 * Curves.easeOutBack.transform(u),
+            child: _chipBody(color, glow: 1 - Curves.easeOut.transform(u)),
+          ),
+        );
+      },
+    );
+    Widget body = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+      // La etiqueta pasa del ancho de las palabras al suyo sin brincar
+      child: AnimatedSize(duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic, child: animated),
+    );
+    if (widget.onTap != null) {
+      body = MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: (d) => widget.onTap!(d.globalPosition),
+          child: body,
+        ),
+      );
+    }
+    return Tooltip(message: 'Toca para cambiar o quitar', waitDuration: const Duration(milliseconds: 600), child: body);
   }
 }

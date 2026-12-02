@@ -180,6 +180,41 @@ class TripIntent {
     this.conflicts = const [],
   });
 
+  /// Sin los datos de las etiquetas que la persona dejó como texto (no se aplican al plan).
+  TripIntent withoutKinds(Set<String> kinds) {
+    if (kinds.isEmpty) return this;
+    bool off(String k) => kinds.contains(k);
+    final noBudget = off('budget');
+    final noPlaces = off('places_count');
+    final limit = (limitBy == 'budget' && noBudget) || (limitBy == 'places' && noPlaces) ? null : limitBy;
+    return TripIntent(
+      origin: off('origin') ? null : origin,
+      destination: off('destination') ? null : destination,
+      roundTrip: off('round_trip') ? null : roundTrip,
+      transportMode: off('transport') ? null : transportMode,
+      limitBy: limit,
+      budget: noBudget ? null : budget,
+      maxPlaces: noPlaces ? null : maxPlaces,
+      budgetStrategy: off('saving') ? null : budgetStrategy,
+      travelDate: off('date') ? null : travelDate,
+      startTime: off('schedule') ? null : startTime,
+      endTime: off('schedule') ? null : endTime,
+      companions: off('companions') ? null : companions,
+      places: places,
+      placesNotFound: placesNotFound,
+      missing: {
+        ...missing,
+        if (off('origin')) 'origin',
+        if (off('transport')) 'transport_mode',
+        if (limit == null) 'limit',
+        if (off('date')) 'travel_date',
+        if (off('schedule')) 'schedule',
+      }.toList(),
+      spans: spans,
+      conflicts: conflicts,
+    );
+  }
+
   factory TripIntent.fromJson(Map<String, dynamic> j) {
     final f = (j['fields'] as Map?) ?? const {};
     DateTime? date;

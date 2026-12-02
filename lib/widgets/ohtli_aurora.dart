@@ -5,9 +5,10 @@ import 'package:flutter/material.dart';
 
 import '../theme/colors.dart';
 
-/// Aurora en la parte inferior de «Cuéntanos tu viaje»: manchas de luz con los colores de Ohtli
-/// (teal, xoconostle, cempasúchil) que se mueven despacio y van cambiando de color. Con [active]
-/// (leyendo la descripción o detectando etiquetas) se aviva y se mueve más rápido.
+/// Aurora en la parte inferior de «Cuéntanos tu viaje», al estilo de los asistentes de voz: bandas
+/// de luz suaves que ondulan y van cambiando de tono con los colores predominantes de Ohtli
+/// (teal tormenta y xoconostle, con destellos de sus tonos claros). Con [active] (leyendo la
+/// descripción o detectando etiquetas) sube, se aviva y se mueve más rápido.
 class OhtliAurora extends StatefulWidget {
   final bool active;
   final double height;
@@ -20,7 +21,7 @@ class OhtliAurora extends StatefulWidget {
 class _OhtliAuroraState extends State<OhtliAurora> with TickerProviderStateMixin {
   late final AnimationController _clock = AnimationController(vsync: this, duration: const Duration(seconds: 1))..repeat();
   late final AnimationController _energy =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 900), value: widget.active ? 1 : 0);
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1100), value: widget.active ? 1 : 0);
   double _phase = 0;
   Duration _last = Duration.zero;
 
@@ -35,8 +36,7 @@ class _OhtliAuroraState extends State<OhtliAurora> with TickerProviderStateMixin
     var dt = (now - _last).inMicroseconds / 1e6;
     if (dt < 0 || dt > 0.2) dt = 0.016;
     _last = now;
-    // Más energía, más velocidad
-    _phase += dt * (0.18 + 0.55 * _energy.value);
+    _phase += dt * (0.35 + 0.9 * Curves.easeInOut.transform(_energy.value));
   }
 
   @override
@@ -65,7 +65,10 @@ class _OhtliAuroraState extends State<OhtliAurora> with TickerProviderStateMixin
           child: AnimatedBuilder(
             animation: Listenable.merge([_clock, _energy]),
             builder: (context, _) => CustomPaint(
-              painter: _AuroraPainter(phase: reduceMotion ? 0 : _phase, energy: _energy.value),
+              painter: _AuroraPainter(
+                phase: reduceMotion ? 0 : _phase,
+                energy: Curves.easeInOut.transform(_energy.value),
+              ),
             ),
           ),
         ),
@@ -79,48 +82,104 @@ class _AuroraPainter extends CustomPainter {
   final double energy;
   _AuroraPainter({required this.phase, required this.energy});
 
-  static const List<Color> _palette = [
-    OhtliColors.stormyTeal,
-    OhtliColors.xoconostle,
-    OhtliColors.cempasuchil,
-    Color(0xFF3E8C95), // teal claro
-    OhtliColors.accentLight,
-  ];
+  // Predominantes de Ohtli: teal y xoconostle; sus tonos claros solo como luz
+  static const Color _teal = OhtliColors.stormyTeal; // 2C666E
+  static const Color _tealLight = Color(0xFF4FA3AC);
+  static const Color _xoco = OhtliColors.xoconostle; // 6C3953
+  static const Color _xocoLight = Color(0xFFB0678A);
 
-  Color _colorAt(double t) {
-    final n = _palette.length;
-    final x = (t % 1.0) * n;
-    final i = x.floor() % n;
-    return Color.lerp(_palette[i], _palette[(i + 1) % n], x - x.floor())!;
+  /// Paleta que se desliza: la banda cambia de tono poco a poco de un lado a otro.
+  List<Color> _shifted(double shift, double alpha) {
+    const base = [_teal, _xoco, _tealLight, _xoco, _teal, _xocoLight, _teal];
+    return [
+      for (var i = 0; i < base.length; i++)
+        Color.lerp(base[i], base[(i + 1) % base.length], (shift % 1.0))!.withValues(alpha: alpha),
+    ];
+  }
+
+  Path _ribbon(Size size, double baseY, double amp, double freq, double speed, double offset) {
+    final w = size.width;
+    final h = size.height;
+    final path = Path()..moveTo(0, h);
+    const steps = 48;
+    for (var i = 0; i <= steps; i++) {
+      final x = w * i / steps;
+      final u = i / steps;
+      final y = h * (baseY
+          - amp * math.sin(u * math.pi * 2 * freq + phase * speed + offset)
+          - amp * 0.45 * math.sin(u * math.pi * 2 * (freq * 2.3) - phase * speed * 1.4 + offset * 2));
+      path.lineTo(x, y);
+    }
+    path
+      ..lineTo(w, h)
+      ..close();
+    return path;
   }
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-    final base = 0.32 + 0.38 * energy;
-    canvas.saveLayer(Offset.zero & size, Paint());
-    // Cinco manchas que cruzan de lado a lado a distintas velocidades y con su propio color
-    for (var k = 0; k < 5; k++) {
-      final speed = 0.6 + k * 0.23;
-      final x = w * (0.5 + 0.55 * math.sin(phase * speed + k * 1.7));
-      final y = h * (0.95 - 0.18 * (0.5 + 0.5 * math.sin(phase * (speed + 0.4) + k)));
-      final r = w * (0.28 + 0.06 * math.sin(phase * 0.8 + k * 2.1)) + h * 0.35;
-      final color = _colorAt(phase * 0.05 + k / 5);
-      final paint = Paint()
-        ..shader = ui.Gradient.radial(
-          Offset(x, y),
-          r,
-          [color.withValues(alpha: base * (k.isEven ? 0.9 : 0.7)), color.withValues(alpha: 0)],
-        )
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 40);
-      canvas.drawCircle(Offset(x, y), r, paint);
+    final rect = Offset.zero & size;
+    canvas.saveLayer(rect, Paint());
+
+    // Resplandor de fondo pegado al borde inferior
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..shader = ui.Gradient.linear(Offset(0, h), Offset(0, h * 0.2), [
+          _teal.withValues(alpha: 0.55 + 0.25 * energy),
+          _teal.withValues(alpha: 0),
+        ]),
+    );
+
+    // Tres bandas que ondulan con su propia velocidad; con energía suben y se separan más
+    final lift = 0.10 * energy;
+    final bands = [
+      (base: 0.62 - lift, amp: 0.07 + 0.05 * energy, freq: 0.9, speed: 0.8, off: 0.0, alpha: 0.55, blur: 38.0),
+      (base: 0.70 - lift, amp: 0.06 + 0.05 * energy, freq: 1.3, speed: -1.1, off: 2.1, alpha: 0.50, blur: 30.0),
+      (base: 0.80 - lift * 0.6, amp: 0.05 + 0.03 * energy, freq: 1.7, speed: 1.5, off: 4.2, alpha: 0.65, blur: 22.0),
+    ];
+    for (var k = 0; k < bands.length; k++) {
+      final b = bands[k];
+      final shift = phase * 0.06 + k * 0.33;
+      final slide = (phase * 0.08 * (k.isEven ? 1 : -1)) % 1.0;
+      final colors = _shifted(shift, (b.alpha + 0.2 * energy).clamp(0.0, 1.0));
+      final stops = [for (var i = 0; i < colors.length; i++) i / (colors.length - 1)];
+      canvas.drawPath(
+        _ribbon(size, b.base, b.amp, b.freq, b.speed, b.off),
+        Paint()
+          ..shader = ui.Gradient.linear(
+            Offset(-w * slide, 0),
+            Offset(w * (2 - slide), 0),
+            colors,
+            stops,
+            TileMode.mirror,
+          )
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, b.blur),
+      );
     }
+
+    // Brillo fino en la cresta (más visible con energía)
+    if (energy > 0.01) {
+      canvas.drawPath(
+        _ribbon(size, 0.62 - lift, 0.07 + 0.05 * energy, 0.9, 0.8, 0.0),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..shader = ui.Gradient.linear(Offset.zero, Offset(w, 0), _shifted(phase * 0.1, 0.5 * energy),
+              [for (var i = 0; i < 7; i++) i / 6])
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+      );
+    }
+
     // Se desvanece hacia arriba
-    final fade = Paint()
-      ..blendMode = BlendMode.dstIn
-      ..shader = ui.Gradient.linear(Offset(0, 0), Offset(0, h), [Colors.transparent, Colors.white], [0.0, 0.75]);
-    canvas.drawRect(Offset.zero & size, fade);
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..blendMode = BlendMode.dstIn
+        ..shader = ui.Gradient.linear(Offset.zero, Offset(0, h), [Colors.transparent, Colors.white], [0.0, 0.55]),
+    );
     canvas.restore();
   }
 

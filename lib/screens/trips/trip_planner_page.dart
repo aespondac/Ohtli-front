@@ -549,6 +549,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     SavedPlaces.ensureStarted();
     SavedPlaces.ids.addListener(_loadSavedPlaces);
     _loadSavedPlaces();
+    _customMoodController.onChipTap = _onChipTap;
     // Amigos para reconocer sus nombres en «Cuéntanos tu viaje»
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _loadFriendOptions();
@@ -2047,7 +2048,33 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             onPressed: text.length < 3 || _intentLoading || hasConflicts ? null : () => _analyzeDescription(),
           ),
         ),
-        const SizedBox(height: 40),
+        const SizedBox(height: 14),
+        // Aviso de IA (Términos, sección 6)
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.auto_awesome_outlined, size: 15, color: OhtliColors.subtleText),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  style: OhtliUi.body(size: 12),
+                  children: [
+                    const TextSpan(
+                        text: 'La IA de Ohtli puede cometer errores: te recomendamos verificar siempre lo que se llenó y los resultados. '
+                            'Lo que le escribes es tu responsabilidad. '),
+                    TextSpan(
+                      text: 'Términos',
+                      style: const TextStyle(decoration: TextDecoration.underline, fontWeight: FontWeight.w600),
+                      recognizer: TapGestureRecognizer()..onTap = () => web.window.open('/tyc', '_blank'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 32),
         // Controles avanzados: el formulario completo o el plan a mano
         Text('CONTROLES AVANZADOS', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
         const SizedBox(height: 6),
@@ -2182,6 +2209,47 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         ],
       ),
     );
+  }
+
+  /// Menú de una etiqueta: dejarla como texto (sus palabras se quedan, pero no se aplican),
+  /// cambiar el punto en el mapa o quitarla con sus palabras.
+  Future<void> _onChipTap(int index, PromptChip chip, Offset at) async {
+    final isEndpoint = chip.kind == 'origin' || chip.kind == 'destination';
+    final choice = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy + 8, at.dx + 1, at.dy + 9),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      items: [
+        PopupMenuItem(
+          enabled: false,
+          height: 30,
+          child: Text(chip.label, style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: OhtliColors.subtleText)),
+        ),
+        if (isEndpoint)
+          const PopupMenuItem(value: 'map', child: ListTile(dense: true, leading: Icon(Icons.edit_location_alt_rounded), title: Text('Cambiar en el mapa'))),
+        const PopupMenuItem(
+          value: 'text',
+          child: ListTile(dense: true, leading: Icon(Icons.text_fields_rounded), title: Text('Dejar como texto'),
+              subtitle: Text('Se quedan las palabras como parte de tu intención')),
+        ),
+        const PopupMenuItem(value: 'remove', child: ListTile(dense: true, leading: Icon(Icons.close_rounded), title: Text('Quitar'))),
+      ],
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'map':
+        await _addEndpointChip(chip.kind, initialQuery: chip.data?['name']?.toString() ?? chip.text, replaceIndex: index);
+      case 'text':
+        if (chip.kind == 'place' && chip.poiId != null) {
+          _dismissedPlaceIds.add(chip.poiId!);
+          _requiredPlaces.removeWhere((p) => p.poiId == chip.poiId);
+        }
+        _customMoodController.unchip(index);
+        _scheduleDetect();
+      case 'remove':
+        _customMoodController.removeChipAt(index);
+        _scheduleDetect();
+    }
   }
 
   void _insertPinned(PromptChip chip) {
@@ -2686,10 +2754,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       final warn = sp.kind == 'place_not_found' || hasConflictAt(sp.start, sp.end);
       spans.add((sp.start, sp.end, (t) => _chipForSpan(sp, t, warn), 1));
     }
-    conflicts.addAll([for (final c in serverConflicts) c.message]);
+    conflicts.addAll([
+      for (final c in serverConflicts)
+        if (c.start == null || c.end == null || c.end! > plain.length ||
+            !_customMoodController.isDismissedConflictText(plain.substring(c.start!, c.end!)))
+          c.message,
+    ]);
 
     // Amigos por nombre: la destinataria de la sorpresa y los acompañantes (prompt_people.dart)
-    final people = detectPeople(plain, _friendOptions ?? const <FriendOption>[]);
+    final people = detectPeople(plain, _friendOptions ?? const <FriendOption>[],
+        ignored: (a, b, kind) => _customMoodController.isDismissedConflict(kind, plain.substring(a, b)));
     for (final mf in people.friends) {
       final f = mf.friend;
       spans.add((mf.start, mf.end, (t) => PromptChip(
@@ -2782,8 +2856,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     if (text.length < 3) return;
     _detectTimer?.cancel();
     setState(() => _intentLoading = true);
-    final intent = await TripIntentService.interpret(text, near: _selectedOriginCoords);
+    final read = await TripIntentService.interpret(text, near: _selectedOriginCoords);
     if (!mounted) return;
+    // Lo dejado como texto sigue siendo parte de la intención (categorías, tono, datos); solo los
+    // conflictos que se dejaron como texto se omiten
+    final intent = read?.withoutKinds(_customMoodController.dismissedConflictKinds);
     if (intent == null) {
       setState(() {
         _intentLoading = false;
@@ -2797,7 +2874,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       return;
     }
     // La lectura completa (con Gemini) puede encontrar más conflictos: se avisan antes de avanzar
-    if (_customMoodController.plainText.trim() == text) _applyDetection(_customMoodController.plainText, intent);
+    if (_customMoodController.plainText.trim() == text) _applyDetection(_customMoodController.plainText, read);
     if (_liveConflicts.isNotEmpty && !ignoreConflicts) {
       setState(() => _intentLoading = false);
       return;
@@ -2895,8 +2972,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       }
       _requiredPlaces
         ..clear()
-        ..addAll(it.places);
-      _dismissedPlaceIds.clear();
+        ..addAll(it.places.where((p) => !_dismissedPlaceIds.contains(p.poiId)));
       _placesNotFound = it.placesNotFound;
     });
     final pinnedKinds = {for (final c in _customMoodController.chips) if (c.pinned) c.kind};

@@ -62,7 +62,9 @@ final RegExp _boundAfter = RegExp(r'^\s+(no\s+sabe|no\s+se\s+lo\s+espera|no\s+ti
 final RegExp _listJoin = RegExp(r'^\s*(,|y|e)\s*$');
 
 /// Busca a los amigos por su nombre completo o de pila y decide quién es la destinataria.
-PeopleDetection detectPeople(String plain, List<FriendOption> friendOptions) {
+/// [ignored]: tramos que la persona dejó como texto («Dejar como texto»), que no cuentan.
+PeopleDetection detectPeople(String plain, List<FriendOption> friendOptions,
+    {bool Function(int start, int end, String kind)? ignored}) {
   final folded = foldText(plain);
   final found = <(FriendOption, int, int)>[];
   for (final f in friendOptions) {
@@ -74,6 +76,7 @@ PeopleDetection detectPeople(String plain, List<FriendOption> friendOptions) {
       for (final m in RegExp('(?<![a-z0-9])${RegExp.escape(cand)}(?![a-z0-9])').allMatches(folded)) {
         // Dos amigos con el mismo nombre de pila: gana la mención más larga
         if (found.any((x) => x.$2 < m.end && x.$3 > m.start)) continue;
+        if (ignored != null && ignored(m.start, m.end, 'friend')) continue;
         found.add((f, m.start, m.end));
       }
     }
@@ -94,11 +97,18 @@ PeopleDetection detectPeople(String plain, List<FriendOption> friendOptions) {
       bound[i] = true;
     }
   }
+  final wordMatch = _surpriseWord.firstMatch(folded);
+  final word = wordMatch != null && ignored != null && ignored(wordMatch.start, wordMatch.end, 'surprise') ? null : wordMatch;
+  // Sorpresa dejada como texto: nadie queda ligado a ella
+  if (wordMatch != null && word == null) {
+    for (var i = 0; i < bound.length; i++) {
+      bound[i] = false;
+    }
+  }
   final friends = [
     for (var i = 0; i < found.length; i++)
       MentionedFriend(found[i].$1, found[i].$2, found[i].$3, isSurpriseTarget: bound[i]),
   ];
-  final word = _surpriseWord.firstMatch(folded);
   final detection = PeopleDetection(friends: friends, surpriseWord: word != null ? (word.start, word.end) : null);
 
   final conflicts = <String>[];
