@@ -2,6 +2,7 @@ const functions = require('firebase-functions');
 const admin = require('firebase-admin');
 
 admin.initializeApp();
+const maintenance = require('./maintenance');
 
 /**
  * Helper to strip markdown characters and formatting to yield a clean description text.
@@ -176,6 +177,12 @@ exports.apiGateway = functions.https.onRequest({ secrets: ['GATEWAY_KEY'] }, asy
 
   if (req.method === 'OPTIONS') {
     res.status(204).send('');
+    return;
+  }
+
+  // Mantenimiento: solo el superusuario usa la API (ver functions/maintenance.js). /health queda abierto.
+  if (!req.path.startsWith('/health') && (await maintenance.blocksRequest(admin, maintenance.bearer(req)))) {
+    res.status(503).set('Retry-After', '300').send({ error: 'maintenance' });
     return;
   }
 

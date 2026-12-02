@@ -86,6 +86,10 @@ function makeHandler(admin) {
           res.status(401).json({ error: 'invalid_token' });
           return;
         }
+        if (await require('./maintenance').blocksRequest(admin, match[1])) {
+          res.status(503).json({ error: 'maintenance' });
+          return;
+        }
         const code = crypto.randomBytes(32).toString('base64url');
         const now = Date.now();
         await db().collection('sso_codes').doc(hashCode(code)).set({

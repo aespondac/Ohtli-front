@@ -56,6 +56,10 @@ function makeHandler(admin) {
     const idToken = header.startsWith('Bearer ') ? header.slice(7) : (req.body && req.body.idToken);
     if (!idToken) return res.status(401).json({ error: 'auth' });
 
+    if (await require('./maintenance').blocksRequest(admin, idToken)) {
+      return res.status(503).json({ error: 'maintenance' });
+    }
+
     let uid;
     try {
       uid = (await admin.auth().verifyIdToken(String(idToken))).uid;

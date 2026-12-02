@@ -29,6 +29,19 @@ service firebase.storage {
         && request.auth.token.email_verified == true;
     }
 
+    // MODO MANTENIMIENTO (Mi cuenta → Administración → Mantenimiento): con app_config/maintenance
+    // activo, ya (enabled) o por ventana (startAt/endAt, comparadas con request.time: la hora del
+    // SERVIDOR, no la del dispositivo), todo acceso se rechaza salvo el del superusuario.
+    // app_config sigue de lectura pública: la pantalla de aviso lo lee.
+    function inMaintenance() {
+      return !isSuperUser()
+        && firestore.exists(/databases/(default)/documents/app_config/maintenance)
+        && (firestore.get(/databases/(default)/documents/app_config/maintenance).data.get('enabled', false) == true
+          || (firestore.get(/databases/(default)/documents/app_config/maintenance).data.get('startAt', null) != null
+              && request.time >= firestore.get(/databases/(default)/documents/app_config/maintenance).data.startAt
+              && (firestore.get(/databases/(default)/documents/app_config/maintenance).data.get('endAt', null) == null || request.time < firestore.get(/databases/(default)/documents/app_config/maintenance).data.endAt)));
+    }
+
     // Denegar accesos por defecto
     match /{allPaths=**} {
       allow read, write: if false;
@@ -37,25 +50,34 @@ service firebase.storage {
     // Regla de avatares: lectura pública para que cualquier dispositivo pueda descargarla,
     // pero escritura restringida exclusivamente al dueño autenticado.
     match /users/{userId}/profile.jpg {
-      allow read: if true;
-      allow create, update: if isOwnerImageUpload(userId);
-      allow delete: if isOwner(userId);
+      allow read: if (true
+        ) && !inMaintenance();
+      allow create, update: if (isOwnerImageUpload(userId)
+        ) && !inMaintenance();
+      allow delete: if (isOwner(userId)
+        ) && !inMaintenance();
     }
 
     // Regla de portadas: lectura pública y escritura restringida al dueño
     match /users/{userId}/cover.jpg {
-      allow read: if true;
-      allow create, update: if isOwnerImageUpload(userId);
-      allow delete: if isOwner(userId);
+      allow read: if (true
+        ) && !inMaintenance();
+      allow create, update: if (isOwnerImageUpload(userId)
+        ) && !inMaintenance();
+      allow delete: if (isOwner(userId)
+        ) && !inMaintenance();
     }
     
     // Regla para imágenes de viajes
     match /users/{userId}/trips/{tripId}/{allPaths=**} {
       // Lectura pública de fotos de viaje para compartición en redes y visitantes
-      allow read: if true;
+      allow read: if (true
+        ) && !inMaintenance();
       // El dueño sube, modifica o borra cualquier cosa del viaje
-      allow create, update: if isOwnerImageUpload(userId);
-      allow delete: if isOwner(userId);
+      allow create, update: if (isOwnerImageUpload(userId)
+        ) && !inMaintenance();
+      allow delete: if (isOwner(userId)
+        ) && !inMaintenance();
     }
 
     // Lo que guarda el editor de viajes, que los coautores también usan (si no pueden subir, sus
@@ -63,28 +85,36 @@ service firebase.storage {
     // y las fotos de los bloques: la portada se reemplaza pero no se borra; en sections/ el editor
     // borra las fotos que ya no usa. viajeros/ y lo demás siguen siendo solo del dueño.
     match /users/{userId}/trips/{tripId}/cover.jpg {
-      allow create, update: if isImageUpload() && isTripEditor(userId, tripId);
+      allow create, update: if (isImageUpload() && isTripEditor(userId, tripId)
+        ) && !inMaintenance();
     }
     // Fotos donadas a un lugar del catálogo: las sube quien dona; lectura pública porque, si se
     // aprueban, son la foto del lugar.
     match /place_donations/{userId}/{fileName} {
-      allow read: if true;
-      allow create: if isOwnerImageUpload(userId);
-      allow delete: if isOwner(userId);
+      allow read: if (true
+        ) && !inMaintenance();
+      allow create: if (isOwnerImageUpload(userId)
+        ) && !inMaintenance();
+      allow delete: if (isOwner(userId)
+        ) && !inMaintenance();
     }
 
     // Capturas y fotos de "Enviar comentarios": las sube quien comenta (hasta 5 MB) y solo las
     // ve el superusuario en "Comentarios de la app". Nadie las cambia después.
     match /app_feedback/{userId}/{feedbackId}/{fileName} {
-      allow read: if isSuperUser();
-      allow create: if isOwner(userId)
+      allow read: if (isSuperUser()
+        ) && !inMaintenance();
+      allow create: if (isOwner(userId)
         && request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/(png|jpeg|webp|gif)');
+        && request.resource.contentType.matches('image/(png|jpeg|webp|gif)')
+        ) && !inMaintenance();
     }
 
     match /users/{userId}/trips/{tripId}/sections/{fileName} {
-      allow create, update: if isImageUpload() && isTripEditor(userId, tripId);
-      allow delete: if isTripEditor(userId, tripId);
+      allow create, update: if (isImageUpload() && isTripEditor(userId, tripId)
+        ) && !inMaintenance();
+      allow delete: if (isTripEditor(userId, tripId)
+        ) && !inMaintenance();
     }
   }
 }

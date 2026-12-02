@@ -20,6 +20,19 @@ service cloud.firestore {
         && request.auth.token.email_verified == true;
     }
 
+    // MODO MANTENIMIENTO (Mi cuenta → Administración → Mantenimiento): con app_config/maintenance
+    // activo, ya (enabled) o por ventana (startAt/endAt, comparadas con request.time: la hora del
+    // SERVIDOR, no la del dispositivo), todo acceso se rechaza salvo el del superusuario.
+    // app_config sigue de lectura pública: la pantalla de aviso lo lee.
+    function inMaintenance() {
+      return !isSuperUser()
+        && exists(/databases/$(database)/documents/app_config/maintenance)
+        && (get(/databases/$(database)/documents/app_config/maintenance).data.get('enabled', false) == true
+          || (get(/databases/$(database)/documents/app_config/maintenance).data.get('startAt', null) != null
+              && request.time >= get(/databases/$(database)/documents/app_config/maintenance).data.startAt
+              && (get(/databases/$(database)/documents/app_config/maintenance).data.get('endAt', null) == null || request.time < get(/databases/$(database)/documents/app_config/maintenance).data.endAt)));
+    }
+
     // Las notas de versión (kind == 'release_notes') solo las guarda el superusuario,
     // y sin coautores: nadie que no sea administrador puede figurar como autor.
     function notReleaseNotesUnlessSuper() {
@@ -165,31 +178,36 @@ service cloud.firestore {
       // Condiciones con .get(): Firestore puede comprobarlas a partir de los filtros
       // de la consulta (arrayContains en coAuthorIds / surpriseTargetIds). Con las
       // comprobaciones "'campo' in resource.data" las consultas de Mis viajes se rechazaban.
-      allow read: if (request.auth != null && (
+      allow read: if ((request.auth != null && (
         request.auth.uid == resource.data.get('userId', '') ||
         request.auth.uid in resource.data.get('coAuthorIds', []) ||
         request.auth.uid in resource.data.get('surpriseTargetIds', [])
-      )) || (resource.data.get('status', '') == 'published' && resource.data.get('visibility', '') == 'public');
+      )) || (resource.data.get('status', '') == 'published' && resource.data.get('visibility', '') == 'public')
+        ) && !inMaintenance();
       
-      allow update: if tripUpdateAllowed(resource.data) && notReleaseNotesUnlessSuper();
+      allow update: if (tripUpdateAllowed(resource.data) && notReleaseNotesUnlessSuper()
+        ) && !inMaintenance();
     }
 
     // Perfil visible para los demás: solo campos de presentación. Lo escribe su dueño al
     // guardar su perfil (lib/services/public_profiles.dart). Lo lee cualquiera, igual que
     // el visor de viajes públicos sin sesión.
     match /public_profiles/{userId} {
-      allow read: if true;
-      allow create, update: if request.auth != null && request.auth.uid == userId
+      allow read: if (true
+        ) && !inMaintenance();
+      allow create, update: if (request.auth != null && request.auth.uid == userId
         && request.resource.data.keys().hasOnly([
           'uid', 'updatedAt', 'displayName', 'photoURL', 'coverURL', 'coverUrl', 'usertag',
           'activeTitleId', 'possessedTitles', 'moments', 'createdAt', 'profilePrivate', 'isDeleted', 'searchKeys'
         ])
         && (!('searchKeys' in request.resource.data)
             || (request.resource.data.searchKeys is list && request.resource.data.searchKeys.size() <= 80))
-        && request.resource.data.get('uid', userId) == userId;
-      allow delete: if request.auth != null && (
+        && request.resource.data.get('uid', userId) == userId
+        ) && !inMaintenance();
+      allow delete: if (request.auth != null && (
         request.auth.uid == userId || sameVerifiedEmailAs(userId)
-      );
+      )
+        ) && !inMaintenance();
     }
 
     match /users/{userId} {
@@ -198,102 +216,125 @@ service cloud.firestore {
       // perfil de gustos, en /users/{userId}/private/account. El motor y las Cloud
       // Functions usan el Admin SDK, que no pasa por estas reglas.
       // Excepción: restaurar una cuenta dada de baja con el mismo correo verificado.
-      allow read: if request.auth != null && (
+      allow read: if (request.auth != null && (
         request.auth.uid == userId || sameVerifiedEmailAs(userId)
-      );
+      )
+        ) && !inMaintenance();
       // Borrar un perfil antiguo dado de baja: solo con el mismo correo verificado
       // (el correo vive en el documento privado).
-      allow delete: if request.auth != null && (
+      allow delete: if (request.auth != null && (
         request.auth.uid == userId || sameVerifiedEmailAs(userId)
-      );
-      allow create: if request.auth != null && request.auth.uid == userId;
-      allow update: if request.auth != null && (
+      )
+        ) && !inMaintenance();
+      allow create: if (request.auth != null && request.auth.uid == userId
+        ) && !inMaintenance();
+      allow update: if (request.auth != null && (
         request.auth.uid == userId || onlyOwnUidInFriendsChange()
-      );
+      )
+        ) && !inMaintenance();
 
       // Amigos, seguidos y seguidores: el dueño, sus amigos y, si el perfil es público, todos.
       match /social/graph {
-        allow read: if (request.auth != null && request.auth.uid == userId)
+        allow read: if ((request.auth != null && request.auth.uid == userId)
           || !profileIsPrivate(userId)
-          || (request.auth != null && resource != null && request.auth.uid in resource.data.get('friends', []));
-        allow create: if request.auth != null && (request.auth.uid == userId
-          || othersSelfOnlyCreate(['friends', 'followers']));
-        allow update: if request.auth != null && (request.auth.uid == userId
-          || othersSelfOnlyUpdate(['friends', 'followers']));
-        allow delete: if request.auth != null && request.auth.uid == userId;
+          || (request.auth != null && resource != null && request.auth.uid in resource.data.get('friends', []))
+        ) && !inMaintenance();
+        allow create: if (request.auth != null && (request.auth.uid == userId
+          || othersSelfOnlyCreate(['friends', 'followers']))
+        ) && !inMaintenance();
+        allow update: if (request.auth != null && (request.auth.uid == userId
+          || othersSelfOnlyUpdate(['friends', 'followers']))
+        ) && !inMaintenance();
+        allow delete: if (request.auth != null && request.auth.uid == userId
+        ) && !inMaintenance();
       }
       // Mejores amigos: solo su dueño los ve. Los demás solo marcan si lo tienen como
       // mejor amigo (closeFriendOf), agregándose o quitándose a sí mismos.
       match /social/close {
-        allow read, delete: if request.auth != null && request.auth.uid == userId;
-        allow create: if request.auth != null && (request.auth.uid == userId
-          || othersSelfOnlyCreate(['closeFriendOf']));
-        allow update: if request.auth != null && (request.auth.uid == userId
-          || othersSelfOnlyUpdate(['closeFriendOf']));
+        allow read, delete: if (request.auth != null && request.auth.uid == userId
+        ) && !inMaintenance();
+        allow create: if (request.auth != null && (request.auth.uid == userId
+          || othersSelfOnlyCreate(['closeFriendOf']))
+        ) && !inMaintenance();
+        allow update: if (request.auth != null && (request.auth.uid == userId
+          || othersSelfOnlyUpdate(['closeFriendOf']))
+        ) && !inMaintenance();
       }
 
       // Datos personales (correo, teléfono, direcciones, privacidad): solo su dueño.
       match /private/{docId} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+        allow read, write: if (request.auth != null && request.auth.uid == userId
+        ) && !inMaintenance();
       }
 
       // Tokens de avisos push (FCM), uno por dispositivo: solo su dueño. Las Cloud Functions los
       // leen con el Admin SDK para mandar cada aviso (functions/push.js).
       match /push_tokens/{token} {
-        allow read, delete: if request.auth != null && request.auth.uid == userId;
-        allow create, update: if request.auth != null && request.auth.uid == userId
+        allow read, delete: if (request.auth != null && request.auth.uid == userId
+        ) && !inMaintenance();
+        allow create, update: if (request.auth != null && request.auth.uid == userId
           && request.resource.data.keys().hasOnly(['token', 'platform', 'standalone', 'updatedAt'])
           && request.resource.data.token == token
           && request.resource.data.platform is string
-          && request.resource.data.updatedAt == request.time;
+          && request.resource.data.updatedAt == request.time
+        ) && !inMaintenance();
       }
       
       // Notifications Subcollection: Users can see their own notifications.
       // Anyone authenticated can create notifications (for sending friend requests).
       match /notifications/{notificationId} {
-        allow read: if request.auth != null && request.auth.uid == userId;
+        allow read: if (request.auth != null && request.auth.uid == userId
+        ) && !inMaintenance();
         // Crear: para ti mismo, o a otro usuario firmando con tu propio uid como remitente.
-        allow create: if request.auth != null && (
+        allow create: if (request.auth != null && (
           request.auth.uid == userId ||
           request.resource.data.get('senderId', '') == request.auth.uid
-        );
-        allow update, delete: if request.auth != null && request.auth.uid == userId;
+        )
+        ) && !inMaintenance();
+        allow update, delete: if (request.auth != null && request.auth.uid == userId
+        ) && !inMaintenance();
       }
       
       // Trips Collection
       match /trips/{tripId} {
         // Read: Owner, co-author (list), surprise target (list), or public if published & public
-        allow read: if (request.auth != null && (
+        allow read: if ((request.auth != null && (
           request.auth.uid == userId || 
           (resource.data.coAuthorIds != null && request.auth.uid in resource.data.coAuthorIds) ||
           (resource.data.surpriseTargetIds != null && request.auth.uid in resource.data.surpriseTargetIds)
-        )) || (resource != null && resource.data.status == 'published' && resource.data.visibility == 'public');
+        )) || (resource != null && resource.data.status == 'published' && resource.data.visibility == 'public')
+        ) && !inMaintenance();
         
         // Create/Delete: Only owner (y notas de versión solo el superusuario)
-        allow create: if request.auth != null && request.auth.uid == userId && notReleaseNotesUnlessSuper()
-          && request.resource.data.get('editorIds', []).toSet().hasOnly([request.auth.uid]);
-        allow delete: if request.auth != null && request.auth.uid == userId;
+        allow create: if (request.auth != null && request.auth.uid == userId && notReleaseNotesUnlessSuper()
+          && request.resource.data.get('editorIds', []).toSet().hasOnly([request.auth.uid])
+        ) && !inMaintenance();
+        allow delete: if (request.auth != null && request.auth.uid == userId
+        ) && !inMaintenance();
         
         // Update: Owner, co-author, or surprise target (to mark as opened)
-        allow update: if tripUpdateAllowed(resource.data) && notReleaseNotesUnlessSuper();
+        allow update: if (tripUpdateAllowed(resource.data) && notReleaseNotesUnlessSuper()
+        ) && !inMaintenance();
         
         // Trip Details Content
         match /details/content {
           // Read: Owner, co-author, surprise target, or public if parent trip is published & public
-          allow read: if (request.auth != null && (
+          allow read: if ((request.auth != null && (
             request.auth.uid == userId || 
             (get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.coAuthorIds != null && request.auth.uid in get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.coAuthorIds) ||
             (get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.surpriseTargetIds != null && request.auth.uid in get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.surpriseTargetIds)
           )) || (
             get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.status == 'published' && 
             get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.visibility == 'public'
-          );
+          )
+        ) && !inMaintenance();
           
           // Write: Owner or co-author
-          allow write: if request.auth != null && (
+          allow write: if (request.auth != null && (
             request.auth.uid == userId || 
             (get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.coAuthorIds != null && request.auth.uid in get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.coAuthorIds)
-          );
+          )
+        ) && !inMaintenance();
         }
 
         // --- Mensajes y reacciones del grupo ---
@@ -301,17 +342,19 @@ service cloud.firestore {
         // solo los miembros del viaje escriben y reaccionan.
         // Mensajes tipo burbuja anclados a un bloque.
         match /notes/{noteId} {
-          allow read: if isTripMember(userId, tripId) || isPublicTrip(userId, tripId);
-          allow create: if isTripMember(userId, tripId)
+          allow read: if (isTripMember(userId, tripId) || isPublicTrip(userId, tripId)
+        ) && !inMaintenance();
+          allow create: if (isTripMember(userId, tripId)
             && request.resource.data.keys().hasOnly(['blockId', 'authorId', 'authorName', 'authorPhoto', 'text', 'createdAt', 'reactions'])
             && request.resource.data.authorId == request.auth.uid
             && request.resource.data.blockId is string
             && request.resource.data.text is string
             && request.resource.data.text.size() > 0
             && request.resource.data.text.size() <= 1000
-            && request.resource.data.get('reactions', {}).size() == 0;
+            && request.resource.data.get('reactions', {}).size() == 0
+        ) && !inMaintenance();
           // El autor edita su texto; cualquier miembro cambia solo su propia reacción.
-          allow update: if isTripMember(userId, tripId) && (
+          allow update: if (isTripMember(userId, tripId) && (
             (request.auth.uid == resource.data.authorId
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'editedAt'])
               && request.resource.data.text is string
@@ -319,38 +362,49 @@ service cloud.firestore {
               && request.resource.data.text.size() <= 1000) ||
             (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
               && request.resource.data.get('reactions', {}).diff(resource.data.get('reactions', {})).affectedKeys().hasOnly([request.auth.uid]))
-          );
-          allow delete: if isTripMember(userId, tripId)
-            && (request.auth.uid == resource.data.authorId || request.auth.uid == userId);
+          )
+        ) && !inMaintenance();
+          allow delete: if (isTripMember(userId, tripId)
+            && (request.auth.uid == resource.data.authorId || request.auth.uid == userId)
+        ) && !inMaintenance();
         }
 
         // Reacciones a un bloque: un documento por bloque, un campo por usuario.
         match /reactions/{blockId} {
-          allow read: if isTripMember(userId, tripId) || isPublicTrip(userId, tripId);
-          allow create: if isTripMember(userId, tripId)
-            && request.resource.data.keys().hasOnly([request.auth.uid]);
-          allow update: if isTripMember(userId, tripId)
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([request.auth.uid]);
+          allow read: if (isTripMember(userId, tripId) || isPublicTrip(userId, tripId)
+        ) && !inMaintenance();
+          allow create: if (isTripMember(userId, tripId)
+            && request.resource.data.keys().hasOnly([request.auth.uid])
+        ) && !inMaintenance();
+          allow update: if (isTripMember(userId, tripId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([request.auth.uid])
+        ) && !inMaintenance();
           // Solo el dueño del viaje las borra (p. ej. al reemplazar el contenido del viaje).
-          allow delete: if request.auth != null && request.auth.uid == userId;
+          allow delete: if (request.auth != null && request.auth.uid == userId
+        ) && !inMaintenance();
         }
 
         // Votos de una propuesta de lugares: un documento por propuesta, un campo por persona
         // (el lugar que eligió). Votan el dueño y los coautores; cada quien solo su voto.
         match /votes/{proposalId} {
-          allow read: if isTripMember(userId, tripId);
-          allow create: if isTripEditor(userId, tripId)
-            && request.resource.data.keys().hasOnly([request.auth.uid]);
-          allow update: if isTripEditor(userId, tripId)
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([request.auth.uid]);
-          allow delete: if request.auth != null && request.auth.uid == userId;
+          allow read: if (isTripMember(userId, tripId)
+        ) && !inMaintenance();
+          allow create: if (isTripEditor(userId, tripId)
+            && request.resource.data.keys().hasOnly([request.auth.uid])
+        ) && !inMaintenance();
+          allow update: if (isTripEditor(userId, tripId)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([request.auth.uid])
+        ) && !inMaintenance();
+          allow delete: if (request.auth != null && request.auth.uid == userId
+        ) && !inMaintenance();
         }
 
         // Presencia en el editor (edición en vivo): quién lo tiene abierto y en qué bloque
         // escribe. La leen el dueño y los coautores; cada quien escribe solo su documento.
         match /presence/{uid} {
-          allow read: if isTripEditor(userId, tripId);
-          allow create, update: if isTripEditor(userId, tripId)
+          allow read: if (isTripEditor(userId, tripId)
+        ) && !inMaintenance();
+          allow create, update: if (isTripEditor(userId, tripId)
             && request.auth.uid == uid
             && request.resource.data.keys().hasOnly(['name', 'photo', 'blockId', 'lastSeen'])
             && request.resource.data.name is string
@@ -359,8 +413,10 @@ service cloud.firestore {
                 || (request.resource.data.photo is string && request.resource.data.photo.size() <= 2048))
             && (request.resource.data.get('blockId', null) == null
                 || (request.resource.data.blockId is string && request.resource.data.blockId.size() <= 200))
-            && request.resource.data.lastSeen == request.time;
-          allow delete: if request.auth != null && request.auth.uid == uid;
+            && request.resource.data.lastSeen == request.time
+        ) && !inMaintenance();
+          allow delete: if (request.auth != null && request.auth.uid == uid
+        ) && !inMaintenance();
         }
       }
     }
@@ -378,21 +434,24 @@ service cloud.firestore {
           request.auth.uid in get(/databases/$(database)/documents/users/$(ownerId)/trips/$(tripId)).data.get('coAuthorIds', [])
         );
       }
-      allow read, delete: if followOwnId() && (resource == null || resource.data.uid == request.auth.uid);
-      allow create: if followOwnId()
+      allow read, delete: if (followOwnId() && (resource == null || resource.data.uid == request.auth.uid)
+        ) && !inMaintenance();
+      allow create: if (followOwnId()
         && request.resource.data.uid == request.auth.uid
         && followId == request.resource.data.tripId + '_' + request.auth.uid
         && request.resource.data.keys().hasOnly(['uid', 'ownerId', 'tripId', 'day', 'tz', 'tzOffsetMin', 'enabled', 'sent', 'updatedAt'])
         && request.resource.data.enabled is bool
-        && canEditTrip(request.resource.data.ownerId, request.resource.data.tripId);
-      allow update: if followOwnId()
+        && canEditTrip(request.resource.data.ownerId, request.resource.data.tripId)
+        ) && !inMaintenance();
+      allow update: if (followOwnId()
         && resource.data.uid == request.auth.uid
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.tripId == resource.data.tripId
         && request.resource.data.ownerId == resource.data.ownerId
         && request.resource.data.enabled is bool
         && request.resource.data.get('sent', []).size() <= 100
-        && request.resource.data.keys().hasOnly(['uid', 'ownerId', 'tripId', 'day', 'tz', 'tzOffsetMin', 'enabled', 'sent', 'updatedAt', 'endedBy', 'lastAlertAt']);
+        && request.resource.data.keys().hasOnly(['uid', 'ownerId', 'tripId', 'day', 'tz', 'tzOffsetMin', 'enabled', 'sent', 'updatedAt', 'endedBy', 'lastAlertAt'])
+        ) && !inMaintenance();
     }
 
     // Avisos con fecha en el futuro (planes sorpresa) esperando su push: solo las Cloud Functions.
@@ -405,47 +464,56 @@ service cloud.firestore {
     // Usertags (@nombre) únicos: cualquiera consulta uno exacto; nadie lista la colección.
     // Solo puedes reservar uno libre a tu nombre y liberar el tuyo.
     match /usertags/{tag} {
-      allow get: if true;
+      allow get: if (true
+        ) && !inMaintenance();
       allow list: if false;
       // Reservados (Ohtli, personal, autoridades) y prohibidos (groserías, odio, delitos…):
       // la misma lista básica que lib/services/profile_directory.dart.
-      allow create: if request.auth != null
+      allow create: if (request.auth != null
         && tag.matches('^[a-z0-9._]{3,20}$')
         && !tag.matches('.*(ohtli|admin|soporte|support|oficial|official|staff|moderador|moderator).*')
         && !(tag in ['root', 'system', 'sistema', 'api', 'www', 'app', 'labs', 'null', 'undefined', 'help', 'ayuda', 'equipo', 'team', 'seguridad', 'security', 'gob', 'gobierno', 'cdmx', 'presidencia', 'policia', 'sat', 'imss', 'ine', 'verificado', 'verified', 'mod', 'info', 'contacto', 'contact', 'legal'])
         && !tag.matches('.*(puta|puto|pendej|verga|chinga|culero|mierda|cabron|pinche|joto|maricon|nazi|hitler|kkk|fuck|shit|bitch|nigg|porn|pedofil|pederast|violador|narco|sicario|terroris).*')
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.keys().hasOnly(['uid', 'createdAt']);
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt'])
+        ) && !inMaintenance();
       allow update: if false;
-      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow delete: if (request.auth != null && resource.data.uid == request.auth.uid
+        ) && !inMaintenance();
     }
 
     // Correo y teléfono de perfiles públicos, solo como hash (sha256): se consulta uno exacto,
     // nunca se lista. Solo la función contactDirectory escribe (con datos verificados por
     // Firebase Auth: teléfono por SMS y correo verificado), así nadie registra los de otro.
     match /contact_directory/{hash} {
-      allow get: if request.auth != null;
+      allow get: if (request.auth != null
+        ) && !inMaintenance();
       allow list, write: if false;
     }
 
     match /friend_requests/{requestId} {
-      allow read: if request.auth != null &&
-        request.auth.uid in [resource.data.get('senderId', ''), resource.data.get('receiverId', '')];
-      allow create: if request.auth != null && request.resource.data.senderId == request.auth.uid;
-      allow update: if request.auth != null &&
+      allow read: if (request.auth != null &&
+        request.auth.uid in [resource.data.get('senderId', ''), resource.data.get('receiverId', '')]
+        ) && !inMaintenance();
+      allow create: if (request.auth != null && request.resource.data.senderId == request.auth.uid
+        ) && !inMaintenance();
+      allow update: if (request.auth != null &&
         request.auth.uid in [resource.data.get('senderId', ''), resource.data.get('receiverId', '')] &&
         request.resource.data.senderId == resource.data.senderId &&
-        request.resource.data.receiverId == resource.data.receiverId;
-      allow delete: if request.auth != null &&
-        request.auth.uid in [resource.data.get('senderId', ''), resource.data.get('receiverId', '')];
+        request.resource.data.receiverId == resource.data.receiverId
+        ) && !inMaintenance();
+      allow delete: if (request.auth != null &&
+        request.auth.uid in [resource.data.get('senderId', ''), resource.data.get('receiverId', '')]
+        ) && !inMaintenance();
     }
 
     // Restaurar una cuenta dada de baja: buscar su documento privado por correo, solo si
     // el correo coincide con el de la sesión y está verificado.
     match /{path=**}/private/{docId} {
-      allow read, delete: if request.auth != null &&
+      allow read, delete: if (request.auth != null &&
         request.auth.token.email_verified == true &&
-        resource.data.get('email', '') == request.auth.token.email;
+        resource.data.get('email', '') == request.auth.token.email
+        ) && !inMaintenance();
     }
 
     // Comentarios de "Enviar comentarios" (lib/widgets/feedback_dialog.dart). Cualquiera con
@@ -453,7 +521,7 @@ service cloud.firestore {
     // superusuario los lee y marca como revisados o resueltos en "Comentarios de la app"; la
     // Cloud Function feedbackEmail los manda por correo. Ver functions/feedback.js.
     match /app_feedback/{feedbackId} {
-      allow create: if request.auth != null
+      allow create: if (request.auth != null
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly(['uid', 'message', 'category', 'screen', 'appVersion',
              'browser', 'viewport', 'language', 'context', 'device', 'system', 'user', 'errors',
@@ -486,11 +554,14 @@ service cloud.firestore {
         && request.resource.data.get('errors', []).size() <= 10
         && request.resource.data.get('screenshots', []) is list
         && request.resource.data.get('screenshots', []).size() <= 3
-        && request.resource.data.createdAt == request.time;
-      allow read: if isSuperUser();
-      allow update: if isSuperUser()
+        && request.resource.data.createdAt == request.time
+        ) && !inMaintenance();
+      allow read: if (isSuperUser()
+        ) && !inMaintenance();
+      allow update: if (isSuperUser()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewNote', 'reviewedAt'])
-        && request.resource.data.status in ['new', 'reviewed', 'resolved', 'fixed'];
+        && request.resource.data.status in ['new', 'reviewed', 'resolved', 'fixed']
+        ) && !inMaintenance();
       allow delete: if false;
     }
 
@@ -498,47 +569,56 @@ service cloud.firestore {
     // donaciones, reportes y comentarios). Solo el superusuario; las Cloud Functions los leen
     // con el Admin SDK. Ver lib/services/admin_inbox.dart y functions/feedback.js.
     match /admin_settings/{docId} {
-      allow read, write: if isSuperUser();
+      allow read, write: if (isSuperUser()
+        ) && !inMaintenance();
     }
 
     // Titles Collection
     match /titles/{titleId} {
-      allow read: if true;
+      allow read: if (true
+        ) && !inMaintenance();
       // Catálogo fijo: lo administran la consola, el motor y el superusuario (títulos por aportar)
-      allow write: if isSuperUser();
+      allow write: if (isSuperUser()
+        ) && !inMaintenance();
     }
 
     // Labs Waitlist Collection
     match /labs_waitlist/{userId} {
       // Cada quien lee y crea su solicitud; se crea siempre "pending" (antes se podía crear ya
       // "approved" por REST). Solo el superusuario la aprueba o rechaza.
-      allow read: if isSuperUser() || (request.auth != null && request.auth.uid == userId);
-      allow create: if request.auth != null && request.auth.uid == userId
+      allow read: if (isSuperUser() || (request.auth != null && request.auth.uid == userId)
+        ) && !inMaintenance();
+      allow create: if (request.auth != null && request.auth.uid == userId
         && request.resource.data.get('status', 'pending') == 'pending'
-        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'agreedToTerms', 'status', 'updatedAt', 'createdAt']);
-      allow update, delete: if isSuperUser();
+        && request.resource.data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'agreedToTerms', 'status', 'updatedAt', 'createdAt'])
+        ) && !inMaintenance();
+      allow update, delete: if (isSuperUser()
+        ) && !inMaintenance();
     }
 
     // Yollotl Engine Jobs (Async ETL & Agents)
     match /recolector_jobs/{jobId} {
-      allow read: if true;
+      allow read: if (true
+        ) && !inMaintenance();
     }
     // Solicitud de viaje en grupo. Quien organiza decide a quién invita; cada invitado responde,
     // suma su intención y vota solo en su propia llave: nadie responde por otro (el motor usa
     // los gustos de quien aceptó) y el organizador no puede marcar a nadie como "aceptó".
     match /group_trips/{groupId} {
-      allow read: if request.auth != null && (
+      allow read: if (request.auth != null && (
         request.auth.uid == resource.data.hostId ||
         request.auth.uid in resource.data.get('invitedIds', [])
-      );
-      allow create: if request.auth != null
+      )
+        ) && !inMaintenance();
+      allow create: if (request.auth != null
         && request.resource.data.hostId == request.auth.uid
         && !(request.auth.uid in request.resource.data.get('invitedIds', []))
         && request.resource.data.get('responses', {}).size() == 0
         && request.resource.data.get('intentions', {}).size() == 0
         && request.resource.data.get('votes', {}).size() == 0
-        && request.resource.data.get('declineReasons', {}).size() == 0;
-      allow update: if request.auth != null && (
+        && request.resource.data.get('declineReasons', {}).size() == 0
+        ) && !inMaintenance();
+      allow update: if (request.auth != null && (
         (request.auth.uid == resource.data.hostId
           && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['hostId', 'responses', 'intentions', 'declineReasons'])
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['votes'])
@@ -559,40 +639,48 @@ service cloud.firestore {
               || !(request.auth.uid in request.resource.data.get('votes', {}))
               || (resource.data.get('status', '') == 'voting'
                   && request.resource.data.get('responses', {}).get(request.auth.uid, '') == 'accepted')))
-      );
-      allow delete: if request.auth != null && request.auth.uid == resource.data.hostId;
+      )
+        ) && !inMaintenance();
+      allow delete: if (request.auth != null && request.auth.uid == resource.data.hostId
+        ) && !inMaintenance();
     }
 
     match /itinerary_jobs/{jobId} {
       // El job incluye la solicitud del usuario (presupuesto, origen): solo su dueño lo lee.
-      allow read: if request.auth != null && (
+      allow read: if (request.auth != null && (
         (resource.data != null && 'user_id' in resource.data && resource.data.user_id == request.auth.uid) ||
         (resource.data != null && 'userId' in resource.data && resource.data.userId == request.auth.uid)
-      );
-      allow create: if request.auth != null && (
+      )
+        ) && !inMaintenance();
+      allow create: if (request.auth != null && (
         (!('user_id' in request.resource.data) && !('userId' in request.resource.data)) ||
         ('user_id' in request.resource.data && request.resource.data.user_id == request.auth.uid) ||
         ('userId' in request.resource.data && request.resource.data.userId == request.auth.uid)
-      );
-      allow update: if request.auth != null && (
+      )
+        ) && !inMaintenance();
+      allow update: if (request.auth != null && (
         (!('user_id' in resource.data) && !('userId' in resource.data)) ||
         ('user_id' in resource.data && resource.data.user_id == request.auth.uid) ||
         ('userId' in resource.data && resource.data.userId == request.auth.uid) ||
         ('user_id' in request.resource.data && request.resource.data.user_id == request.auth.uid) ||
         ('userId' in request.resource.data && request.resource.data.userId == request.auth.uid)
-      );
-      allow delete: if request.auth != null && (
+      )
+        ) && !inMaintenance();
+      allow delete: if (request.auth != null && (
         (!('user_id' in resource.data) && !('userId' in resource.data)) ||
         ('user_id' in resource.data && resource.data.user_id == request.auth.uid) ||
         ('userId' in resource.data && resource.data.userId == request.auth.uid)
-      );
+      )
+        ) && !inMaintenance();
     }
 
     // Points of Interest (POIs) - Production & Lab Sandbox indexed by Yollotl Recolector
     match /pois/{poiId} {
-      allow read: if true;
+      allow read: if (true
+        ) && !inMaintenance();
       // Solo el superusuario añade lugares (al aprobar una sugerencia); el motor escribe con su cuenta de servicio
-      allow create, update: if isSuperUser();
+      allow create, update: if (isSuperUser()
+        ) && !inMaintenance();
       allow delete: if false;
     }
 
@@ -606,7 +694,7 @@ service cloud.firestore {
     // Lugares sugeridos desde el editor de viajes. Solo se usan en el viaje de quien los
     // sugiere hasta que el superusuario los aprueba (entonces se copian a /pois con el mismo id).
     match /poi_suggestions/{suggestionId} {
-      allow create: if request.auth != null
+      allow create: if (request.auth != null
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.name is string
@@ -615,29 +703,36 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['name', 'category', 'location', 'address', 'description',
              'photo_url', 'price_mxn_avg', 'status', 'createdBy', 'createdByName', 'tripId', 'createdAt',
              'subcategories', 'vibe_tags', 'ideal_for', 'price_level', 'opening_hours', 'wheelchair_accessible',
-             'musica_en_vivo', 'consumo_alcohol', 'area_verde_cercana', 'patrimonio_historico', 'tips']);
-      allow read: if isSuperUser() || (request.auth != null && resource.data.createdBy == request.auth.uid);
+             'musica_en_vivo', 'consumo_alcohol', 'area_verde_cercana', 'patrimonio_historico', 'tips'])
+        ) && !inMaintenance();
+      allow read: if (isSuperUser() || (request.auth != null && resource.data.createdBy == request.auth.uid)
+        ) && !inMaintenance();
       // El perfil (receta y vector) y la aprobación los escribe el motor con su cuenta de servicio
-      allow update: if isSuperUser();
-      allow delete: if isSuperUser() || (request.auth != null && resource.data.createdBy == request.auth.uid && resource.data.status == 'pending');
+      allow update: if (isSuperUser()
+        ) && !inMaintenance();
+      allow delete: if (isSuperUser() || (request.auth != null && resource.data.createdBy == request.auth.uid && resource.data.status == 'pending')
+        ) && !inMaintenance();
 
       // Información que aportan otras personas desde el visor mientras la sugerencia está pendiente
       match /contributions/{contributionId} {
-        allow create: if request.auth != null
+        allow create: if (request.auth != null
           && request.resource.data.by == request.auth.uid
           && get(/databases/$(database)/documents/poi_suggestions/$(suggestionId)).data.status == 'pending'
           && request.resource.data.keys().hasOnly(['subcategories', 'vibe_tags', 'ideal_for', 'price_level',
                'opening_hours', 'wheelchair_accessible', 'musica_en_vivo', 'consumo_alcohol', 'area_verde_cercana',
-               'patrimonio_historico', 'tips', 'description', 'by', 'byName', 'createdAt']);
-        allow read: if isSuperUser() || (request.auth != null && resource.data.by == request.auth.uid);
-        allow update, delete: if isSuperUser();
+               'patrimonio_historico', 'tips', 'description', 'by', 'byName', 'createdAt'])
+        ) && !inMaintenance();
+        allow read: if (isSuperUser() || (request.auth != null && resource.data.by == request.auth.uid)
+        ) && !inMaintenance();
+        allow update, delete: if (isSuperUser()
+        ) && !inMaintenance();
       }
     }
 
     // Aportes a lugares del catálogo: fotos donadas y reportes (falta / está mal). Los crea quien
     // aporta, pendientes; solo el superusuario los aprueba o rechaza (y aplica el cambio en /pois).
     match /place_feedback/{feedbackId} {
-      allow create: if request.auth != null
+      allow create: if (request.auth != null
         && request.resource.data.by == request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.type in ['photo', 'report']
@@ -653,14 +748,19 @@ service cloud.firestore {
             || (request.resource.data.issues is list
                 && request.resource.data.issues.size() > 0
                 && request.resource.data.issues.size() <= 12))
-        && request.resource.data.get('note', '').size() <= 500;
-      allow read: if isSuperUser() || (request.auth != null && resource.data.by == request.auth.uid);
-      allow update: if isSuperUser();
-      allow delete: if isSuperUser() || (request.auth != null && resource.data.by == request.auth.uid && resource.data.status == 'pending');
+        && request.resource.data.get('note', '').size() <= 500
+        ) && !inMaintenance();
+      allow read: if (isSuperUser() || (request.auth != null && resource.data.by == request.auth.uid)
+        ) && !inMaintenance();
+      allow update: if (isSuperUser()
+        ) && !inMaintenance();
+      allow delete: if (isSuperUser() || (request.auth != null && resource.data.by == request.auth.uid && resource.data.status == 'pending')
+        ) && !inMaintenance();
     }
 
     match /pois_lab/{poiId} {
-      allow read: if true;
+      allow read: if (true
+        ) && !inMaintenance();
       allow write: if false;
     }
 
@@ -689,54 +789,70 @@ service cloud.firestore {
     }
 
     match /lab_members/{uid} {
-      allow read: if isLabMember() || (request.auth != null && request.auth.uid == uid);
+      allow read: if (isLabMember() || (request.auth != null && request.auth.uid == uid)
+        ) && !inMaintenance();
       // Alta propia como tester (solo crear: así un miembro no puede quedar degradado a tester si
       // acepta el consentimiento por error), o aceptación de una invitación para el correo verificado.
-      allow create: if isSuperUser() || (request.auth != null && request.auth.uid == uid && (
+      allow create: if (isSuperUser() || (request.auth != null && request.auth.uid == uid && (
           (request.resource.data.role == 'tester' && request.resource.data.keys().hasOnly(['role', 'via', 'consent', 'joinedAt']))
           || (request.auth.token.email_verified == true
               && exists(/databases/$(database)/documents/lab_invites/$(request.auth.token.email.lower()))
               && request.resource.data.role == get(/databases/$(database)/documents/lab_invites/$(request.auth.token.email.lower())).data.role
-              && request.resource.data.get('studies', []) == get(/databases/$(database)/documents/lab_invites/$(request.auth.token.email.lower())).data.get('studies', []))));
-      allow update: if isSuperUser() || (request.auth != null && request.auth.uid == uid
+              && request.resource.data.get('studies', []) == get(/databases/$(database)/documents/lab_invites/$(request.auth.token.email.lower())).data.get('studies', []))))
+        ) && !inMaintenance();
+      allow update: if (isSuperUser() || (request.auth != null && request.auth.uid == uid
           && request.auth.token.email_verified == true
           && exists(/databases/$(database)/documents/lab_invites/$(request.auth.token.email.lower()))
           && request.resource.data.role == get(/databases/$(database)/documents/lab_invites/$(request.auth.token.email.lower())).data.role
-          && request.resource.data.get('studies', []) == get(/databases/$(database)/documents/lab_invites/$(request.auth.token.email.lower())).data.get('studies', []));
-      allow delete: if isSuperUser() || (request.auth != null && request.auth.uid == uid);
+          && request.resource.data.get('studies', []) == get(/databases/$(database)/documents/lab_invites/$(request.auth.token.email.lower())).data.get('studies', []))
+        ) && !inMaintenance();
+      allow delete: if (isSuperUser() || (request.auth != null && request.auth.uid == uid)
+        ) && !inMaintenance();
     }
     match /lab_invites/{email} {
-      allow read: if isSuperUser() || (request.auth != null && request.auth.token.email.lower() == email);
-      allow write: if isSuperUser();
+      allow read: if (isSuperUser() || (request.auth != null && request.auth.token.email.lower() == email)
+        ) && !inMaintenance();
+      allow write: if (isSuperUser()
+        ) && !inMaintenance();
       // Quien la acepta la borra: si se quedaba, roleOf() la volvía a aceptar y "Quitar del
       // laboratorio" o "Dejar de ser tester" no surtían efecto.
-      allow delete: if request.auth != null && request.auth.token.email_verified == true
-        && request.auth.token.email.lower() == email;
+      allow delete: if (request.auth != null && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == email
+        ) && !inMaintenance();
     }
     match /lab_runs/{runId} {
-      allow read: if resource.data.visibility == 'public'
+      allow read: if (resource.data.visibility == 'public'
         || (resource.data.visibility == 'testers' && isLabTester())
         || isLabMember()
-        || (isLabTester() && resource.data.evalSource == true);
-      allow create: if isLabMember() && publicOnlyBySuper();
-      allow update: if isLabMember() && publicOnlyBySuper();
-      allow delete: if isSuperUser();
+        || (isLabTester() && resource.data.evalSource == true)
+        ) && !inMaintenance();
+      allow create: if (isLabMember() && publicOnlyBySuper()
+        ) && !inMaintenance();
+      allow update: if (isLabMember() && publicOnlyBySuper()
+        ) && !inMaintenance();
+      allow delete: if (isSuperUser()
+        ) && !inMaintenance();
       match /rows/{rowId} {
-        allow read: if isLabMember()
+        allow read: if (isLabMember()
           || get(/databases/$(database)/documents/lab_runs/$(runId)).data.visibility == 'public'
           || (isLabTester() && get(/databases/$(database)/documents/lab_runs/$(runId)).data.visibility == 'testers')
-          || (isLabTester() && get(/databases/$(database)/documents/lab_runs/$(runId)).data.evalSource == true);
-        allow write: if isLabMember();
+          || (isLabTester() && get(/databases/$(database)/documents/lab_runs/$(runId)).data.evalSource == true)
+        ) && !inMaintenance();
+        allow write: if (isLabMember()
+        ) && !inMaintenance();
       }
     }
     match /lab_posts/{postId} {
-      allow read: if isLabMember()
+      allow read: if (isLabMember()
         || (resource.data.status == 'published' && resource.data.visibility == 'public')
-        || (resource.data.status == 'published' && resource.data.visibility == 'testers' && isLabTester());
-      allow create, update: if isLabMember()
+        || (resource.data.status == 'published' && resource.data.visibility == 'testers' && isLabTester())
+        ) && !inMaintenance();
+      allow create, update: if (isLabMember()
         && (request.resource.data.get('status', 'draft') != 'published' || publicOnlyBySuper())
-        && paperPostAllowed();
-      allow delete: if isSuperUser();
+        && paperPostAllowed()
+        ) && !inMaintenance();
+      allow delete: if (isSuperUser()
+        ) && !inMaintenance();
     }
     // La nota de un paper solo sale con el paper aprobado y fuera de proyectos confidenciales.
     function paperPostAllowed() {
@@ -748,11 +864,13 @@ service cloud.firestore {
     // Estudios (docs/labs_estructura.md). Lectura pública: en proyectos confidenciales el documento
     // solo lleva el nombre en clave; lo real vive en private/details.
     match /lab_studies/{studyId} {
-      allow read: if true;
-      allow create: if isLabMember() && request.resource.data.get('ownerUid', '') == request.auth.uid
+      allow read: if (true
+        ) && !inMaintenance();
+      allow create: if (isLabMember() && request.resource.data.get('ownerUid', '') == request.auth.uid
         && request.resource.data.get('status', 'borrador') == 'borrador'
-        || isSuperUser();
-      allow update: if isSuperUser()
+        || isSuperUser()
+        ) && !inMaintenance();
+      allow update: if (isSuperUser()
         || (isLabMember() && studyEditable(resource.data) && preregRespected() && !publishesStudy() && iamChangeOk(resource.data))
         // Cualquier miembro liga el paper vigente (autores que no son dueños del estudio).
         || (isLabMember() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['currentPaperId', 'paperStage', 'updatedAt'])
@@ -760,11 +878,15 @@ service cloud.firestore {
         // Inscribirse o darse de baja mueve el contador de uno en uno.
         || (isLabTester() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['enrolledCount'])
             && (request.resource.data.enrolledCount == resource.data.get('enrolledCount', 0) + 1
-                || request.resource.data.enrolledCount == resource.data.get('enrolledCount', 0) - 1));
-      allow delete: if isSuperUser();
+                || request.resource.data.enrolledCount == resource.data.get('enrolledCount', 0) - 1))
+        ) && !inMaintenance();
+      allow delete: if (isSuperUser()
+        ) && !inMaintenance();
       match /private/{docId} {
-        allow read: if isSuperUser() || studySecretReader(studyId);
-        allow write: if isSuperUser() || (isLabMember() && studySecretReader(studyId));
+        allow read: if (isSuperUser() || studySecretReader(studyId)
+        ) && !inMaintenance();
+        allow write: if (isSuperUser() || (isLabMember() && studySecretReader(studyId))
+        ) && !inMaintenance();
       }
     }
     // Quien lo creó o un Editor por IAM (heredado del proyecto o dado en el estudio). Las pruebas del
@@ -831,8 +953,10 @@ service cloud.firestore {
       return inProject(get(/databases/$(database)/documents/lab_studies/$(studyId)).data.get('projectId', '')) || reviewerOf(studyId);
     }
     match /lab_site/{docId} {
-      allow read: if isLabMember();
-      allow write: if isLabMember();
+      allow read: if (isLabMember()
+        ) && !inMaintenance();
+      allow write: if (isLabMember()
+        ) && !inMaintenance();
     }
     // Respuestas de testers: anónimas (solo el uid para evitar duplicados), visibles solo para el laboratorio.
     // Una por persona: el ID es determinista (sus_<uid>, rel_<uid>_<corrida>_<fila>_<alternativa>) y solo se
@@ -875,7 +999,7 @@ service cloud.firestore {
         && d.get('poiIds', null) is list && d.poiIds.size() == d.grades.size();
     }
     match /lab_responses/{responseId} {
-      allow create: if isLabTester()
+      allow create: if (isLabTester()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.consent == true
         && request.resource.data.studyId in ['sus', 'relevancia', 'afinidad']
@@ -889,59 +1013,76 @@ service cloud.firestore {
             || (request.resource.data.comment is string && request.resource.data.comment.size() <= 1000))
         && ((request.resource.data.studyId == 'sus' && validSusResponse(responseId, request.resource.data))
             || (request.resource.data.studyId == 'relevancia' && validRelevanceResponse(responseId, request.resource.data))
-            || (request.resource.data.studyId == 'afinidad' && validAffinityResponse(responseId, request.resource.data)));
+            || (request.resource.data.studyId == 'afinidad' && validAffinityResponse(responseId, request.resource.data)))
+        ) && !inMaintenance();
       // Cada tester puede ver las suyas (para no repetir lo que ya respondió); el laboratorio, todas.
-      allow read: if isLabMember() || (request.auth != null && resource.data.uid == request.auth.uid);
-      allow update, delete: if isLabMember();
+      allow read: if (isLabMember() || (request.auth != null && resource.data.uid == request.auth.uid)
+        ) && !inMaintenance();
+      allow update, delete: if (isLabMember()
+        ) && !inMaintenance();
     }
 
     // ───────────── Estructura de investigación (docs/labs_estructura.md) ─────────────
     // Proyectos: lectura pública (los confidenciales solo muestran el nombre en clave).
     match /lab_projects/{projectId} {
-      allow read: if true;
-      allow create: if isLabMember() && request.resource.data.ownerUid == request.auth.uid
+      allow read: if (true
+        ) && !inMaintenance();
+      allow create: if (isLabMember() && request.resource.data.ownerUid == request.auth.uid
         && (request.auth.uid in request.resource.data.get('members', [])
             || request.resource.data.get('iam', {}).get(request.auth.uid, '') == 'owner')
         && (!('iam' in request.resource.data) || (validIam(request.resource.data.iam)
             && request.resource.data.iam.get(request.auth.uid, '') == 'owner'))
         && (request.resource.data.get('confidential', false) == false
             || (request.resource.data.get('codename', '') is string
-                && get(/databases/$(database)/documents/lab_codenames/$(request.resource.data.codename)).data.projectId == projectId));
+                && get(/databases/$(database)/documents/lab_codenames/$(request.resource.data.codename)).data.projectId == projectId))
+        ) && !inMaintenance();
       // Desclasificar (confidencial → público) solo el admin de Ohtli.
       // El dueño o un propietario por IAM editan el proyecto y su IAM (siempre con al menos un propietario).
-      allow update: if isSuperUser()
+      allow update: if (isSuperUser()
         || (isLabMember() && (resource.data.ownerUid == request.auth.uid || iamAtLeast(resource.data.get('iam', {}), 3))
             && request.resource.data.get('confidential', false) == resource.data.get('confidential', false)
             && request.resource.data.get('codename', null) == resource.data.get('codename', null)
             && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['declassifiedAt', 'ownerUid'])
             && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['iam'])
-                || (validIam(request.resource.data.iam) && 'owner' in request.resource.data.iam.values())));
-      allow delete: if isSuperUser();
+                || (validIam(request.resource.data.iam) && 'owner' in request.resource.data.iam.values())))
+        ) && !inMaintenance();
+      allow delete: if (isSuperUser()
+        ) && !inMaintenance();
       match /private/{docId} {
-        allow read: if inProject(projectId);
-        allow write: if isSuperUser() || (isLabMember() && inProject(projectId));
+        allow read: if (inProject(projectId)
+        ) && !inMaintenance();
+        allow write: if (isSuperUser() || (isLabMember() && inProject(projectId))
+        ) && !inMaintenance();
       }
     }
     // Nombres en clave: cada palabra se reserva una sola vez.
     match /lab_codenames/{word} {
-      allow read: if isLabMember();
-      allow create: if isLabMember() && request.resource.data.keys().hasOnly(['projectId', 'at']);
+      allow read: if (isLabMember()
+        ) && !inMaintenance();
+      allow create: if (isLabMember() && request.resource.data.keys().hasOnly(['projectId', 'at'])
+        ) && !inMaintenance();
       allow update, delete: if false;
     }
     // Biblioteca de experimentos: pública (los clasificados solo con nombre en clave; lo real en private).
     match /lab_experiments/{expId} {
-      allow read: if true;
-      allow create: if isLabMember() && request.resource.data.ownerUid == request.auth.uid
+      allow read: if (true
+        ) && !inMaintenance();
+      allow create: if (isLabMember() && request.resource.data.ownerUid == request.auth.uid
         && (request.resource.data.get('projectId', null) == null || inProject(request.resource.data.projectId))
         && (!('iam' in request.resource.data) || validIam(request.resource.data.iam))
-        && !(request.resource.data.get('shared', false) == true && request.resource.data.get('confidential', false) == true);
-      allow update: if isSuperUser() || (isLabMember() && resAtLeast(resource.data, 2)
+        && !(request.resource.data.get('shared', false) == true && request.resource.data.get('confidential', false) == true)
+        ) && !inMaintenance();
+      allow update: if (isSuperUser() || (isLabMember() && resAtLeast(resource.data, 2)
         && request.resource.data.get('confidential', false) == resource.data.get('confidential', false)
-        && iamChangeOk(resource.data) && sharedOk(resource.data));
-      allow delete: if isSuperUser() || (isLabMember() && resource.data.ownerUid == request.auth.uid);
+        && iamChangeOk(resource.data) && sharedOk(resource.data))
+        ) && !inMaintenance();
+      allow delete: if (isSuperUser() || (isLabMember() && resource.data.ownerUid == request.auth.uid)
+        ) && !inMaintenance();
       match /private/{docId} {
-        allow read: if inProject(get(/databases/$(database)/documents/lab_experiments/$(expId)).data.get('projectId', ''));
-        allow write: if isLabMember() && inProject(get(/databases/$(database)/documents/lab_experiments/$(expId)).data.get('projectId', ''));
+        allow read: if (inProject(get(/databases/$(database)/documents/lab_experiments/$(expId)).data.get('projectId', ''))
+        ) && !inMaintenance();
+        allow write: if (isLabMember() && inProject(get(/databases/$(database)/documents/lab_experiments/$(expId)).data.get('projectId', ''))
+        ) && !inMaintenance();
       }
     }
     // Encuestas: las de proyectos confidenciales solo las leen su proyecto y los testers con su NDA.
@@ -950,40 +1091,51 @@ service cloud.firestore {
         || (request.auth != null && exists(/databases/$(database)/documents/lab_ndas/$(d.get('projectId', '') + '_' + request.auth.uid)));
     }
     match /lab_surveys/{surveyId} {
-      allow read: if surveyReadable(resource.data);
-      allow create: if isLabMember() && request.resource.data.ownerUid == request.auth.uid
+      allow read: if (surveyReadable(resource.data)
+        ) && !inMaintenance();
+      allow create: if (isLabMember() && request.resource.data.ownerUid == request.auth.uid
         && (request.resource.data.get('projectId', null) == null || inProject(request.resource.data.projectId))
         && request.resource.data.get('questions', []).size() <= 60
         && (!('iam' in request.resource.data) || validIam(request.resource.data.iam))
-        && !(request.resource.data.get('shared', false) == true && request.resource.data.get('confidential', false) == true);
-      allow update: if isSuperUser() || (isLabMember() && resAtLeast(resource.data, 2)
+        && !(request.resource.data.get('shared', false) == true && request.resource.data.get('confidential', false) == true)
+        ) && !inMaintenance();
+      allow update: if (isSuperUser() || (isLabMember() && resAtLeast(resource.data, 2)
         && request.resource.data.get('questions', []).size() <= 60
         && request.resource.data.get('confidential', false) == resource.data.get('confidential', false)
-        && iamChangeOk(resource.data) && sharedOk(resource.data));
-      allow delete: if isSuperUser() || (isLabMember() && resource.data.ownerUid == request.auth.uid);
+        && iamChangeOk(resource.data) && sharedOk(resource.data))
+        ) && !inMaintenance();
+      allow delete: if (isSuperUser() || (isLabMember() && resource.data.ownerUid == request.auth.uid)
+        ) && !inMaintenance();
     }
     // Una respuesta por persona y encuesta (ID determinista), solo si la encuesta está abierta.
     match /lab_survey_responses/{responseId} {
-      allow create: if isLabTester()
+      allow create: if (isLabTester()
         && request.resource.data.uid == request.auth.uid
         && responseId == request.resource.data.surveyId + '_' + request.auth.uid
         && get(/databases/$(database)/documents/lab_surveys/$(request.resource.data.surveyId)).data.get('open', false) == true
         && request.resource.data.answers is map && request.resource.data.answers.size() <= 60
-        && request.resource.data.keys().hasOnly(['surveyId', 'studyId', 'uid', 'answers', 'at']);
-      allow read: if (request.auth != null && resource.data.uid == request.auth.uid) || isLabMember();
+        && request.resource.data.keys().hasOnly(['surveyId', 'studyId', 'uid', 'answers', 'at'])
+        ) && !inMaintenance();
+      allow read: if ((request.auth != null && resource.data.uid == request.auth.uid) || isLabMember()
+        ) && !inMaintenance();
       allow update: if false;
-      allow delete: if isSuperUser();
+      allow delete: if (isSuperUser()
+        ) && !inMaintenance();
     }
     // Funcionalidades (feature flags). Volverla oficial o retirarla es decisión del admin.
     match /lab_features/{key} {
-      allow read: if true;
-      allow create: if isLabMember() && request.resource.data.get('stage', 'desarrollo') in ['desarrollo', 'beta']
-        && (!('iam' in request.resource.data) || validIam(request.resource.data.iam));
-      allow update: if isSuperUser() || (isLabMember()
+      allow read: if (true
+        ) && !inMaintenance();
+      allow create: if (isLabMember() && request.resource.data.get('stage', 'desarrollo') in ['desarrollo', 'beta']
+        && (!('iam' in request.resource.data) || validIam(request.resource.data.iam))
+        ) && !inMaintenance();
+      allow update: if (isSuperUser() || (isLabMember()
         && request.resource.data.get('stage', 'desarrollo') in ['desarrollo', 'beta']
         && resource.data.get('stage', 'desarrollo') in ['desarrollo', 'beta']
-        && iamChangeOk(resource.data));
-      allow delete: if isSuperUser();
+        && iamChangeOk(resource.data))
+        ) && !inMaintenance();
+      allow delete: if (isSuperUser()
+        ) && !inMaintenance();
     }
     // Inscripción a un estudio: la persona misma, con el estudio abierto, con cupo y, si el proyecto
     // es confidencial, con el NDA del proyecto firmado.
@@ -995,25 +1147,31 @@ service cloud.firestore {
             || exists(/databases/$(database)/documents/lab_ndas/$(st.get('projectId', '') + '_' + request.auth.uid)));
     }
     match /lab_enrollments/{enrollmentId} {
-      allow read: if isLabMember() || (request.auth != null && resource.data.uid == request.auth.uid);
-      allow create: if isLabTester()
+      allow read: if (isLabMember() || (request.auth != null && resource.data.uid == request.auth.uid)
+        ) && !inMaintenance();
+      allow create: if (isLabTester()
         && request.resource.data.uid == request.auth.uid
         && enrollmentId == request.resource.data.studyId + '_' + request.auth.uid
         && request.resource.data.status == 'active'
         && request.resource.data.keys().hasOnly(['uid', 'studyId', 'status', 'consentVersion', 'joinedAt'])
-        && enrollable(request.resource.data.studyId);
-      allow update: if request.auth != null && resource.data.uid == request.auth.uid
+        && enrollable(request.resource.data.studyId)
+        ) && !inMaintenance();
+      allow update: if (request.auth != null && resource.data.uid == request.auth.uid
         && request.resource.data.uid == resource.data.uid && request.resource.data.studyId == resource.data.studyId
         && (request.resource.data.status == 'left'
-            || (request.resource.data.status == 'active' && enrollable(resource.data.studyId)));
-      allow delete: if isSuperUser();
+            || (request.resource.data.status == 'active' && enrollable(resource.data.studyId)))
+        ) && !inMaintenance();
+      allow delete: if (isSuperUser()
+        ) && !inMaintenance();
     }
     // NDA aceptado (proyecto confidencial o estudio para revisores): solo crear el propio.
     match /lab_ndas/{ndaId} {
-      allow read: if isLabMember() || (request.auth != null && resource.data.uid == request.auth.uid);
-      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid
+      allow read: if (isLabMember() || (request.auth != null && resource.data.uid == request.auth.uid)
+        ) && !inMaintenance();
+      allow create: if (request.auth != null && request.resource.data.uid == request.auth.uid
         && ndaId == request.resource.data.scope + '_' + request.auth.uid
-        && request.resource.data.keys().hasOnly(['uid', 'scope', 'version', 'at']);
+        && request.resource.data.keys().hasOnly(['uid', 'scope', 'version', 'at'])
+        ) && !inMaintenance();
       allow update, delete: if false;
     }
     // ¿La persona ve la funcionalidad? Para usar en las colecciones de cada función en prueba:
@@ -1042,18 +1200,23 @@ service cloud.firestore {
         || (d.stage == 'publicado' && d.get('confidential', false) == false);
     }
     match /lab_papers/{paperId} {
-      allow read: if paperReadable(resource.data);
-      allow create: if isLabMember() && request.auth.uid in request.resource.data.get('authors', [])
-        && request.resource.data.stage == 'borrador';
-      allow update: if isSuperUser() || (isLabMember()
+      allow read: if (paperReadable(resource.data)
+        ) && !inMaintenance();
+      allow create: if (isLabMember() && request.auth.uid in request.resource.data.get('authors', [])
+        && request.resource.data.stage == 'borrador'
+        ) && !inMaintenance();
+      allow update: if (isSuperUser() || (isLabMember()
         && (request.auth.uid in resource.data.get('authors', [])
             || studyEditable(get(/databases/$(database)/documents/lab_studies/$(resource.data.studyId)).data))
-        && request.resource.data.stage != 'publicado');
-      allow delete: if isSuperUser();
+        && request.resource.data.stage != 'publicado')
+        ) && !inMaintenance();
+      allow delete: if (isSuperUser()
+        ) && !inMaintenance();
       // Dictámenes: internos de científicos que no son autores; externos de revisores invitados.
       match /reviews/{reviewId} {
-        allow read: if isLabMember() || (request.auth != null && resource.data.uid == request.auth.uid);
-        allow create: if request.auth != null && request.resource.data.uid == request.auth.uid
+        allow read: if (isLabMember() || (request.auth != null && resource.data.uid == request.auth.uid)
+        ) && !inMaintenance();
+        allow create: if (request.auth != null && request.resource.data.uid == request.auth.uid
           && request.resource.data.decision in ['aceptar', 'cambios_menores', 'cambios_mayores', 'rechazar']
           && request.resource.data.comments is string && request.resource.data.comments.size() <= 8000
           && reviewId == 'r' + string(request.resource.data.round) + '_' + request.resource.data.kind + '_' + request.auth.uid
@@ -1063,13 +1226,15 @@ service cloud.firestore {
                 && get(/databases/$(database)/documents/lab_papers/$(paperId)).data.stage == 'revision_interna')
               || (request.resource.data.kind == 'externa'
                 && reviewerOf(get(/databases/$(database)/documents/lab_papers/$(paperId)).data.studyId)
-                && get(/databases/$(database)/documents/lab_papers/$(paperId)).data.stage == 'revision_externa'));
+                && get(/databases/$(database)/documents/lab_papers/$(paperId)).data.stage == 'revision_externa'))
+        ) && !inMaintenance();
         allow update, delete: if false;
       }
       // Validación de participantes: un voto por tester inscrito y ronda, mientras la ventana esté abierta.
       match /checks/{checkId} {
-        allow read: if isLabMember() || (request.auth != null && resource.data.uid == request.auth.uid);
-        allow create: if request.auth != null && request.resource.data.uid == request.auth.uid
+        allow read: if (isLabMember() || (request.auth != null && resource.data.uid == request.auth.uid)
+        ) && !inMaintenance();
+        allow create: if (request.auth != null && request.resource.data.uid == request.auth.uid
           && request.resource.data.vote in ['si', 'en_parte', 'no']
           && request.resource.data.comment is string && request.resource.data.comment.size() <= 1000
           && request.resource.data.keys().hasOnly(['uid', 'round', 'vote', 'comment', 'at'])
@@ -1077,30 +1242,35 @@ service cloud.firestore {
           && request.resource.data.round == get(/databases/$(database)/documents/lab_papers/$(paperId)).data.round
           && get(/databases/$(database)/documents/lab_papers/$(paperId)).data.stage == 'validacion_participantes'
           && request.time < get(/databases/$(database)/documents/lab_papers/$(paperId)).data.checkClosesAt
-          && activeEnrollment(get(/databases/$(database)/documents/lab_papers/$(paperId)).data.studyId);
+          && activeEnrollment(get(/databases/$(database)/documents/lab_papers/$(paperId)).data.studyId)
+        ) && !inMaintenance();
         allow update, delete: if false;
       }
     }
     // Bitácora: solo se agrega; nadie la edita ni la borra.
     match /lab_audit/{entryId} {
-      allow read: if isLabMember();
-      allow create: if request.auth != null && request.resource.data.actorUid == request.auth.uid
+      allow read: if (isLabMember()
+        ) && !inMaintenance();
+      allow create: if (request.auth != null && request.resource.data.actorUid == request.auth.uid
         && request.resource.data.keys().hasOnly(['action', 'target', 'detail', 'actorUid', 'at'])
-        && request.resource.data.action is string && request.resource.data.action.size() <= 60;
+        && request.resource.data.action is string && request.resource.data.action.size() <= 60
+        ) && !inMaintenance();
       allow update, delete: if false;
     }
 
     // "Usar como base" (logro Tlahuilli): una constancia por persona y viaje, solo de viajes
     // públicos de otra persona. La lee el motor (Admin SDK) para contar inspiraciones.
     match /trip_inspirations/{id} {
-      allow read: if request.auth != null && (resource.data.byUid == request.auth.uid || resource.data.authorId == request.auth.uid);
-      allow create: if request.auth != null
+      allow read: if (request.auth != null && (resource.data.byUid == request.auth.uid || resource.data.authorId == request.auth.uid)
+        ) && !inMaintenance();
+      allow create: if (request.auth != null
         && request.resource.data.byUid == request.auth.uid
         && request.resource.data.authorId != request.auth.uid
         && id == request.resource.data.tripId + '_' + request.auth.uid
         && request.resource.data.keys().hasOnly(['authorId', 'tripId', 'byUid', 'at'])
         && get(/databases/$(database)/documents/users/$(request.resource.data.authorId)/trips/$(request.resource.data.tripId)).data.status == 'published'
-        && get(/databases/$(database)/documents/users/$(request.resource.data.authorId)/trips/$(request.resource.data.tripId)).data.visibility == 'public';
+        && get(/databases/$(database)/documents/users/$(request.resource.data.authorId)/trips/$(request.resource.data.tripId)).data.visibility == 'public'
+        ) && !inMaintenance();
       allow update, delete: if false;
     }
   }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import '../config/admin.dart';
 import '../theme/colors.dart';
@@ -52,6 +53,27 @@ class MaintenanceGate extends StatefulWidget {
   State<MaintenanceGate> createState() => _MaintenanceGateState();
 }
 
+/// Hora del servidor: el encabezado Date de una respuesta de Hosting (mismo origen). El reloj del
+/// dispositivo no decide cuándo empieza o termina una ventana; las reglas y las funciones usan
+/// además su propia hora, así que esto solo cuida lo que se ve.
+Future<Duration?> fetchServerSkew() async {
+  try {
+    final before = DateTime.now();
+    final res = await http.head(Uri.base.resolve('/version.json?t=${before.millisecondsSinceEpoch}')).timeout(const Duration(seconds: 5));
+    final after = DateTime.now();
+    final m = RegExp(r'(\d{1,2}) (\w{3}) (\d{4}) (\d{2}):(\d{2}):(\d{2})').firstMatch(res.headers['date'] ?? '');
+    if (m == null) return null;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final month = months.indexOf(m.group(2)!) + 1;
+    if (month == 0) return null;
+    final server = DateTime.utc(int.parse(m.group(3)!), month, int.parse(m.group(1)!), int.parse(m.group(4)!), int.parse(m.group(5)!), int.parse(m.group(6)!));
+    final mid = before.add(after.difference(before) ~/ 2);
+    return server.difference(mid.toUtc());
+  } catch (_) {
+    return null;
+  }
+}
+
 class _MaintenanceGateState extends State<MaintenanceGate> {
   static const _loadTimeout = Duration(seconds: 4);
 
@@ -61,6 +83,9 @@ class _MaintenanceGateState extends State<MaintenanceGate> {
   bool _loaded = false;
   MaintenanceConfig _cfg = const MaintenanceConfig();
   Timer? _boundary;
+  Timer? _resync;
+  Duration _skew = Duration.zero;
+  DateTime get _now => DateTime.now().add(_skew);
   User? _user = FirebaseAuth.instance.currentUser;
   // El superusuario entra por el inicio de sesión normal: mientras no haya sesión se deja
   // pasar a la app (solo muestra el acceso), y con sesión ya decide el correo.
@@ -78,24 +103,37 @@ class _MaintenanceGateState extends State<MaintenanceGate> {
         _loaded = true;
         _cfg = MaintenanceConfig.fromMap(snap.data());
       });
-      _boundary?.cancel();
-      final next = _cfg.nextChange(DateTime.now());
-      if (next != null) {
-        // Timer admite plazos largos; se reevalúa al llegar la hora programada
-        _boundary = Timer(next.difference(DateTime.now()) + const Duration(milliseconds: 500), () {
-          if (mounted) setState(() {});
-        });
-      }
+      _scheduleBoundary();
     }, onError: (Object _) {
       if (mounted) setState(() => _loaded = true);
     });
+    _syncClock();
+    _resync = Timer.periodic(const Duration(minutes: 5), (_) => _syncClock());
     _authSub = FirebaseAuth.instance.userChanges().listen((u) {
       if (mounted) setState(() => _user = u);
     });
   }
 
+  Future<void> _syncClock() async {
+    final skew = await fetchServerSkew();
+    if (skew == null || !mounted) return;
+    setState(() => _skew = skew);
+    _scheduleBoundary();
+  }
+
+  void _scheduleBoundary() {
+    _boundary?.cancel();
+    final next = _cfg.nextChange(_now);
+    if (next != null) {
+      _boundary = Timer(next.difference(_now) + const Duration(milliseconds: 500), () {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
   @override
   void dispose() {
+    _resync?.cancel();
     _sub?.cancel();
     _authSub?.cancel();
     _timer?.cancel();
@@ -106,7 +144,7 @@ class _MaintenanceGateState extends State<MaintenanceGate> {
   @override
   Widget build(BuildContext context) {
     if (!_loaded) return ColoredBox(color: OhtliColors.cloudDancer);
-    if (!_cfg.activeAt(DateTime.now()) || isSuperUser(_user)) return widget.child;
+    if (!_cfg.activeAt(_now) || isSuperUser(_user)) return widget.child;
     if (_user == null && _adminLogin) {
       return Stack(children: [
         Positioned.fill(child: widget.child),
