@@ -62,6 +62,10 @@ class RouteDirectionsView extends StatefulWidget {
   final void Function(RouteOption option)? onUseRoute;
   final VoidCallback? onOpenMaps;
 
+  /// Solo para pruebas: en lugar de pedir las rutas a Google.
+  @visibleForTesting
+  final Future<DirectionsResult> Function()? loader;
+
   const RouteDirectionsView({
     super.key,
     required this.fromLabel,
@@ -74,6 +78,7 @@ class RouteDirectionsView extends StatefulWidget {
     this.scrollController,
     this.onUseRoute,
     this.onOpenMaps,
+    this.loader,
   });
 
   @override
@@ -87,6 +92,7 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
   int _selected = 0;
 
   Future<DirectionsResult> _load() =>
+      widget.loader?.call() ??
       fetchRouteOptions(origin: widget.origin, destination: widget.destination, spec: _spec, departure: widget.departure);
 
   String get _mapsUrl =>
@@ -259,15 +265,22 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(r.durationText, style: GoogleFonts.outfit(fontSize: 19, fontWeight: FontWeight.bold, color: _fg)),
-                      const SizedBox(width: 8),
-                      Text(r.distanceText, style: GoogleFonts.inter(fontSize: 12.5, color: _sub)),
-                      if (r.departureTime != null && r.arrivalTime != null) ...[
-                        const SizedBox(width: 8),
-                        Text('${r.departureTime} – ${r.arrivalTime}', style: GoogleFonts.inter(fontSize: 12.5, color: _sub)),
-                      ],
-                      const Spacer(),
+                      // En pantallas angostas, la distancia y el horario bajan de renglón.
+                      Expanded(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.end,
+                          children: [
+                            Text(r.durationText, style: GoogleFonts.outfit(fontSize: 19, fontWeight: FontWeight.bold, color: _fg)),
+                            Text(r.distanceText, style: GoogleFonts.inter(fontSize: 12.5, color: _sub)),
+                            if (r.departureTime != null && r.arrivalTime != null)
+                              Text('${r.departureTime} – ${r.arrivalTime}', style: GoogleFonts.inter(fontSize: 12.5, color: _sub)),
+                          ],
+                        ),
+                      ),
                       if (selected) const Icon(Icons.check_circle_rounded, color: OhtliColors.stormyTeal, size: 20),
                     ],
                   ),
@@ -306,7 +319,11 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
     }
     if (r.transitSteps.isEmpty && r.summary.isNotEmpty) {
       items.add(const SizedBox(width: 6));
-      items.add(Flexible(child: Text('Por ${r.summary}', overflow: TextOverflow.ellipsis, style: GoogleFonts.inter(fontSize: 12.5, color: _fg))));
+      // Dentro de un Wrap no va Flexible: el texto se limita con un ancho máximo.
+      items.add(ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: Text('Por ${r.summary}', maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.inter(fontSize: 12.5, color: _fg)),
+      ));
     }
     return Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 2, runSpacing: 4, children: items);
   }
@@ -410,7 +427,7 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
                 onPressed: () => widget.onUseRoute!(routes[_selected]),
                 style: OutlinedButton.styleFrom(foregroundColor: OhtliColors.stormyTeal, shape: const StadiumBorder()),
                 icon: const Icon(Icons.playlist_add_check_rounded, size: 18),
-                label: Text('Usar esta ruta en el traslado', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
+                label: Text('Usar esta ruta', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
               ),
             FilledButton.icon(
               onPressed: _openMaps,
