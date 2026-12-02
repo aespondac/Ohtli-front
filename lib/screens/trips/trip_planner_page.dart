@@ -263,6 +263,15 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   /// La persona ya movió el presupuesto: el de su perfil ya no lo reemplaza al cargar.
   bool _budgetTouched = false;
   DateTime _selectedTravelDate = DateTime.now().add(const Duration(days: 1));
+  // La fecha siempre la define la persona: con descripción, hasta que la diga o la elija no hay
+  // fecha (el «mañana» por defecto no cuenta) y no se puede calcular.
+  bool _dateChosen = false;
+  bool get _needsDate => _intent != null && !_dateChosen;
+
+  void _chooseDate(DateTime d) => setState(() {
+        _selectedTravelDate = d;
+        _dateChosen = true;
+      });
 
   String _formatDate(DateTime d) {
     const months = [
@@ -304,19 +313,18 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         );
       },
     );
-    if (picked != null) {
-      setState(() => _selectedTravelDate = picked);
-    }
+    if (picked != null) _chooseDate(picked);
   }
 
   Widget _buildQuickDateChip(String label, DateTime targetDate) {
-    final isSelected = _selectedTravelDate.year == targetDate.year &&
+    final isSelected = !_needsDate &&
+        _selectedTravelDate.year == targetDate.year &&
         _selectedTravelDate.month == targetDate.month &&
         _selectedTravelDate.day == targetDate.day;
     return OhtliChoiceChip(
       label: label,
       selected: isSelected,
-      onTap: () => setState(() => _selectedTravelDate = targetDate),
+      onTap: () => _chooseDate(targetDate),
     );
   }
 
@@ -3224,6 +3232,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           final dt = DateTime.tryParse(d['date']?.toString() ?? '');
           if (dt != null) {
             _selectedTravelDate = dt;
+            _dateChosen = true;
             _prefilled.add('travel_date');
           }
         case 'schedule':
@@ -3620,6 +3629,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       }
       if (it.travelDate != null) {
         _selectedTravelDate = it.travelDate!;
+        _dateChosen = true;
         filled.add('travel_date');
       }
       final st = _parseHm(it.startTime);
@@ -3707,6 +3717,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   }
 
   bool get _completeReady =>
+      !_needsDate &&
       !(_fixesOrigin && _selectedOriginCoords == null) &&
       !(_fixesDestination && _destinationCoords == null) &&
       !(_companions == 'amigos' && _invitedIds.isEmpty);
@@ -3806,6 +3817,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       for (final m in it.missing)
         if (!_prefilled.contains(m) && _missingLabels.containsKey(m)) _missingLabels[m]!,
       if (_fixesOrigin && _selectedOriginCoords == null) _missingLabels['origin']!,
+      if (_needsDate) _missingLabels['travel_date']!,
     }.toList();
     final got = <String>[
       if (_prefilled.contains('origin')) 'Inicio: $_selectedOriginName',
@@ -5144,10 +5156,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(_formatDate(_selectedTravelDate),
+                        Text(_needsDate ? '¿Qué día vas?' : _formatDate(_selectedTravelDate),
                             style: GoogleFonts.outfit(fontSize: 17, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
                         const SizedBox(height: 2),
-                        Text('Fecha programada para el itinerario', style: OhtliUi.body(size: 12.5)),
+                        Text(_needsDate ? 'Elige la fecha: los horarios de los lugares dependen del día' : 'Fecha programada para el itinerario',
+                            style: OhtliUi.body(size: 12.5)),
                       ],
                     ),
                   ),
