@@ -7,9 +7,40 @@ import 'package:flutter/material.dart';
 import '../config/admin.dart';
 import '../theme/colors.dart';
 
+/// `app_config/maintenance`: `enabled` (manual, ya), `startAt`/`endAt` (programado) y `message`.
+class MaintenanceConfig {
+  const MaintenanceConfig({this.enabled = false, this.startAt, this.endAt, this.message});
+  final bool enabled;
+  final DateTime? startAt;
+  final DateTime? endAt;
+  final String? message;
+
+  factory MaintenanceConfig.fromMap(Map<String, dynamic>? d) {
+    DateTime? ts(Object? v) => v is Timestamp ? v.toDate() : null;
+    final m = (d?['message'] as String?)?.trim();
+    return MaintenanceConfig(
+      enabled: d?['enabled'] == true,
+      startAt: ts(d?['startAt']),
+      endAt: ts(d?['endAt']),
+      message: (m ?? '').isEmpty ? null : m,
+    );
+  }
+
+  bool get scheduled => startAt != null;
+  bool scheduledActive(DateTime now) => startAt != null && !now.isBefore(startAt!) && (endAt == null || now.isBefore(endAt!));
+  bool activeAt(DateTime now) => enabled || scheduledActive(now);
+
+  /// Próximo instante en que cambia el estado programado (para volver a evaluar).
+  DateTime? nextChange(DateTime now) {
+    if (startAt != null && now.isBefore(startAt!)) return startAt;
+    if (startAt != null && endAt != null && now.isBefore(endAt!)) return endAt;
+    return null;
+  }
+}
+
 /// Modo mantenimiento: con `app_config/maintenance.enabled == true` solo el superusuario
-/// puede usar la app; el resto ve esta pantalla. Quitarlo = poner `enabled: false`
-/// (o borrar el documento), sin publicar nada.
+/// puede usar la app; el resto ve esta pantalla. También se programa con `startAt`/`endAt`.
+/// Se maneja desde Mi cuenta → Administración → Mantenimiento (lib/screens/admin/maintenance_page.dart).
 ///
 /// Es un bloqueo de la interfaz: si falla la lectura del documento la app queda abierta
 /// (mejor eso que dejar a todos fuera por un error de red).
@@ -28,8 +59,8 @@ class _MaintenanceGateState extends State<MaintenanceGate> {
   StreamSubscription<User?>? _authSub;
   Timer? _timer;
   bool _loaded = false;
-  bool _enabled = false;
-  String? _message;
+  MaintenanceConfig _cfg = const MaintenanceConfig();
+  Timer? _boundary;
   User? _user = FirebaseAuth.instance.currentUser;
   // El superusuario entra por el inicio de sesión normal: mientras no haya sesión se deja
   // pasar a la app (solo muestra el acceso), y con sesión ya decide el correo.
@@ -45,9 +76,16 @@ class _MaintenanceGateState extends State<MaintenanceGate> {
       if (!mounted) return;
       setState(() {
         _loaded = true;
-        _enabled = snap.data()?['enabled'] == true;
-        _message = (snap.data()?['message'] as String?)?.trim();
+        _cfg = MaintenanceConfig.fromMap(snap.data());
       });
+      _boundary?.cancel();
+      final next = _cfg.nextChange(DateTime.now());
+      if (next != null) {
+        // Timer admite plazos largos; se reevalúa al llegar la hora programada
+        _boundary = Timer(next.difference(DateTime.now()) + const Duration(milliseconds: 500), () {
+          if (mounted) setState(() {});
+        });
+      }
     }, onError: (Object _) {
       if (mounted) setState(() => _loaded = true);
     });
@@ -61,13 +99,14 @@ class _MaintenanceGateState extends State<MaintenanceGate> {
     _sub?.cancel();
     _authSub?.cancel();
     _timer?.cancel();
+    _boundary?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     if (!_loaded) return ColoredBox(color: OhtliColors.cloudDancer);
-    if (!_enabled || isSuperUser(_user)) return widget.child;
+    if (!_cfg.activeAt(DateTime.now()) || isSuperUser(_user)) return widget.child;
     if (_user == null && _adminLogin) {
       return Stack(children: [
         Positioned.fill(child: widget.child),
@@ -98,7 +137,7 @@ class _MaintenanceGateState extends State<MaintenanceGate> {
       ]);
     }
     return _MaintenanceScreen(
-      message: (_message ?? '').isEmpty ? null : _message,
+      message: _cfg.message,
       signedIn: _user != null,
       onAdmin: () => setState(() => _adminLogin = true),
     );

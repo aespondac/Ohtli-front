@@ -30,6 +30,7 @@ import '../admin/place_suggestions_page.dart';
 import '../admin/explore_featured_page.dart';
 import '../admin/trip_audit_page.dart';
 import '../admin/admin_inbox_page.dart';
+import '../admin/maintenance_page.dart';
 import '../../services/admin_inbox.dart';
 import '../trips/trip_screens.dart' deferred as trips;
 import '../../widgets/deferred_view.dart';
@@ -1853,6 +1854,12 @@ class _AccountManagementPageState extends State<AccountManagementPage> {
           title: 'Destacados de Explorar',
           subtitle: 'Viajes del bloque principal',
           onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExploreFeaturedPage())),
+        ),
+        _SettingsItem(
+          icon: Icons.construction_rounded,
+          title: 'Mantenimiento',
+          subtitle: 'Cierra la app a todos menos a ti, ahora o programado',
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MaintenancePage())),
         ),
         _SettingsItem(
           icon: Icons.new_releases_outlined,
