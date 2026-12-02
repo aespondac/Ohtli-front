@@ -6129,6 +6129,8 @@ class _TripViewerPageState extends State<TripViewerPage> {
                 endPoint: ends.end?.toPoint(),
                 // El trazo por calles guardado de cada tramo (o recto donde falta).
                 routeGeometry: fullRoute(_sections),
+                // Cada tramo con el color de su medio y los transbordos marcados (US-33).
+                routeLegs: fullRouteLegs(_sections),
                 height: math.min(620, size.height * 0.68),
                 isDark: isDark,
               ),
