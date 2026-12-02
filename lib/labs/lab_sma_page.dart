@@ -175,14 +175,20 @@ class _LabSmaPanelState extends State<LabSmaPanel> {
               MapEntry('${_toolLabels[t.key] ?? t.key} (${(t.value as Map)['tried']})',
                   ((t.value as Map)['kept_rate'] as num? ?? 0).toDouble()),
           ]),
-          const SizedBox(height: 6),
-          for (final t in tools)
-            if ((t.value as Map)['ier'] != null)
+          const SizedBox(height: 10),
+          Text('IER por problema y acción (corregido por sesgo con IPS; se usa desde ${ev['min_mature'] ?? 20} solicitudes maduras)',
+              style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: OhtliColors.subtleText)),
+          const SizedBox(height: 4),
+          for (final k in ((ev['effect_by_kind'] as Map?) ?? {}).entries) ...[
+            Text(k.key, style: labCell(bold: true)),
+            for (final a in (k.value as Map).entries)
               Text(
-                '${_toolLabels[t.key] ?? t.key}: IER ${fmtNum((t.value as Map)['ier'], digits: 2)} '
-                'en ${(t.value as Map)['matured']} solicitudes maduras (todas: ${fmtNum(ev['ier_all'], digits: 2)})',
+                '  ${a.key == '_ninguna' ? 'Sin corregir (exploración)' : a.key == '_sin_accion' ? 'Nada aplicaba' : (_toolLabels[a.key] ?? a.key)}: '
+                'IER ${fmtNum((a.value as Map)['ier'], digits: 2)} · ${(a.value as Map)['n']} solicitudes'
+                '${(a.value as Map)['usable'] == true ? '' : ' (aún pocas)'}',
                 style: labCell(),
               ),
+          ],
         ]),
       ),
     ];
