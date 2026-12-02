@@ -2027,8 +2027,32 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             ),
           ),
         ),
-        SizedBox(height: isMobile ? 18 : 26),
-        // Aviso de IA (Términos, sección 6), arriba de la caja
+        // Ejemplos entre el título y la caja. Se desvanecen al escribir, pero en escritorio su espacio
+        // se conserva: si no, la caja brincaba con la primera letra.
+        SizedBox(height: isMobile ? 20 : 28),
+        AnimatedOpacity(
+          duration: const Duration(milliseconds: 250),
+          opacity: text.isEmpty ? 1 : 0,
+          child: IgnorePointer(
+            ignoring: text.isNotEmpty,
+            child: Visibility(
+              visible: text.isEmpty || !isMobile,
+              maintainSize: !isMobile,
+              maintainAnimation: !isMobile,
+              maintainState: !isMobile,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('IDEAS PARA EMPEZAR', textAlign: TextAlign.center, style: OhtliUi.eyebrow(OhtliColors.subtleText)),
+                  const SizedBox(height: 12),
+                  _buildSuggestionCards(isMobile),
+                ],
+              ),
+            ),
+          ),
+        ),
+        SizedBox(height: isMobile ? 20 : 32),
+        // Aviso de IA (Términos, sección 6), justo arriba de la caja (abajo de la pantalla)
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2110,30 +2134,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           const SizedBox(height: 14),
           _buildConflictsCard(),
         ],
-        // Las ideas se desvanecen al escribir, pero su espacio se conserva: si no, la pantalla
-        // centrada brincaba hacia abajo con la primera letra.
-        SizedBox(height: isMobile ? 22 : 30),
-        AnimatedOpacity(
-          duration: const Duration(milliseconds: 250),
-          opacity: text.isEmpty ? 1 : 0,
-          child: IgnorePointer(
-            ignoring: text.isNotEmpty,
-            child: Visibility(
-              visible: text.isEmpty || !isMobile,
-              maintainSize: !isMobile,
-              maintainAnimation: !isMobile,
-              maintainState: !isMobile,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('IDEAS PARA EMPEZAR', textAlign: TextAlign.center, style: OhtliUi.eyebrow(OhtliColors.subtleText)),
-                  const SizedBox(height: 12),
-                  _buildSuggestionCards(isMobile),
-                ],
-              ),
-            ),
-          ),
-        ),
         SizedBox(height: isMobile ? 26 : 36),
         // Controles avanzados: discretos, al final
         Wrap(
@@ -2171,7 +2171,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     );
   }
 
-  /// Botón de enviar dentro de la caja (círculo con degradado teal → xoconostle).
+  /// Botón de enviar dentro de la caja (círculo teal de la app).
   Widget _buildSendButton(bool enabled) {
     return Tooltip(
       message: 'Armar mi plan',
@@ -2187,14 +2187,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             child: Ink(
               width: 48,
               height: 48,
-              decoration: const ShapeDecoration(
-                shape: CircleBorder(),
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [OhtliColors.stormyTeal, OhtliColors.xoconostle],
-                ),
-              ),
+              // Teal de la app (como los botones principales), con la flecha blanca en claro y oscuro
+              decoration: const ShapeDecoration(shape: CircleBorder(), color: OhtliColors.stormyTeal),
               child: InkWell(
                 customBorder: const CircleBorder(),
                 onTap: enabled ? () => _analyzeDescription() : null,
@@ -2386,33 +2380,56 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     // Los botones de lo que ya está en el texto desaparecen; «Lugar» y «Amigos» admiten varios.
     final has = {for (final c in _customMoodController.chips) c.kind};
     final limit = has.contains('budget') || has.contains('places_count');
+    // Por secciones: Ruta, Cuándo, Plan y Con quién (una sección sin botones no se muestra)
+    final sections = <(String, List<Widget>)>[
+      ('RUTA', [
+        btn(Icons.add_location_alt_rounded, 'Lugar', _addPlaceChip),
+        if (!has.contains('origin')) btn(Icons.trip_origin_rounded, 'Inicio', () => _addEndpointChip('origin')),
+        if (!has.contains('destination') && !has.contains('round_trip'))
+          btn(Icons.flag_rounded, 'Final', () => _addEndpointChip('destination')),
+        if (!has.contains('zone')) btn(Icons.explore_rounded, 'Zona', _addZoneChip),
+        if (!has.contains('transport')) btn(Icons.directions_rounded, 'Medio', _addTransportChip),
+      ]),
+      ('CUÁNDO', [
+        if (!has.contains('date')) btn(Icons.event_rounded, 'Fecha', _addDateChip),
+        if (!has.contains('schedule')) btn(Icons.schedule_rounded, 'Horario', _addScheduleChip),
+        if (!has.contains('pace')) btn(Icons.speed_rounded, 'Ritmo', _addPaceChip),
+      ]),
+      ('PLAN', [
+        if (!limit) btn(Icons.payments_outlined, 'Presupuesto', _addBudgetChip),
+        if (!limit) btn(Icons.pin_outlined, 'Nº lugares', _addPlacesCountChip),
+        if (!has.contains('saving')) btn(Icons.savings_outlined, 'Ahorro', () => _placeChip(PromptChip(
+              kind: 'saving', text: 'gastando poco', label: 'Modo ahorro', icon: Icons.savings_outlined, pinned: true), null)),
+        btn(Icons.block_rounded, 'Evitar', _addAvoidChip),
+      ]),
+      ('CON QUIÉN', [
+        btn(Icons.group_add_rounded, 'Amigos', _addFriendsChip),
+        if (!has.contains('surprise')) btn(Icons.card_giftcard_rounded, 'Sorpresa', _addSurpriseChip),
+        if (!has.contains('kids')) btn(Icons.child_care_rounded, 'Niños', () => _placeChip(PromptChip(
+              kind: 'kids', text: 'con niños', label: 'Van niños', icon: Icons.child_care_rounded, pinned: true), null)),
+      ]),
+    ];
     return AnimatedSize(
       duration: const Duration(milliseconds: 250),
       curve: Curves.easeOut,
       alignment: Alignment.topLeft,
       child: Wrap(
-        spacing: 6,
-        runSpacing: 6,
+        spacing: 18,
+        runSpacing: 10,
         children: [
-          btn(Icons.add_location_alt_rounded, 'Lugar', _addPlaceChip),
-          if (!has.contains('origin')) btn(Icons.trip_origin_rounded, 'Inicio', () => _addEndpointChip('origin')),
-          if (!has.contains('destination') && !has.contains('round_trip'))
-            btn(Icons.flag_rounded, 'Final', () => _addEndpointChip('destination')),
-          if (!has.contains('date')) btn(Icons.event_rounded, 'Fecha', _addDateChip),
-          if (!has.contains('schedule')) btn(Icons.schedule_rounded, 'Horario', _addScheduleChip),
-          if (!limit) btn(Icons.payments_outlined, 'Presupuesto', _addBudgetChip),
-          if (!limit) btn(Icons.pin_outlined, 'Nº lugares', _addPlacesCountChip),
-          if (!has.contains('transport')) btn(Icons.directions_rounded, 'Medio', _addTransportChip),
-          btn(Icons.group_add_rounded, 'Amigos', _addFriendsChip),
-          if (!has.contains('zone')) btn(Icons.explore_rounded, 'Zona', _addZoneChip),
-          btn(Icons.block_rounded, 'Evitar', _addAvoidChip),
-          if (!has.contains('pace')) btn(Icons.speed_rounded, 'Ritmo', _addPaceChip),
-          if (!has.contains('kids')) btn(Icons.child_care_rounded, 'Niños', () => _placeChip(PromptChip(
-                kind: 'kids', text: 'con niños', label: 'Van niños', icon: Icons.child_care_rounded, pinned: true), null)),
-          if (!has.contains('saving')) btn(Icons.savings_outlined, 'Ahorro', () => _placeChip(PromptChip(
-                kind: 'saving', text: 'gastando poco', label: 'Modo ahorro', icon: Icons.savings_outlined, pinned: true), null)),
-          if (!has.contains('surprise')) btn(Icons.card_giftcard_rounded, 'Sorpresa', _addSurpriseChip),
-
+          for (final (title, buttons) in sections)
+            if (buttons.isNotEmpty)
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 4),
+                    child: Text(title, style: OhtliUi.eyebrow(OhtliColors.subtleText).copyWith(fontSize: 9.5)),
+                  ),
+                  Wrap(spacing: 6, runSpacing: 6, children: buttons),
+                ],
+              ),
         ],
       ),
     );
