@@ -8,6 +8,7 @@ import '../../theme/colors.dart';
 import '../legal/legal_content.dart';
 import 'app_feedback_page.dart';
 import 'place_feedback_page.dart';
+import 'place_review_panel.dart';
 
 /// Bandeja de administración (solo superusuario), en tres secciones separadas: fotos donadas,
 /// reportes de lugares y comentarios de la app. Cada una dice cuántos esperan revisión y tiene
@@ -126,7 +127,13 @@ class _AdminInboxPageState extends State<AdminInboxPage> with SingleTickerProvid
 
   Widget _body(AdminInboxSection s) => switch (s) {
         AdminInboxSection.donations => const PlaceFeedbackPage(type: kFeedbackPhoto, embedded: true),
-        AdminInboxSection.reports => const PlaceFeedbackPage(type: kFeedbackReport, embedded: true),
+        AdminInboxSection.reports => const Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PlaceReviewPanel(),
+              Expanded(child: PlaceFeedbackPage(type: kFeedbackReport, embedded: true)),
+            ],
+          ),
         AdminInboxSection.feedback => const AppFeedbackPage(embedded: true),
       };
 

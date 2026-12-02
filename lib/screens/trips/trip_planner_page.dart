@@ -1062,7 +1062,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       // El motor no aceptó la solicitud: se avisa con la opción de reintentar. Nunca se
       // muestra un itinerario que no haya calculado el motor.
       _activeJobId = e.jobId;
-      _failJob(ItineraryBlackboardService.apiUnavailableMessage);
+      _failJob(e.message ?? ItineraryBlackboardService.apiUnavailableMessage);
     } catch (e) {
       debugPrint('Error solicitando job al Blackboard: $e');
       setState(() {
@@ -1713,6 +1713,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   Widget _buildJobErrorState(bool isMobile) {
     final stalled = _jobError!.startsWith('El cálculo está tardando');
     final offline = _jobError == ItineraryBlackboardService.apiUnavailableMessage;
+    final limited = _jobError!.startsWith('Pediste muchas rutas') || _jobError!.startsWith('Llegaste al límite');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
@@ -1725,14 +1726,14 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             shape: BoxShape.circle,
           ),
           child: Icon(
-            stalled ? Icons.hourglass_top_rounded : (offline ? Icons.cloud_off_rounded : Icons.route_outlined),
+            stalled || limited ? Icons.hourglass_top_rounded : (offline ? Icons.cloud_off_rounded : Icons.route_outlined),
             size: 38,
             color: stalled ? OhtliColors.warning : OhtliColors.accent,
           ),
         ),
         const SizedBox(height: 24),
         Text(
-          stalled ? 'Esto está tardando' : (offline ? 'Sin conexión con el motor' : 'No pudimos armar tu ruta'),
+          stalled ? 'Esto está tardando' : (limited ? 'Un momento' : (offline ? 'Sin conexión con el motor' : 'No pudimos armar tu ruta')),
           textAlign: TextAlign.center,
           style: GoogleFonts.outfit(
             fontSize: isMobile ? 22 : 26,

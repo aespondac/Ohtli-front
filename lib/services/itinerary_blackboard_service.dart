@@ -134,6 +134,7 @@ class ItineraryBlackboardService {
 
     // 3. Invocar al backend en Cloud Run / Gateway
     bool callSuccess = false;
+    String? limitMessage;
     final headers = await _authHeaders(json: true);
     for (final base in [_primaryApiUrl, _secondaryApiUrl]) {
       try {
@@ -149,6 +150,11 @@ class ItineraryBlackboardService {
           callSuccess = true;
           break;
         }
+        // Límite de rutas por hora (429): el otro servidor diría lo mismo, no se reintenta
+        if (res.statusCode == 429) {
+          limitMessage = rateLimitMessage(int.tryParse(res.headers['retry-after'] ?? ''));
+          break;
+        }
       } catch (err) {
         debugPrint('[BlackboardService] Falló intento contra $base: $err');
       }
@@ -158,10 +164,20 @@ class ItineraryBlackboardService {
     // inventa un itinerario. La pantalla muestra el aviso y deja reintentar.
     if (!callSuccess) {
       await markJobUnavailable(jobId);
-      throw ItineraryApiUnavailableException(jobId);
+      throw ItineraryApiUnavailableException(jobId, message: limitMessage);
     }
 
     return jobId;
+  }
+
+  /// Mensaje cuando la persona llegó al límite de rutas (HTTP 429 con Retry-After en segundos).
+  static String rateLimitMessage(int? retryAfterSeconds) {
+    final s = retryAfterSeconds ?? 0;
+    if (s <= 0) return 'Pediste muchas rutas seguidas. Espera un momento y vuelve a intentarlo.';
+    final min = (s / 60).ceil();
+    if (min < 60) return 'Pediste muchas rutas seguidas. Podrás pedir otra en ${min == 1 ? '1 minuto' : '$min minutos'}.';
+    final h = (min / 60).ceil();
+    return 'Llegaste al límite de rutas de hoy. Podrás pedir otra en ${h == 1 ? '1 hora' : '$h horas'}.';
   }
 
   /// Mensaje que ve el usuario cuando el motor no acepta la solicitud.
@@ -508,8 +524,11 @@ class ItineraryBlackboardService {
 /// quedó marcado en error en Firestore.
 class ItineraryApiUnavailableException implements Exception {
   final String jobId;
-  const ItineraryApiUnavailableException(this.jobId);
+
+  /// Mensaje específico (por ejemplo, el límite de rutas); null = el aviso general.
+  final String? message;
+  const ItineraryApiUnavailableException(this.jobId, {this.message});
 
   @override
-  String toString() => ItineraryBlackboardService.apiUnavailableMessage;
+  String toString() => message ?? ItineraryBlackboardService.apiUnavailableMessage;
 }
