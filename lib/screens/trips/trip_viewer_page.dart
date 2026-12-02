@@ -3560,6 +3560,35 @@ class _TripViewerPageState extends State<TripViewerPage> {
     }
   }
 
+  /// Los tramos sin trazo por calles (viajes de antes, la salida y el regreso al punto de
+  /// partida) se trazan al abrir el viaje para que el mapa muestre la ruta. Si quien lo ve puede
+  /// editarlo, el trazo se guarda; si no, solo se dibuja.
+  Future<void> _traceMissingLegs() async {
+    final t = _trip;
+    if (t == null || _isPreview || _isSample || t.isReleaseNotes) return;
+    final ends = legEndpoints(t.startPoint, t.endPoint, _sections);
+    if (staleLegs(_sections, start: ends.start, end: ends.end).isEmpty) return;
+    List<TripSection>? traced;
+    try {
+      if (_canEditContent) traced = await traceStaleLegs(t.userId, t.id);
+      traced ??= await traceLegsInMemory(_sections, start: ends.start, end: ends.end);
+    } catch (e) {
+      debugPrint('[Visor] no se trazaron los tramos: $e');
+      return;
+    }
+    if (!mounted) return;
+    // Solo se toman los trazos: lo demás del viaje se queda como está en pantalla.
+    final byId = {for (final s in traced) if (s is TransferSection) s.id: s};
+    setState(() {
+      _sections = [
+        for (final s in _sections)
+          (s is TransferSection && byId[s.id]?.path != null && byId[s.id]!.pathKey != s.pathKey)
+              ? s.copyWith(path: byId[s.id]!.path, pathKey: byId[s.id]!.pathKey, pathEstimated: byId[s.id]!.pathEstimated)
+              : s,
+      ];
+    });
+  }
+
   Future<void> _loadTripContent() async {
     if (_trip == null) return;
     if (widget.previewSections != null) {
@@ -3578,6 +3607,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
           _sections = content?.sections ?? [];
           _isLoading = false;
         });
+        unawaited(_traceMissingLegs());
       }
     } catch (e) {
       if (mounted) {

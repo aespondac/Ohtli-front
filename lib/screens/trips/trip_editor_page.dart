@@ -1128,7 +1128,9 @@ class _TripEditorPageState extends State<TripEditorPage> {
   /// conservan su trazo. Solo se aplica donde el tramo sigue uniendo lo mismo que se trazó.
   Future<void> _refreshRoutes() async {
     if (!mounted || _routing || _applyingRemote || _isNotes) return;
-    final stale = staleLegs(_sections);
+    // La salida y el regreso van del punto de partida y al de llegada del recorrido.
+    final ends = legEndpoints(_startPoint, _endPoint, _sections);
+    final stale = staleLegs(_sections, start: ends.start, end: ends.end);
     if (stale.isEmpty) return;
     _routing = true;
     try {
@@ -1138,7 +1140,7 @@ class _TripEditorPageState extends State<TripEditorPage> {
         if (!mounted) return;
       }
       if (!mounted || _applyingRemote) return;
-      final current = {for (final r in staleLegs(_sections)) r.transferId: r.key};
+      final current = {for (final r in staleLegs(_sections, start: ends.start, end: ends.end)) r.transferId: r.key};
       bool changed = false;
       setState(() {
         for (int i = 0; i < _sections.length; i++) {

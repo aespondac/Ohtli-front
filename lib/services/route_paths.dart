@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../models/trip_model.dart';
 import 'itinerary_blackboard_service.dart';
 import 'trip_branches.dart';
+import 'trip_endpoints.dart';
 import 'trip_service.dart';
 
 /// El trazo por calles de cada tramo del viaje. Cada traslado guarda el suyo (`path`) y qué une
@@ -123,17 +124,39 @@ class LegRequest {
   const LegRequest(this.transferId, this.from, this.to, this.profile, this.key);
 }
 
+/// Inicio y fin del recorrido que sirven para trazar la salida y el regreso: solo los que son un
+/// punto aparte de las paradas (el punto de partida de un plan, el regreso a casa…). Si el
+/// inicio es la primera parada, no hay tramo de salida que trazar.
+({LatLng? start, LatLng? end}) legEndpoints(Map<String, dynamic>? startPoint, Map<String, dynamic>? endPoint, List<TripSection> sections) {
+  final e = routeEndpointsOf(startPoint: startPoint, endPoint: endPoint, sections: sections);
+  LatLng? pt(RouteEndpoint? p) => (p == null || p.sectionId != null) ? null : (lat: p.lat, lng: p.lng);
+  return (start: pt(e.start), end: pt(e.end));
+}
+
+/// Los extremos de un traslado: sus paradas vecinas; antes de la primera parada, el inicio
+/// del recorrido ([start]) y después de la última, el fin ([end]); si no, los que guardó su clave.
+(LatLng?, LatLng?) _legEnds(List<TripSection> sections, int i, {LatLng? start, LatLng? end}) {
+  final t = sections[i] as TransferSection;
+  final (prev, next) = transferEnds(sections, i);
+  final stored = legEnds(t.pathKey);
+  final firstPlace = sections.indexWhere((s) => s is PlaceSection);
+  final lastPlace = sections.lastIndexWhere((s) => s is PlaceSection);
+  final bool beforeAll = firstPlace < 0 || i < firstPlace;
+  final bool afterAll = lastPlace < 0 || i > lastPlace;
+  final from = _coords(prev) ?? (beforeAll ? start : null) ?? stored?.$1;
+  final to = _coords(next) ?? (afterAll ? end : null) ?? stored?.$2;
+  return (from, to);
+}
+
 /// Los tramos cuyo trazo ya no corresponde (o nunca se trazó): sus paradas vecinas o su medio
-/// cambiaron. La salida y el regreso conservan su punto de partida y de llegada guardados.
-List<LegRequest> staleLegs(List<TripSection> sections) {
+/// cambiaron. La salida y el regreso van del inicio ([start]) y al fin ([end]) del recorrido
+/// (ver [legEndpoints]); sin ellos, conservan los puntos que guardó su clave.
+List<LegRequest> staleLegs(List<TripSection> sections, {LatLng? start, LatLng? end}) {
   final out = <LegRequest>[];
   for (int i = 0; i < sections.length; i++) {
     final t = sections[i];
     if (t is! TransferSection) continue;
-    final (prev, next) = transferEnds(sections, i);
-    final stored = legEnds(t.pathKey);
-    final from = _coords(prev) ?? stored?.$1;
-    final to = _coords(next) ?? stored?.$2;
+    final (from, to) = _legEnds(sections, i, start: start, end: end);
     if (from == null || to == null) continue;
     final profile = routeProfileFor(t.mode);
     final key = legKey(from, to, profile);
@@ -401,17 +424,14 @@ Future<List<String>> legSteps(LatLng from, LatLng to, String profile) async {
 }
 
 /// Indicaciones de cada traslado que se pueda rutear, por id de traslado.
-Future<Map<String, List<String>>> legDirections(List<TripSection> sections) async {
+Future<Map<String, List<String>>> legDirections(List<TripSection> sections, {LatLng? start, LatLng? end}) async {
   final out = <String, List<String>>{};
   for (int i = 0; i < sections.length; i++) {
     final t = sections[i];
     if (t is! TransferSection) continue;
     final profile = routeProfileFor(t.mode);
     if (profile == null) continue;
-    final (prev, next) = transferEnds(sections, i);
-    final stored = legEnds(t.pathKey);
-    final from = _coords(prev) ?? stored?.$1;
-    final to = _coords(next) ?? stored?.$2;
+    final (from, to) = _legEnds(sections, i, start: start, end: end);
     if (from == null || to == null) continue;
     final steps = await legSteps(from, to, profile);
     if (steps.isNotEmpty) out[t.id] = steps;
@@ -419,22 +439,45 @@ Future<Map<String, List<String>>> legDirections(List<TripSection> sections) asyn
   return out;
 }
 
+/// Traza varios tramos de 4 en 4 (el motor limita las peticiones seguidas).
+Future<Map<String, (LegRequest, LegRoute)>> _routeAll(List<LegRequest> legs) async {
+  final results = <String, (LegRequest, LegRoute)>{};
+  for (int i = 0; i < legs.length; i += 4) {
+    await Future.wait([
+      for (final r in legs.skip(i).take(4)) routeLeg(r).then((route) => results[r.transferId] = (r, route)),
+    ]);
+  }
+  return results;
+}
+
+/// Traza (sin guardar) los tramos que no tienen trazo o lo tienen viejo, hasta [max]. Sirve
+/// para dibujar el mapa o el PDF de un viaje que todavía no los tiene.
+Future<List<TripSection>> traceLegsInMemory(List<TripSection> sections, {LatLng? start, LatLng? end, int max = 20}) async {
+  final stale = staleLegs(sections, start: start, end: end);
+  if (stale.isEmpty) return sections;
+  final results = await _routeAll(stale.take(max).toList());
+  return [
+    for (final s in sections)
+      (s is TransferSection && results[s.id] != null) ? applyLeg(s, results[s.id]!.$1, results[s.id]!.$2) : s,
+  ];
+}
+
 /// Traza en segundo plano los tramos de un viaje que no tienen trazo o lo tienen viejo (p. ej.
-/// los de transporte público recién aceptados). Escribe en transacción y solo donde el tramo
-/// sigue uniendo lo mismo, para no pisar a quien edite mientras tanto. Devuelve cuántos trazó.
-Future<int> traceStaleLegs(String ownerId, String tripId) async {
+/// los de transporte público recién aceptados, o la salida y el regreso al punto de partida).
+/// Escribe en transacción y solo donde el tramo sigue uniendo lo mismo, para no pisar a quien
+/// edite mientras tanto. Devuelve el contenido como quedó (null si no había nada que trazar).
+Future<List<TripSection>?> traceStaleLegs(String ownerId, String tripId) async {
   final service = TripService();
   final content = await service.getTripContent(ownerId, tripId);
-  if (content == null) return 0;
-  final stale = staleLegs(content.sections);
-  if (stale.isEmpty) return 0;
-  final results = <String, (LegRequest, LegRoute)>{};
-  for (final r in stale.take(20)) {
-    results[r.transferId] = (r, await routeLeg(r));
-  }
+  if (content == null) return null;
+  final trip = await service.getTrip(ownerId, tripId);
+  final ends = legEndpoints(trip?.startPoint, trip?.endPoint, content.sections);
+  final stale = staleLegs(content.sections, start: ends.start, end: ends.end);
+  if (stale.isEmpty) return null;
+  final results = await _routeAll(stale.take(20).toList());
   final me = FirebaseAuth.instance.currentUser;
-  await service.changeTripContent(ownerId, tripId, (sections) {
-    final current = {for (final r in staleLegs(sections)) r.transferId: r.key};
+  final (_, after) = await service.changeTripContent(ownerId, tripId, (sections) {
+    final current = {for (final r in staleLegs(sections, start: ends.start, end: ends.end)) r.transferId: r.key};
     return [
       for (final s in sections)
         (s is TransferSection && results[s.id] != null && current[s.id] == results[s.id]!.$1.key)
@@ -442,5 +485,5 @@ Future<int> traceStaleLegs(String ownerId, String tripId) async {
             : s,
     ];
   }, editorUid: me?.uid, editorName: me?.displayName);
-  return results.length;
+  return after;
 }

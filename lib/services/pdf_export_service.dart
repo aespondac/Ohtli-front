@@ -9,7 +9,7 @@ import 'package:printing/printing.dart';
 import '../models/poi_model.dart';
 import '../models/trip_model.dart';
 import 'trip_pdf_builder.dart';
-import 'route_paths.dart' show legDirections;
+import 'route_paths.dart' show legDirections, legEndpoints, traceLegsInMemory;
 
 /// Guía de ruta en PDF de un viaje (portada, mapa tipo atlas, itinerario e índice).
 /// El diseño vive en [TripPdfBuilder]; aquí se cargan tipografías e imágenes en la app.
@@ -93,6 +93,18 @@ class PdfExportService {
     }
   }
 
+  /// El mapa del PDF dibuja el trazo por calles de cada tramo: los que todavía no lo tienen
+  /// (viajes viejos, la salida y el regreso) se trazan aquí, sin guardar. Si el servicio tarda,
+  /// se usan los que haya.
+  static Future<List<TripSection>> _withRoutes(Trip trip, List<TripSection> sections) async {
+    try {
+      final ends = legEndpoints(trip.startPoint, trip.endPoint, sections);
+      return await traceLegsInMemory(sections, start: ends.start, end: ends.end).timeout(const Duration(seconds: 20));
+    } catch (_) {
+      return sections;
+    }
+  }
+
   /// Genera los bytes del PDF. Sin [edition], antes y durante el viaje sale la guía de
   /// bolsillo y después, la crónica.
   static Future<Uint8List> generateTripPdf({
@@ -106,10 +118,12 @@ class PdfExportService {
     bool withDirections = false,
     Map<String, List<String>>? directions,
   }) async {
-    final dirs = directions ?? (withDirections ? await legDirections(sections) : null);
+    final routed = await _withRoutes(trip, sections);
+    final ends = legEndpoints(trip.startPoint, trip.endPoint, routed);
+    final dirs = directions ?? (withDirections ? await legDirections(routed, start: ends.start, end: ends.end) : null);
     return TripPdfBuilder.build(
       trip: trip,
-      sections: sections,
+      sections: routed,
       fonts: await _loadFonts(),
       fetch: _fetch,
       authorName: authorName,
@@ -154,13 +168,15 @@ class PdfExportService {
     String? qrBaseUrl,
     bool withDirections = false,
   }) async {
-    // Las indicaciones se piden una vez (la vista de impresión puede volver a armar el PDF).
-    final dirs = withDirections ? await legDirections(sections) : null;
+    // El trazo y las indicaciones se piden una vez (la vista de impresión puede volver a armar el PDF).
+    final routed = await _withRoutes(trip, sections);
+    final ends = legEndpoints(trip.startPoint, trip.endPoint, routed);
+    final dirs = withDirections ? await legDirections(routed, start: ends.start, end: ends.end) : null;
     await Printing.layoutPdf(
       name: 'Ohtli · ${trip.title}',
       onLayout: (PdfPageFormat format) => generateTripPdf(
         trip: trip,
-        sections: sections,
+        sections: routed,
         authorName: authorName,
         coAuthors: coAuthors,
         qrBaseUrl: qrBaseUrl,

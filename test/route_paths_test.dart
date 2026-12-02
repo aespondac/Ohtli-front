@@ -99,6 +99,44 @@ void main() {
       expect(staleLegs(car).map((r) => r.transferId), contains('salida'));
     });
 
+    test('la salida y el regreso sin trazo se trazan desde y hasta el punto de partida', () {
+      // Como los viajes guardados antes: la salida y el regreso nunca tuvieron trazo ni clave.
+      final sections = <TripSection>[
+        TransferSection(id: 'salida'),
+        p('A', 19.0, -98.0),
+        TransferSection(id: 'ab'),
+        p('B', 19.0, -97.0),
+        TransferSection(id: 'regreso'),
+      ];
+      // Sin inicio ni fin solo se puede trazar el tramo entre paradas.
+      expect(staleLegs(sections).map((r) => r.transferId), ['ab']);
+      final home = {'name': 'Zócalo', 'lat': 19.4326, 'lng': -99.1332};
+      final ends = legEndpoints(home, home, sections);
+      final stale = staleLegs(sections, start: ends.start, end: ends.end);
+      expect(stale.map((r) => r.transferId), ['salida', 'ab', 'regreso']);
+      expect(stale.first.from.lat, closeTo(19.4326, 1e-9));
+      expect(stale.first.to.lng, closeTo(-98.0, 1e-9));
+      expect(stale.last.from.lng, closeTo(-97.0, 1e-9));
+      expect(stale.last.to.lng, closeTo(-99.1332, 1e-9));
+      // Ya trazados con esa clave, no vuelven a salir.
+      final routed = [
+        for (final s in sections)
+          if (s is TransferSection)
+            applyLeg(s, stale.firstWhere((r) => r.transferId == s.id), LegRoute.straight(stale.first.from, stale.first.to))
+          else
+            s,
+      ];
+      expect(staleLegs(routed, start: ends.start, end: ends.end), isEmpty);
+    });
+
+    test('si el inicio es la primera parada, no hay salida que trazar', () {
+      final sections = <TripSection>[p('A', 19.0, -98.0), TransferSection(id: 'ab'), p('B', 19.0, -97.0)];
+      final ends = legEndpoints({'name': 'A', 'lat': 19.0, 'lng': -98.0}, null, sections);
+      expect(ends.start, isNull);
+      expect(ends.end, isNull);
+      expect(staleLegs(sections, start: ends.start, end: ends.end).map((r) => r.transferId), ['ab']);
+    });
+
     test('aplicar un tramo: minutos de la ruta solo si los calculó Ohtli', () {
       const req = LegRequest('t', (lat: 19.0, lng: -99.0), (lat: 19.1, lng: -99.0), 'foot', 'k');
       const route = LegRoute([
