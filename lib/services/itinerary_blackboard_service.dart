@@ -59,6 +59,10 @@ class ItineraryBlackboardService {
     // Van niños (chip del planificador): el Comparador quita lo solo para adultos y prefiere lo
     // familiar. Solo se manda si está activo; si no, el motor lo deduce de la intención.
     bool? withKids,
+    // Botones de «Cuéntanos tu viaje»: zona a la que quiere ir, categorías a evitar y ritmo de visita
+    String? zoneName,
+    List<String>? avoidCategories,
+    double? stayFactor,
   }) async {
     final jobId = 'job_${const Uuid().v4()}';
     final nowUtc = DateTime.now().toUtc();
@@ -118,6 +122,9 @@ class ItineraryBlackboardService {
       'dismissed_poi_ids': ?dismissedPoiIds,
       'wants_directions': ?wantsDirections,
       'with_kids': ?withKids,
+      'zone_name': ?zoneName,
+      'avoid_categories': ?avoidCategories,
+      'stay_factor': ?stayFactor,
       'created_at': nowUtc.toIso8601String(),
     };
 

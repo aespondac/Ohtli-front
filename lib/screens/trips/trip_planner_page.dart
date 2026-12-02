@@ -215,6 +215,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // «Con indicaciones»: paso a paso del motor de Ohtli y, si hay cupo, de Google Maps (servicio
   // externo); el aviso se muestra una vez
   bool _wantsDirections = false;
+  // Botones del Evaluador: zona a la que quiere ir, categorías a evitar y ritmo de visita
+  String? _zoneName;
+  final Set<String> _avoidCategories = {};
+  double? _stayFactor;
   bool _directionsNoticeShown = false;
   List<(String, String)> _endpointIssues = [];
   bool _showAllDetail = false;
@@ -288,7 +292,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   DateTime _lastJobUpdateAt = DateTime.now();
   static const Duration _jobStallTimeout = Duration(minutes: 4);
   int _blackboardProgress = 15;
-  String _currentAgentName = 'Comparador';
+  String _currentAgentName = 'Evaluador';
   List<Map<String, dynamic>> _generatedOptions = [];
   // Solicitud con que se generaron las opciones (origen, destino, forma de la ruta): de ahí
   // salen el inicio y el fin que se marcan en el mapa de cada opción.
@@ -1089,7 +1093,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     setState(() {
       _currentStep = PlannerStep.blackboardProcessing;
       _blackboardProgress = 15;
-      _currentAgentName = 'Comparador';
+      _currentAgentName = 'Evaluador';
       _jobError = null;
     });
 
@@ -1116,6 +1120,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         endTime: _scheduleSet ? _fmtTime(_endTime!) : null,
         requiredPoiIds: [for (final p in _requiredPlaces) p.poiId],
         wantsDirections: _wantsDirections ? true : null,
+        zoneName: _zoneName,
+        avoidCategories: _avoidCategories.isEmpty ? null : _avoidCategories.toList(),
+        stayFactor: _stayFactor,
         dismissedPoiIds: _dismissedPlaceIds.toList(),
         withKids: _withKids ? true : null,
       );
@@ -1169,7 +1176,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           final data = snapshot.data() as Map<String, dynamic>;
 
           final progress = (data['progress_percent'] as num?)?.toInt() ?? 15;
-          final agent = (data['current_agent'] ?? 'Comparador').toString();
+          // El Agente Comparador ahora es el Evaluador (la clave del pizarrón se conserva)
+          final rawAgent = (data['current_agent'] ?? 'comparador').toString();
+          final agent = rawAgent.toLowerCase() == 'comparador' ? 'Evaluador' : rawAgent;
           final status = (data['status'] ?? '').toString();
 
           if (progress != _blackboardProgress || agent.toLowerCase() != _currentAgentName.toLowerCase()) {
@@ -1189,7 +1198,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           if (mounted) {
             setState(() {
               _blackboardProgress = progress;
-              _currentAgentName = agent.isEmpty ? 'Comparador' : agent[0].toUpperCase() + agent.substring(1);
+              _currentAgentName = agent.isEmpty ? 'Evaluador' : agent[0].toUpperCase() + agent.substring(1);
               // Si llegó avance después de un aviso por demora, el aviso deja de aplicar
               if (_jobError != null && status != 'completed') _jobError = null;
             });
@@ -2395,6 +2404,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           if (!limit) btn(Icons.pin_outlined, 'Nº lugares', _addPlacesCountChip),
           if (!has.contains('transport')) btn(Icons.directions_rounded, 'Medio', _addTransportChip),
           btn(Icons.group_add_rounded, 'Amigos', _addFriendsChip),
+          if (!has.contains('zone')) btn(Icons.explore_rounded, 'Zona', _addZoneChip),
+          btn(Icons.block_rounded, 'Evitar', _addAvoidChip),
+          if (!has.contains('pace')) btn(Icons.speed_rounded, 'Ritmo', _addPaceChip),
+          if (!has.contains('kids')) btn(Icons.child_care_rounded, 'Niños', () => _placeChip(PromptChip(
+                kind: 'kids', text: 'con niños', label: 'Van niños', icon: Icons.child_care_rounded, pinned: true), null)),
+          if (!has.contains('saving')) btn(Icons.savings_outlined, 'Ahorro', () => _placeChip(PromptChip(
+                kind: 'saving', text: 'gastando poco', label: 'Modo ahorro', icon: Icons.savings_outlined, pinned: true), null)),
           if (!has.contains('surprise')) btn(Icons.card_giftcard_rounded, 'Sorpresa', _addSurpriseChip),
 
         ],
@@ -2924,8 +2940,90 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     ), replaceIndex);
   }
 
+  // Zonas de core/zonas.py del motor (mismos nombres)
+  static const List<String> _zones = [
+    'Centro Histórico', 'Coyoacán', 'San Ángel', 'Roma', 'Condesa', 'Polanco', 'Chapultepec', 'Reforma / Juárez',
+    'Santa María la Ribera', 'Tlatelolco', 'Xochimilco', 'Tlalpan', 'Del Valle / Narvarte', 'Basílica de Guadalupe',
+    'Ciudad Universitaria', 'Azcapotzalco',
+  ];
+
+  /// «+ Zona»: a qué zona quieres ir. El recorrido sale de tu inicio y busca los lugares ahí.
+  Future<void> _addZoneChip({int? replaceIndex}) async {
+    final z = await _sheet<String>('¿A qué zona quieres ir?', (ctx, setSheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Saldrás de tu punto de inicio y los lugares se buscan en esa zona.', style: OhtliUi.body(size: 13)),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final z in _zones)
+                OhtliChoiceChip(label: z, icon: Icons.explore_rounded, selected: z == _zoneName, onTap: () => Navigator.of(ctx).pop(z)),
+            ]),
+          ],
+        ));
+    if (z == null || !mounted) return;
+    _placeChip(PromptChip(kind: 'zone', text: 'en la zona de $z', label: 'Zona · $z', icon: Icons.explore_rounded,
+        pinned: true, value: z, data: {'zone': z}), replaceIndex);
+  }
+
+  static const List<(String, String, List<String>)> _avoidOptions = [
+    ('Iglesias', 'iglesias', ['place_of_worship']),
+    ('Museos', 'museos', ['museum']),
+    ('Bares y cantinas', 'bares y cantinas', ['bar', 'pub', 'cantina', 'pulqueria']),
+    ('Antros', 'antros', ['nightclub']),
+    ('Mercados', 'mercados', ['marketplace']),
+    ('Parques', 'parques', ['park', 'garden']),
+    ('Comida rápida', 'comida rápida', ['fast_food']),
+  ];
+
+  /// «+ Evitar»: categorías que no quieres en el plan («sin iglesias»).
+  Future<void> _addAvoidChip() async {
+    final chosen = <int>{};
+    final ok = await _sheet<bool>('¿Qué prefieres evitar?', (ctx, setSheet) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (var i = 0; i < _avoidOptions.length; i++)
+                OhtliChoiceChip(
+                  label: _avoidOptions[i].$1,
+                  icon: Icons.block_rounded,
+                  selected: chosen.contains(i),
+                  onTap: () => setSheet(() => chosen.contains(i) ? chosen.remove(i) : chosen.add(i)),
+                ),
+            ]),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: OhtliPrimaryButton(label: 'Agregar', icon: Icons.check_rounded, onPressed: chosen.isEmpty ? null : () => Navigator.of(ctx).pop(true)),
+            ),
+          ],
+        ));
+    if (ok != true || !mounted) return;
+    for (final i in chosen) {
+      final (label, words, cats) = _avoidOptions[i];
+      _customMoodController.insertChip(PromptChip(kind: 'avoid', text: 'sin $words', label: 'Sin ${label.toLowerCase()}',
+          icon: Icons.block_rounded, pinned: true, data: {'categories': cats}));
+    }
+    _scheduleDetect();
+  }
+
+  /// «+ Ritmo»: cuánto tiempo en cada lugar (relajado = 25 % más; intenso = 20 % menos).
+  Future<void> _addPaceChip({int? replaceIndex}) async {
+    const paces = [('Relajado', 'con calma', 1.25), ('Normal', 'a ritmo normal', 1.0), ('Intenso', 'aprovechando el día', 0.8)];
+    final p = await _sheet<(String, String, double)>('¿A qué ritmo?', (ctx, setSheet) => Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final p in paces)
+            OhtliChoiceChip(label: p.$1, icon: Icons.speed_rounded, selected: _stayFactor == p.$3, onTap: () => Navigator.of(ctx).pop(p)),
+        ]));
+    if (p == null || !mounted) return;
+    _placeChip(PromptChip(kind: 'pace', text: p.$2, label: 'Ritmo ${p.$1.toLowerCase()}', icon: Icons.speed_rounded,
+        pinned: true, data: {'stay_factor': p.$3}), replaceIndex);
+  }
+
   /// Lo que la persona fijó con botones manda sobre lo que se leyó del texto.
   void _applyPinnedChips() {
+    // Se recalculan desde las etiquetas actuales (si se quitó una, ya no aplica)
+    _avoidCategories.clear();
+    _stayFactor = null;
     for (final c in _customMoodController.chips.where((c) => c.pinned)) {
       final d = c.data ?? const {};
       switch (c.kind) {
@@ -2971,8 +3069,30 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           _selectedTransportMode = d['mode'].toString();
           _transportModeTouched = true;
           _prefilled.add('transport_mode');
+        case 'avoid':
+          _avoidCategories.addAll([for (final x in (d['categories'] as List? ?? const [])) x.toString()]);
+        case 'pace':
+          _stayFactor = (d['stay_factor'] as num?)?.toDouble();
+        case 'kids':
+          _withKids = true;
+        case 'saving':
+          _budgetStrategy = 'ahorro';
       }
     }
+    // Evitar, ritmo, niños y ahorro también cuando vienen del texto (no solo de un botón)
+    for (final c in _customMoodController.chips.where((c) => !c.pinned)) {
+      switch (c.kind) {
+        case 'avoid':
+          _avoidCategories.addAll([for (final x in (c.value as List? ?? const [])) x.toString()]);
+        case 'pace':
+          _stayFactor = (c.value as num?)?.toDouble();
+        case 'kids':
+          _withKids = true;
+      }
+    }
+    // Zona: la de la etiqueta (del texto o del botón); el motor busca ahí y sale del inicio hacia ella
+    final zoneChip = _customMoodController.chips.where((c) => c.kind == 'zone').firstOrNull;
+    _zoneName = zoneChip == null ? null : (zoneChip.data?['zone'] ?? zoneChip.value)?.toString();
   }
 
   /// Etiqueta del conflicto: la que ocupa su tramo del texto o, sin tramo, la de su tipo.
@@ -3191,7 +3311,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       case 'zone':
         // Zona a la que quiere ir («al zócalo»): el motor busca ahí aunque el inicio esté lejos
         return PromptChip(kind: 'zone', text: text, label: 'Zona · ${sp.name ?? text}', icon: Icons.explore_rounded,
-            warning: warning);
+            value: sp.value, warning: warning);
+      case 'kids':
+        return PromptChip(kind: 'kids', text: text, label: 'Van niños', icon: Icons.child_care_rounded, value: true, warning: warning);
+      case 'pace':
+        final f = (v as num?)?.toDouble() ?? 1.0;
+        return PromptChip(kind: 'pace', text: text, label: f > 1 ? 'Ritmo relajado' : (f < 1 ? 'Ritmo intenso' : 'Ritmo normal'),
+            icon: Icons.speed_rounded, value: f, warning: warning);
+      case 'avoid':
+        return PromptChip(kind: 'avoid', text: text, label: text[0].toUpperCase() + text.substring(1), icon: Icons.block_rounded,
+            value: v, warning: warning);
       case 'round_trip':
         return PromptChip(kind: 'round_trip', text: text, label: 'Ida y vuelta', icon: Icons.sync_rounded, warning: warning);
       case 'companions':
@@ -5342,9 +5471,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           child: Column(
             children: [
               _buildAgentStateRow(
-                agentLabel: 'Elegimos los lugares',
-                taskDesc: 'Según tu estilo y presupuesto, con variedad entre opciones',
-                isActive: _currentAgentName == 'Comparador',
+                agentLabel: 'Entendemos lo que pediste',
+                taskDesc: 'El Evaluador prepara los lugares según tu petición, tu estilo y tu presupuesto',
+                isActive: _currentAgentName == 'Evaluador',
                 isDone: _blackboardProgress > 35,
               ),
               const Divider(height: 24),
@@ -5354,6 +5483,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                     ? 'Ordenamos las paradas para que camines lo justo'
                     : 'Ordenamos las paradas para que te traslades lo justo',
                 isActive: _currentAgentName == 'Generador',
+                isDone: _blackboardProgress > 70,
+              ),
+              const Divider(height: 24),
+              _buildAgentStateRow(
+                agentLabel: 'Revisamos que cumpla lo que pediste',
+                taskDesc: 'Si a una opción le falta algo, el Evaluador corrige y el Generador vuelve a armarla',
+                isActive: false,
                 isDone: _blackboardProgress > 70,
               ),
               const Divider(height: 24),
