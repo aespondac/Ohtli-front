@@ -157,7 +157,18 @@ async function purgeInvalidPoisInLocalFirestore() {
   return purged;
 }
 
-exports.apiGateway = functions.https.onRequest(async (req, res) => {
+// IP del cliente para los límites por red del motor (#23, #65). Firebase Hosting la pone en
+// Fastly-Client-IP; sin Hosting, el primer valor de X-Forwarded-For. El motor solo confía en ella
+// si llega con la clave compartida GATEWAY_KEY (secreto en este proyecto y en el del motor) y la
+// convierte en un seudónimo de la red /24; nunca la guarda en claro.
+function clientIp(req) {
+  const fastly = (req.get('Fastly-Client-IP') || '').trim();
+  if (fastly) return fastly;
+  const xff = (req.get('X-Forwarded-For') || '').split(',')[0].trim();
+  return xff || req.ip || '';
+}
+
+exports.apiGateway = functions.https.onRequest({ secrets: ['GATEWAY_KEY'] }, async (req, res) => {
   // Configuración de CORS
   res.set('Access-Control-Allow-Origin', '*');
   res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, DELETE');
@@ -188,6 +199,7 @@ exports.apiGateway = functions.https.onRequest(async (req, res) => {
         'Accept': req.get('Accept') || '*/*',
         // El motor valida el ID token de Firebase (endpoints con sesión y de laboratorio).
         ...(req.get('Authorization') ? { 'Authorization': req.get('Authorization') } : {}),
+        ...(process.env.GATEWAY_KEY ? { 'X-Ohtli-Gateway-Key': process.env.GATEWAY_KEY, 'X-Ohtli-Client-IP': clientIp(req) } : {}),
       },
       body: req.method !== 'GET' && req.method !== 'HEAD' ? req.rawBody : undefined
     });
