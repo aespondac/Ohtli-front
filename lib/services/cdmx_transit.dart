@@ -121,7 +121,7 @@ TransitSystem? cdmxSystemOf({String? agency, String? vehicleName, String? vehicl
     if (a.contains('suburbano')) return kSuburbano;
     if (a.contains('interurbano') || a.contains('insurgente')) return kInterurbano;
     if (a.contains('red de transporte de pasajeros') || a == 'rtp') return kRtp;
-    if (a.contains('concesionad')) return kConcesionado;
+    if (a.contains('concesionad') || a.startsWith('corredor')) return kConcesionado;
     if (a.contains('pumabus')) return kPumabus;
   }
   final v = _fold(vehicleName ?? '');
@@ -130,6 +130,9 @@ TransitSystem? cdmxSystemOf({String? agency, String? vehicleName, String? vehicl
   if (v.contains('tren ligero') || v.contains('light rail')) return kTrenLigero;
   if (v.contains('trolebus') || v.contains('trolleybus')) return kTrolebus;
   if (v.contains('cablebus') || v.contains('teleferico') || v.contains('gondola')) return kCablebus;
+  if (v.contains('tren ligero')) return kTrenLigero;
+  if (v.startsWith('corredor')) return kConcesionado;
+  if (v == 'rtp') return kRtp;
   switch (vehicleType) {
     case 'SUBWAY':
     case 'METRO_RAIL':

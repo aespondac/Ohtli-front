@@ -411,6 +411,7 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
     final ride = [
       if (n != null && n > 0) n == 1 ? '1 parada' : '$n paradas',
       if (s.durationText.isNotEmpty) s.durationText,
+      if (s.headwayMins != null) 'pasa cada ${s.headwayMins} min',
     ].join(' · ');
     TextStyle station() => GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: _fg);
     return Padding(
