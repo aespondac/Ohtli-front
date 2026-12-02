@@ -28,7 +28,8 @@ void main() {
       'audit': {
         'pipeline': {
           'intent': {'source': 'gemini', 'categories': ['museum', 'bar'], 'added_by_llm': ['bar'], 'zones': ['Centro Histórico'],
-                     'avoid_categories': [], 'daypart': 'noche'},
+                     'avoid_categories': [], 'daypart': 'noche', 'zone_source': 'catalogo', 'start': '10:00', 'end': '14:00',
+                     'pace': 'relajado', 'companions': 'ninos'},
           'zone_search': {'zona': 'Centro Histórico', 'radius_km': 3.1, 'km_desde_inicio': 6.6},
         },
         'comparador': {'catalog_total': 900, 'candidates': 40, 'selected': 36,
@@ -53,6 +54,8 @@ void main() {
     await tester.scrollUntilVisible(find.text('Cómo se entendió el pedido'), 300);
     expect(find.textContaining('Gemini + reglas'), findsOneWidget);
     expect(find.textContaining('radio 3.1 km'), findsOneWidget);
+    expect(find.textContaining('un lugar del catálogo'), findsOneWidget);
+    expect(find.textContaining('10:00 – 14:00'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Comparador'), 300);
     expect(find.textContaining('700 fuera de la zona'), findsOneWidget);
     expect(find.textContaining('jazz'), findsOneWidget);

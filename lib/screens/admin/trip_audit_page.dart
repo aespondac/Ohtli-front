@@ -228,6 +228,8 @@ const _reasonLabels = {
   'evitado_en_la_intencion': 'la persona pidió evitarlo',
 };
 
+const _zoneSource = {'zonas': 'la lista de zonas conocidas', 'catalogo': 'un lugar del catálogo', 'gemini': 'coordenadas de Gemini verificadas'};
+
 const _originLabel = {'ag': 'elegida por el AG', 'relleno': 'relleno', 'reintento': 'reintento'};
 
 /// Detalle de un trabajo.
@@ -475,7 +477,16 @@ class TripAuditDetail extends StatelessWidget {
                   _kv('Búsqueda en la zona',
                       '${_m(_m(audit['pipeline'])['zone_search'])['zona']} · radio ${_m(_m(audit['pipeline'])['zone_search'])['radius_km']} km · '
                       'a ${_m(_m(audit['pipeline'])['zone_search'])['km_desde_inicio']} km del inicio'),
+                if (_m(_m(audit['pipeline'])['intent'])['zone_source'] != null)
+                  _kv('Zona validada con', _zoneSource['${_m(_m(audit['pipeline'])['intent'])['zone_source']}'] ?? '${_m(_m(audit['pipeline'])['intent'])['zone_source']}'),
                 _kv('Momento del día', _m(_m(audit['pipeline'])['intent'])['daypart']),
+                if (_m(_m(audit['pipeline'])['intent'])['start'] != null)
+                  _kv('Horario pedido', '${_m(_m(audit['pipeline'])['intent'])['start']} – ${_m(_m(audit['pipeline'])['intent'])['end'] ?? '…'}'),
+                if (_m(_m(audit['pipeline'])['intent'])['pace'] != null) _kv('Ritmo', _m(_m(audit['pipeline'])['intent'])['pace']),
+                if (_m(_m(audit['pipeline'])['intent'])['companions'] != null)
+                  _kv('Compañía', _m(_m(audit['pipeline'])['intent'])['companions']),
+                if (_m(_m(audit['pipeline'])['intent'])['budget'] != null) _kv('Presupuesto', _m(_m(audit['pipeline'])['intent'])['budget']),
+                if (_m(_m(audit['pipeline'])['intent'])['accessibility'] == true) _kv('Accesibilidad', 'la pidió'),
               ]),
             _section('Comparador', [
               _kv('Catálogo', comp['catalog_total']),
