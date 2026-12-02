@@ -2,6 +2,7 @@
 
 import '../../services/labs_invite.dart';
 import '../../services/feedback_service.dart';
+import '../../widgets/discard_reason_sheet.dart';
 import '../../services/user_private_data.dart';
 import '../../services/saved_places.dart';
 import 'dart:async';
@@ -268,8 +269,25 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
   bool get _expandLocked => DateTime.now().isBefore(_expandLockUntil);
 
+  // Señal implícita: desde cuándo está abierto el detalle de una alternativa.
+  DateTime? _detailOpenedAt;
+  int _detailOpenedIndex = 0;
+
+  void _reportDetailClosed() {
+    final t = _detailOpenedAt;
+    if (t == null) return;
+    _detailOpenedAt = null;
+    FeedbackService.optionOpened(_activeJobId, _detailOpenedIndex, DateTime.now().difference(t).inMilliseconds / 1000.0);
+  }
+
   void _setDetailExpanded(bool value) {
     if (value == _isDetailExpanded || _expandLocked) return;
+    if (value) {
+      _detailOpenedAt = DateTime.now();
+      _detailOpenedIndex = _activeCarouselIndex;
+    } else {
+      _reportDetailClosed();
+    }
     _expandLockUntil = DateTime.now().add(const Duration(milliseconds: 700));
     _wheelAccum = 0;
     _pullDownAccum = 0;
@@ -574,6 +592,18 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     return (start: start, end: end);
   }
 
+  /// «Ninguna me convence»: pregunta el motivo, lo registra y lleva a ajustar preferencias.
+  Future<void> _noneConvinces() async {
+    final reason = await askDiscardReason(context);
+    if (!mounted || reason == null) return;
+    FeedbackService.itineraryDiscarded(_activeJobId, reason: reason);
+    _setDetailExpanded(false);
+    setState(() => _currentStep = PlannerStep.preferences);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Gracias. Ajusta lo que quieras y vuelve a calcular.', style: GoogleFonts.inter())),
+    );
+  }
+
   /// Retroalimentación: qué opción generada vio la persona.
   void _reportOptionShown() {
     if (_activeCarouselIndex < 0 || _activeCarouselIndex >= _generatedOptions.length) return;
@@ -645,6 +675,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
   @override
   void dispose() {
+    _reportDetailClosed();
     _groupSub?.cancel();
     _jobSubscription?.cancel();
     _jobWatchdog?.cancel();
@@ -972,9 +1003,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   }
 
   Future<void> _launchBlackboardJob() async {
-    // Volver a generar con opciones en pantalla = no le convenció ninguna
-    if (_generatedOptions.isNotEmpty) {
-      FeedbackService.itineraryDiscarded(_activeJobId, reason: 'regenerar');
+    // Volver a generar con opciones en pantalla = no le convenció ninguna: se pregunta por qué
+    // (un toque, opcional), salvo que ya lo haya dicho con «Ninguna me convence».
+    if (_generatedOptions.isNotEmpty && !FeedbackService.wasDiscarded(_activeJobId)) {
+      final reason = await askDiscardReason(context);
+      if (!mounted) return;
+      FeedbackService.itineraryDiscarded(_activeJobId, reason: reason ?? 'regenerar');
     }
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
@@ -3667,6 +3701,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                       maxLines: 1,
                       style: GoogleFonts.outfit(fontSize: 26, fontWeight: FontWeight.w800, color: OhtliColors.onyx, height: 1.05, letterSpacing: -0.5),
                     ),
+                    if (_activeJobId != null && !_isAiGroup)
+                      TextButton(
+                        key: const ValueKey('none_convinces'),
+                        style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 30),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                        onPressed: _noneConvinces,
+                        child: Text('Ninguna me convence',
+                            style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.subtleText,
+                                decoration: TextDecoration.underline)),
+                      ),
                   ],
                 ),
               ),

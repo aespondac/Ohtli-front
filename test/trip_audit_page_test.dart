@@ -21,13 +21,14 @@ void main() {
         'request': {'mood_text': 'quiero ir al centro', 'budget': 500, 'transport_mode': 'mixto'},
         'result': {'options': [
           {'editorial_headline': 'De A a B', 'narration_source': 'llm', 'route_rationale': 'Empieza cerca.',
-           'route': [{'name': 'Museo A', 'category': 'museum', 'arrival_time': '10:00', 'travel_time_from_prev_mins': 12}]},
+           'route': [{'name': 'Museo A', 'category': 'museum', 'arrival_time': '10:00', 'travel_time_from_prev_mins': 12,
+                      'selection_origin': 'relleno'}]},
         ]},
       },
       'audit': {
         'comparador': {'catalog_total': 900, 'candidates': 40, 'selected': 36,
                        'drops': {'fuera_de_la_zona': 700, 'precio_mayor_al_presupuesto': 20},
-                       'intent': {'categories': ['museum'], 'catalog': 30, 'candidates': 10, 'drops': {'fuera_de_la_zona': 20},
+                       'intent': {'categories': ['museum'], 'catalog': 30, 'unmatched_terms': ['jazz'], 'candidates': 10, 'drops': {'fuera_de_la_zona': 20},
                                   'examples': [{'name': 'Museo lejano', 'reason': 'fuera_de_la_zona'}]}},
         'generador': {'matrix_provider': 'OSRM table foot (x)', 'matrix_estimated': false, 'mode': 'mixto', 'profile': 'foot',
                       'reach': {'max_min': 30, 'kept': 20, 'dropped': 16, 'intent_dropped': 3},
@@ -43,8 +44,10 @@ void main() {
     await tester.pump();
     expect(find.textContaining('Centro Histórico'), findsWidgets);
     expect(find.text('Causas probables'), findsOneWidget);
+    expect(find.textContaining('relleno'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Comparador'), 300);
     expect(find.textContaining('700 fuera de la zona'), findsOneWidget);
+    expect(find.textContaining('jazz'), findsOneWidget);
     await tester.scrollUntilVisible(find.textContaining('intento 1'), 300);
     expect(find.textContaining('intento 1 global'), findsOneWidget);
     await tester.scrollUntilVisible(find.textContaining('itinerary_chosen'), 300);

@@ -115,11 +115,34 @@ class FeedbackService {
   }
 
   static final Set<String> _shownOptions = {};
+  // Cuándo vio la persona las opciones de cada trabajo: para medir cuánto tardó en decidir.
+  static final Map<String, DateTime> _shownAt = {};
+  static final Set<String> _discardedJobs = {};
+
+  /// Motivos que se ofrecen al descartar las opciones (el motor solo acepta estos códigos).
+  static const Map<String, String> discardReasons = {
+    'no_es_lo_que_pedi': 'No es lo que pedí',
+    'lejos': 'Me queda lejos',
+    'caro': 'Muy caro',
+    'aburrido': 'No me emocionó',
+    'poco_tiempo': 'No tengo tanto tiempo',
+    'solo_viendo': 'Solo estaba viendo',
+    'otro': 'Otra razón',
+  };
+
+  static double? _secondsSinceShown(String? jobId) {
+    final t = _shownAt[jobId ?? '-'];
+    return t == null ? null : DateTime.now().difference(t).inMilliseconds / 1000.0;
+  }
+
+  /// Ya se registró un descarte de este trabajo (para no preguntar dos veces).
+  static bool wasDiscarded(String? jobId) => _discardedJobs.contains(jobId ?? '-');
 
   /// La persona vio una de las opciones generadas (una vez por opción y trabajo).
   static void itineraryShown(String? jobId, int optionIndex, Map<String, dynamic> option) {
     final ids = stopIds(option);
     if (ids.isEmpty || !_shownOptions.add('${jobId ?? '-'}|$optionIndex')) return;
+    _shownAt.putIfAbsent(jobId ?? '-', DateTime.now);
     track('itinerary_shown', jobId: jobId, optionIndex: optionIndex, poiIds: ids, surface: 'itinerary');
   }
 
@@ -127,7 +150,14 @@ class FeedbackService {
     final ids = stopIds(option);
     if (ids.isEmpty) return;
     track('itinerary_chosen', jobId: jobId, tripId: tripId, optionIndex: optionIndex, poiIds: ids,
-        surface: 'itinerary');
+        surface: 'itinerary', value: _secondsSinceShown(jobId));
+  }
+
+  /// Abrió el detalle de una alternativa y lo vio `seconds` segundos (señal implícita para el
+  /// Agente Crítico: no es lo mismo "ni la miró" que "la vio y no le convenció").
+  static void optionOpened(String? jobId, int optionIndex, double seconds) {
+    if (seconds < 1) return;
+    track('option_opened', jobId: jobId, optionIndex: optionIndex, value: seconds.clamp(0, 1800), surface: 'itinerary');
   }
 
   /// Hizo el viaje (lo terminó). Mide el éxito de la recomendación junto con elegir, no modificar y
@@ -144,8 +174,10 @@ class FeedbackService {
   }
 
   /// Volvió a generar o descartó las opciones sin elegir ninguna.
-  static void itineraryDiscarded(String? jobId, {String? reason}) =>
-      track('itinerary_discarded', jobId: jobId, reason: reason);
+  static void itineraryDiscarded(String? jobId, {String? reason}) {
+    _discardedJobs.add(jobId ?? '-');
+    track('itinerary_discarded', jobId: jobId, reason: reason, value: _secondsSinceShown(jobId));
+  }
 
   /// `origin`: `engine` si la parada la propuso el motor, `manual` si la agregó la persona.
   static void stopRemoved(String? poiId, {String? tripId, String? origin}) =>

@@ -227,6 +227,8 @@ const _reasonLabels = {
   'no_cupo': 'no cupo (tiempo, traslados o presupuesto)',
 };
 
+const _originLabel = {'ag': 'elegida por el AG', 'relleno': 'relleno', 'reintento': 'reintento'};
+
 /// Detalle de un trabajo.
 class TripAuditDetailPage extends StatefulWidget {
   final String jobId;
@@ -440,7 +442,8 @@ class TripAuditDetail extends StatelessWidget {
               for (final s in _l(resultOptions[i]['route']).map(_m))
                 Text(
                   '  ${s['arrival_time'] ?? ''}  ${s['name']} (${s['category']})'
-                  '${s['travel_time_from_prev_mins'] != null ? ' · ${s['travel_time_from_prev_mins']} min' : ''}',
+                  '${s['travel_time_from_prev_mins'] != null ? ' · ${s['travel_time_from_prev_mins']} min' : ''}'
+                  '${s['selection_origin'] != null ? ' · ${_originLabel['${s['selection_origin']}'] ?? s['selection_origin']}' : ''}',
                   style: _t(12.5),
                 ),
               if ('${resultOptions[i]['route_rationale'] ?? ''}'.isNotEmpty)
@@ -468,6 +471,8 @@ class TripAuditDetail extends StatelessWidget {
                 _kv('Descartados', _drops(intent['drops'])),
                 if (_l(intent['examples']).isNotEmpty) _json('Ejemplos descartados', intent['examples']),
               ],
+              if (_l(intent['unmatched_terms']).isNotEmpty)
+                _kv('Palabras que nadie reconoció', _l(intent['unmatched_terms']).join(', ')),
               if (comp['emergency_relax'] == true) _kv('Filtros relajados', 'sí'),
             ]),
             _section('Generador', [

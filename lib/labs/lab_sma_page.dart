@@ -130,6 +130,71 @@ class _LabSmaPanelState extends State<LabSmaPanel> {
     );
   }
 
+  static const _discardLabels = {
+    'no_es_lo_que_pedi': 'No es lo que pedí',
+    'lejos': 'Me queda lejos',
+    'caro': 'Muy caro',
+    'aburrido': 'No me emocionó',
+    'poco_tiempo': 'No tengo tanto tiempo',
+    'solo_viendo': 'Solo estaba viendo',
+    'otro': 'Otra razón',
+    'regenerar': 'Volvió a generar sin decir por qué',
+    'descartar': 'Borró la propuesta',
+  };
+  static const _originLabels = {'ag': 'Elegidas por el AG', 'relleno': 'Relleno del TOPTW', 'reintento': 'Agregadas en el reintento'};
+
+  /// Señales nuevas del Crítico: tasa de cambios por origen de parada, motivos de descarte y
+  /// señales implícitas (alternativas abiertas, segundos viéndolas, tiempo para decidir).
+  List<Widget> _criticExtras(Map c) {
+    final origins = (c['by_stop_origin'] as Map?) ?? {};
+    final reasons = (c['discard_reasons'] as Map?) ?? {};
+    final eng = (c['engagement'] as Map?) ?? {};
+    final out = <Widget>[];
+    if (origins.isNotEmpty) {
+      out.add(Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Paradas que la persona quitó o cambió, por su origen',
+              style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: OhtliColors.subtleText)),
+          const SizedBox(height: 6),
+          LabBars(maxValue: 1, data: [
+            for (final e in origins.entries)
+              MapEntry('${_originLabels[e.key] ?? e.key} (${(e.value as Map)['stops']})',
+                  ((e.value as Map)['modified_rate'] as num? ?? 0).toDouble()),
+          ]),
+        ]),
+      ));
+    }
+    if (reasons.isNotEmpty) {
+      final total = reasons.values.fold<num>(0, (a, b) => a + (b as num));
+      final sorted = reasons.entries.toList()..sort((a, b) => (b.value as num).compareTo(a.value as num));
+      out.add(Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Por qué no eligieron ninguna ($total)',
+              style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: OhtliColors.subtleText)),
+          const SizedBox(height: 6),
+          LabBars(maxValue: 1, data: [
+            for (final e in sorted.take(9)) MapEntry('${_discardLabels[e.key] ?? e.key} (${e.value})', (e.value as num) / total),
+          ]),
+        ]),
+      ));
+    }
+    if ((eng['shown'] ?? 0) > 0) {
+      out.add(Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Wrap(spacing: 10, runSpacing: 10, children: [
+          MetricTile(label: 'Alternativas abiertas', value: _pct(eng['opened_rate']), hint: 'de las mostradas'),
+          MetricTile(label: 'Tiempo viéndolas', value: eng['dwell_s_mean'] == null ? '—' : '${fmtNum(eng['dwell_s_mean'], digits: 0)} s',
+              hint: 'promedio por alternativa abierta'),
+          MetricTile(label: 'Tiempo para decidir', value: eng['decision_s_median'] == null ? '—' : '${fmtNum(eng['decision_s_median'], digits: 0)} s',
+              hint: 'mediana'),
+        ]),
+      ));
+    }
+    return out;
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator()));
@@ -175,6 +240,8 @@ class _LabSmaPanelState extends State<LabSmaPanel> {
             _group('IER por estilo de apertura (Recomendador)', c['by_opening_style'] as Map?),
             _group('IER por medio de traslado', c['by_transport_mode'] as Map?),
             _group('IER por intención (Comparador)', c['by_intent_category'] as Map?),
+            _group('IER por causa probable (auditoría)', c['by_audit_code'] as Map?),
+            ..._criticExtras(c),
           ],
         ]),
       ),
@@ -207,6 +274,16 @@ class _LabSmaPanelState extends State<LabSmaPanel> {
               style: GoogleFonts.outfit(fontSize: 17, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
           const SizedBox(height: 4),
           Text('Nacen de intenciones mal cubiertas; se activan con lugares suficientes y se retiran si fracasan.', style: labCell()),
+          if (_categories?['last_run'] is Map)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'Último ciclo: ${(_categories!['last_run'] as Map)['gaps'] ?? 0} lagunas de catálogo · '
+                '${(_categories!['last_run'] as Map)['filter_gaps'] ?? 0} por filtro o zona ignorada '
+                '(no son categorías nuevas: le tocan al Comparador)',
+                style: labCell(),
+              ),
+            ),
           if (cats.isEmpty) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Aún no hay categorías emergentes.', style: labCell())),
           for (final cat in cats)
             Padding(
@@ -215,7 +292,9 @@ class _LabSmaPanelState extends State<LabSmaPanel> {
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('${cat['label']} · ${cat['status']}', style: labCell(bold: true)),
-                    Text('${cat['n_pois']} lugares · ${(cat['evidence'] as Map?)?['n_moods'] ?? 0} intenciones', style: labCell()),
+                    Text('${cat['n_pois']} lugares · ${(cat['evidence'] as Map?)?['n_moods'] ?? 0} intenciones'
+                        '${((cat['evidence'] as Map?)?['n_added_by_people'] ?? 0) > 0 ? ' · ${(cat['evidence'] as Map)['n_added_by_people']} agregados a mano por la gente' : ''}',
+                        style: labCell()),
                     if ((cat['keywords'] as List?)?.isNotEmpty ?? false)
                       Text('Palabras: ${(cat['keywords'] as List).join(', ')}', style: labCell()),
                   ]),
