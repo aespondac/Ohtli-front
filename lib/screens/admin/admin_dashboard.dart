@@ -71,7 +71,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: on ? OhtliColors.warning : OhtliColors.stormyTeal),
+            style: FilledButton.styleFrom(backgroundColor: on ? OhtliColors.warning : OhtliColors.stormyTeal, foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(on ? 'Activar' : 'Quitar'),
           ),
@@ -141,22 +141,27 @@ class _AdminDashboardState extends State<AdminDashboard> {
               onPressed: _busy ? null : () => _setMaintenance(false),
               icon: const Icon(Icons.lock_open_rounded, size: 18),
               label: const Text('Quitar mantenimiento'),
-              style: FilledButton.styleFrom(backgroundColor: OhtliColors.stormyTeal),
+              style: FilledButton.styleFrom(backgroundColor: OhtliColors.stormyTeal, foregroundColor: Colors.white),
             )
           else
             FilledButton.icon(
               onPressed: _busy ? null : () => _setMaintenance(true),
               icon: const Icon(Icons.construction_rounded, size: 18),
               label: const Text('Mantenimiento ahora'),
-              style: FilledButton.styleFrom(backgroundColor: OhtliColors.warning),
+              style: FilledButton.styleFrom(backgroundColor: OhtliColors.warning, foregroundColor: Colors.white),
             ),
           OutlinedButton.icon(
             onPressed: () => _open(const MaintenancePage()),
             icon: const Icon(Icons.edit_calendar_outlined, size: 18),
             label: Text(upcoming ? 'Cambiar programación' : 'Programar'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: OhtliColors.accentText,
+              side: BorderSide(color: OhtliColors.accentText.withValues(alpha: 0.6)),
+            ),
           ),
           if (upcoming)
             TextButton(
+              style: TextButton.styleFrom(foregroundColor: OhtliColors.accentText),
               onPressed: _busy ? null : () => _setMaintenance(false),
               child: const Text('Cancelar programación'),
             ),
