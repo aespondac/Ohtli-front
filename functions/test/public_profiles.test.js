@@ -33,7 +33,11 @@ test('la regla de public_profiles acepta exactamente los campos de la app y del 
   const allowed = [...pp.match(/hasOnly\(\[([\s\S]*?)\]\)/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
   const dartFields = [...dart.match(/fields = \{([\s\S]*?)\};/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
   assert.deepStrictEqual([...dartFields].sort(), [...PUBLIC_FIELDS].sort());
-  assert.deepStrictEqual([...allowed].sort(), [...PUBLIC_FIELDS, 'uid', 'updatedAt'].sort());
+  // Además de los campos copiados, la regla acepta los que se calculan al guardar: uid,
+  // updatedAt y searchKeys (PublicProfiles.searchKeysFor en la app; el motor usa el mismo cálculo).
+  assert.deepStrictEqual([...allowed].sort(), [...PUBLIC_FIELDS, 'uid', 'updatedAt', 'searchKeys'].sort());
+  assert.match(dart, /'searchKeys': searchKeysFor\(/);
+  assert.match(pp, /searchKeys is list && request\.resource\.data\.searchKeys\.size\(\) <= 80/);
 });
 
 test('el backfill no copia datos privados', () => {
