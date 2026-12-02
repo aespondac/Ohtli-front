@@ -26,14 +26,8 @@ import '../../widgets/image_cropper_dialog.dart';
 import '../../widgets/address_picker_widget.dart' as address_picker;
 import '../../utils/friendly_errors.dart';
 import 'public_profile_page.dart';
-import '../admin/place_suggestions_page.dart';
-import '../admin/explore_featured_page.dart';
-import '../admin/trip_audit_page.dart';
-import '../admin/admin_inbox_page.dart';
-import '../admin/maintenance_page.dart';
+import '../admin/admin_dashboard.dart';
 import '../../services/admin_inbox.dart';
-import '../trips/trip_screens.dart' deferred as trips;
-import '../../widgets/deferred_view.dart';
 import '../../widgets/push_toggle.dart' show PushSettingTile;
 import '../../config/admin.dart';
 import '../../services/poi_suggestion_service.dart';
@@ -41,7 +35,7 @@ import '../../utils/web_helpers.dart';
 import '../register/register_page.dart' show PasswordChecklist, PasswordRules;
 import '../../services/public_profiles.dart';
 
-enum AccountSection { dashboard, personalInfo, security, addresses, privacy, preferences, insider }
+enum AccountSection { dashboard, personalInfo, security, addresses, privacy, preferences, insider, admin }
 
 class AccountManagementPage extends StatefulWidget {
   final void Function(int index) onBackToHome;
@@ -1539,6 +1533,8 @@ class _AccountManagementPageState extends State<AccountManagementPage> {
         return _buildPreferencesView();
       case AccountSection.insider:
         return const _InsiderSettings();
+      case AccountSection.admin:
+        return AdminDashboard(isMobile: isMobile);
     }
   }
 
@@ -1692,6 +1688,7 @@ class _AccountManagementPageState extends State<AccountManagementPage> {
     AccountSection.privacy: ('Privacidad', 'Quién ve tu perfil, tus viajes y tus datos.'),
     AccountSection.preferences: ('Preferencias y accesibilidad', 'Tema, colores y tamaño de letra.'),
     AccountSection.insider: ('Ohtli Insider', 'Las funciones en prueba de los estudios de Ohtli Labs en los que participas.'),
+    AccountSection.admin: ('Panel de administración', 'El estado de la app, lo que espera revisión y las herramientas de contenido.'),
   };
 
   void _openSection(AccountSection section) => setState(() {
@@ -1824,55 +1821,19 @@ class _AccountManagementPageState extends State<AccountManagementPage> {
         ),
       ];
 
-  List<_SettingsItem> _adminItems(int pending) => [
-        _SettingsItem(
-          icon: Icons.add_location_alt_outlined,
-          title: pending > 0 ? 'Lugares sugeridos · $pending' : 'Lugares sugeridos',
-          subtitle: 'Revisa y aprueba lugares nuevos',
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PlaceSuggestionsPage())),
-        ),
-        // Bandeja de administración: tres secciones separadas, cada una con su aviso por correo
-        for (final (section, icon, subtitle) in const [
-          (AdminInboxSection.donations, Icons.volunteer_activism_outlined, 'Fotos donadas a los lugares'),
-          (AdminInboxSection.reports, Icons.flag_outlined, 'Datos de lugares por corregir'),
-          (AdminInboxSection.feedback, Icons.rate_review_outlined, 'Ideas y fallas con capturas y datos del equipo'),
-        ])
-          _SettingsItem(
-            icon: icon,
-            title: (_inboxPending[section] ?? 0) > 0 ? '${section.label} · ${_inboxPending[section]}' : section.label,
-            subtitle: subtitle,
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AdminInboxPage(initial: section))),
-          ),
-        _SettingsItem(
-          icon: Icons.manage_search_rounded,
-          title: 'Auditoría de viajes',
-          subtitle: 'Por qué un viaje no cumplió lo pedido',
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TripAuditPage())),
-        ),
-        _SettingsItem(
-          icon: Icons.push_pin_outlined,
-          title: 'Destacados de Explorar',
-          subtitle: 'Viajes del bloque principal',
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExploreFeaturedPage())),
-        ),
-        _SettingsItem(
-          icon: Icons.construction_rounded,
-          title: 'Mantenimiento',
-          subtitle: 'Cierra la app a todos menos a ti, ahora o programado',
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MaintenancePage())),
-        ),
-        _SettingsItem(
-          icon: Icons.new_releases_outlined,
-          title: 'Notas de versión',
-          subtitle: 'La crónica de cada versión',
-          onTap: () => Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => DeferredView(load: trips.loadLibrary, builder: (_) => trips.ReleaseNotesAdminPage()),
-            ),
-          ),
-        ),
-      ];
+  /// Administración: una sola entrada al tablero (estado de la app, pendientes y herramientas).
+  List<_SettingsItem> _adminItems(int pending) {
+    final total = pending + _inboxPending.values.fold<int>(0, (a, b) => a + b);
+    return [
+      _SettingsItem(
+        icon: Icons.admin_panel_settings_outlined,
+        title: total > 0 ? 'Panel de administración · $total' : 'Panel de administración',
+        subtitle: total > 0 ? '$total por revisar · estado de la app y herramientas' : 'Estado de la app, pendientes y herramientas',
+        section: AccountSection.admin,
+        onTap: () => _openSection(AccountSection.admin),
+      ),
+    ];
+  }
 
   /// Columna izquierda en escritorio: tu perfil arriba y las secciones agrupadas.
   Widget _buildDesktopNav(User? user, String displayName, String initials) {

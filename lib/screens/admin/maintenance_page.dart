@@ -21,10 +21,14 @@ class _MaintenancePageState extends State<MaintenancePage> {
   bool _enabled = false;
   DateTime? _start;
   DateTime? _end;
+  Duration _skew = Duration.zero; // hora del servidor (ver fetchServerSkew)
 
   @override
   void initState() {
     super.initState();
+    fetchServerSkew().then((s) {
+      if (s != null && mounted) setState(() => _skew = s);
+    });
     _doc.get().then((snap) {
       final c = MaintenanceConfig.fromMap(snap.data());
       if (!mounted) return;
@@ -93,7 +97,7 @@ class _MaintenancePageState extends State<MaintenancePage> {
   @override
   Widget build(BuildContext context) {
     final card = OhtliColors.cardBg;
-    final now = DateTime.now();
+    final now = DateTime.now().add(_skew);
     final preview = MaintenanceConfig(enabled: _enabled, startAt: _start, endAt: _end);
     final active = preview.activeAt(now);
     final status = _enabled
@@ -166,7 +170,7 @@ class _MaintenancePageState extends State<MaintenancePage> {
                     child: SwitchListTile(
                       value: _enabled,
                       onChanged: (v) => setState(() => _enabled = v),
-                      activeColor: OhtliColors.stormyTeal,
+                      activeThumbColor: OhtliColors.stormyTeal,
                       title: Text('Mantenimiento ahora', style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
                       subtitle: Text('Solo tú puedes usar la app hasta que lo apagues.',
                           style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText)),
