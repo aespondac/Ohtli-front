@@ -51,6 +51,15 @@ import 'trip_viewer_page.dart';
 import 'trip_editor_page.dart';
 import 'group_trip_page.dart';
 
+/// Un conflicto de «Cuéntanos tu viaje»: qué pasa y dónde está en el texto (para corregirlo).
+class _PromptConflict {
+  final String kind;
+  final String message;
+  final int? start;
+  final int? end;
+  const _PromptConflict(this.kind, this.message, {this.start, this.end});
+}
+
 enum PlannerStep {
   bifurcation,
   // «Describe tu viaje»: la descripción libre prellena el formulario (plan con IA)
@@ -194,7 +203,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // Detección mientras se escribe (sin Gemini) y conflictos por resolver antes de avanzar
   Timer? _detectTimer;
   int _detectSeq = 0;
-  List<String> _liveConflicts = [];
+  List<_PromptConflict> _liveConflicts = [];
   // Personas de la descripción: destinataria de la sorpresa y acompañantes
   PeopleDetection _people = const PeopleDetection();
   // Acompañantes de una sorpresa: se invitan como en el plan a mano (coautores, sin votación)
@@ -2120,7 +2129,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           spacing: 4,
           runSpacing: 2,
           children: [
-            Text('CONTROLES AVANZADOS', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
             TextButton.icon(
               onPressed: _intentLoading
                   ? null
@@ -2307,7 +2315,25 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                   padding: const EdgeInsets.only(top: 7, right: 8),
                   child: Container(width: 5, height: 5, decoration: const BoxDecoration(color: OhtliColors.warning, shape: BoxShape.circle)),
                 ),
-                Expanded(child: Text(c, style: OhtliUi.body(size: 13))),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(c.message, style: OhtliUi.body(size: 13)),
+                    Wrap(spacing: 2, children: [
+                      for (final (label, icon, action) in _conflictActions(c))
+                        TextButton.icon(
+                          onPressed: _intentLoading ? null : action,
+                          icon: Icon(icon, size: 15),
+                          label: Text(label),
+                          style: TextButton.styleFrom(
+                            foregroundColor: OhtliColors.accentText,
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            textStyle: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                    ]),
+                  ]),
+                ),
               ]),
             ),
           Align(
@@ -2504,11 +2530,15 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   }
 
   /// «+ Lugar»: busca en el catálogo y agrega el lugar como parada obligatoria.
-  Future<void> _addPlaceChip() async {
-    final ctrl = TextEditingController();
+  Future<void> _addPlaceChip({int? replaceIndex, String? initialQuery}) async {
+    final ctrl = TextEditingController(text: initialQuery ?? '');
     var results = <PlaceHit>[];
     var loading = false;
     Timer? debounce;
+    if ((initialQuery ?? '').trim().length >= 2) {
+      results = await searchCatalogPlaces(initialQuery!, near: _selectedOriginCoords);
+      if (!mounted) return;
+    }
     final picked = await _sheet<PlaceHit>('¿Qué lugar no te quieres perder?', (ctx, setSheet) {
       return Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(
@@ -2560,11 +2590,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     });
     debounce?.cancel();
     if (picked == null || !mounted) return;
-    _insertPinned(PromptChip(
+    _placeChip(PromptChip(
       kind: 'place', text: picked.name, label: picked.name, icon: Icons.place_rounded,
       photoUrl: picked.photoUrl ?? CdmxPhotos.sized(CdmxPhotos.forCategory(picked.category, picked.poiId.hashCode), 40, 2),
       poiId: picked.poiId, pinned: true, data: {'poi_id': picked.poiId, 'name': picked.name},
-    ));
+    ), replaceIndex);
   }
 
   /// «+ Inicio» / «+ Final»: tus direcciones, Google Places o crear la dirección en el mapa.
@@ -2681,7 +2711,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   static const List<String> _monthsLong = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto',
     'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
-  Future<void> _addDateChip() async {
+  Future<void> _addDateChip({int? replaceIndex}) async {
     final now = DateTime.now();
     final d = await showDatePicker(
       context: context,
@@ -2691,14 +2721,14 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       helpText: '¿Qué día vas?',
     );
     if (d == null || !mounted) return;
-    _insertPinned(PromptChip(
+    _placeChip(PromptChip(
       kind: 'date', text: 'el ${_weekdaysLong[d.weekday - 1]} ${d.day} de ${_monthsLong[d.month - 1]}',
       label: _shortDate(d), icon: Icons.event_rounded, pinned: true,
       data: {'date': DateTime(d.year, d.month, d.day, 12).toIso8601String()},
-    ));
+    ), replaceIndex);
   }
 
-  Future<void> _addScheduleChip() async {
+  Future<void> _addScheduleChip({int? replaceIndex}) async {
     final picked = await _sheet<(TimeOfDay, TimeOfDay)>('¿En qué horario?', (ctx, setSheet) => Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -2724,14 +2754,14 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         ));
     if (picked == null || !mounted) return;
     final (a, b) = picked;
-    _insertPinned(PromptChip(
+    _placeChip(PromptChip(
       kind: 'schedule', text: 'de ${_fmtTime(a)} a ${_fmtTime(b)}', label: '${_fmtTime(a)} a ${_fmtTime(b)}',
       icon: Icons.schedule_rounded, pinned: true, warning: b.hour * 60 + b.minute <= a.hour * 60 + a.minute,
       data: {'start': _fmtTime(a), 'end': _fmtTime(b)},
-    ));
+    ), replaceIndex);
   }
 
-  Future<void> _addBudgetChip() async {
+  Future<void> _addBudgetChip({int? replaceIndex}) async {
     final ctrl = TextEditingController(text: _budgetMxn.toStringAsFixed(0));
     final value = await _sheet<double>('¿Cuánto quieres gastar por persona?', (ctx, setSheet) => Column(
           mainAxisSize: MainAxisSize.min,
@@ -2760,13 +2790,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           ],
         ));
     if (value == null || !mounted) return;
-    _insertPinned(PromptChip(
+    _placeChip(PromptChip(
       kind: 'budget', text: 'con \$${value.toStringAsFixed(0)}', label: '\$${value.toStringAsFixed(0)}',
       icon: Icons.payments_outlined, pinned: true, data: {'budget': value},
-    ));
+    ), replaceIndex);
   }
 
-  Future<void> _addPlacesCountChip() async {
+  Future<void> _addPlacesCountChip({int? replaceIndex}) async {
     var n = _maxPlaces;
     final value = await _sheet<int>('¿Cuántos lugares quieres visitar?', (ctx, setSheet) => Column(
           mainAxisSize: MainAxisSize.min,
@@ -2779,6 +2809,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               ),
               IconButton.filledTonal(onPressed: n < 8 ? () => setSheet(() => n++) : null, icon: const Icon(Icons.add_rounded)),
             ]),
+            // Igual que en el formulario: más de 4 es posible, solo con este aviso
+            if (n > 4) ...[
+              const SizedBox(height: 10),
+              _plannerNote(Icons.info_outline_rounded, 'Más de 4 lugares puede restar precisión a la recomendación.'),
+            ],
             const SizedBox(height: 12),
             Align(
               alignment: Alignment.centerRight,
@@ -2787,10 +2822,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           ],
         ));
     if (value == null || !mounted) return;
-    _insertPinned(PromptChip(
+    _placeChip(PromptChip(
       kind: 'places_count', text: '$value lugares', label: '$value lugares', icon: Icons.place_outlined,
       pinned: true, data: {'places': value},
-    ));
+    ), replaceIndex);
   }
 
   static const Map<String, String> _modePhrases = {
@@ -2854,7 +2889,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   }
 
   /// «+ Sorpresa»: solo para mejores amigos mutuos (los demás aparecen sin poder elegirse).
-  Future<void> _addSurpriseChip() async {
+  Future<void> _addSurpriseChip({int? replaceIndex}) async {
     await _loadFriendOptions();
     if (!mounted) return;
     final f = await _sheet<FriendOption>('¿Para quién es la sorpresa?', (ctx, setSheet) {
@@ -2878,10 +2913,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     });
     if (f == null || !mounted) return;
     final first = f.name.split(' ').first;
-    _insertPinned(PromptChip(
+    _placeChip(PromptChip(
       kind: 'surprise', text: 'sorpresa para $first', label: 'Sorpresa · $first', icon: Icons.card_giftcard_rounded,
       photoUrl: f.photoUrl, friendUid: f.uid, pinned: true, data: {'uid': f.uid},
-    ));
+    ), replaceIndex);
   }
 
   /// Lo que la persona fijó con botones manda sobre lo que se leyó del texto.
@@ -2935,6 +2970,75 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     }
   }
 
+  /// Etiqueta del conflicto: la que ocupa su tramo del texto o, sin tramo, la de su tipo.
+  int? _conflictChipIndex(_PromptConflict c) {
+    final ranges = _customMoodController.chipRanges;
+    if (c.start != null && c.end != null) {
+      for (var i = 0; i < ranges.length; i++) {
+        if (ranges[i].$1 < c.end! && ranges[i].$2 > c.start!) return i;
+      }
+    }
+    final byKind = {'over_budget': 'place', 'surprise': 'surprise'}[c.kind] ?? c.kind;
+    final i = _customMoodController.chips.indexWhere((x) => x.kind == byKind);
+    return i >= 0 ? i : null;
+  }
+
+  /// Cómo resolver cada conflicto: corregirlo con su selector (reemplaza la etiqueta), omitirlo
+  /// (las palabras se quedan como texto) o quitarlo con sus palabras.
+  List<(String, IconData, VoidCallback)> _conflictActions(_PromptConflict c) {
+    final i = _conflictChipIndex(c);
+    final fix = switch (c.kind) {
+      'budget' => ('Cambiar presupuesto', Icons.payments_outlined, () => _addBudgetChip(replaceIndex: i)),
+      'over_budget' => (
+          'Cambiar presupuesto',
+          Icons.payments_outlined,
+          () {
+            final b = _customMoodController.chips.indexWhere((x) => x.kind == 'budget');
+            _addBudgetChip(replaceIndex: b >= 0 ? b : null);
+          }
+        ),
+      'places_count' => ('Elegir cuántos', Icons.pin_outlined, () => _addPlacesCountChip(replaceIndex: i)),
+      'date' => ('Elegir fecha', Icons.event_rounded, () => _addDateChip(replaceIndex: i)),
+      'schedule' => ('Elegir horario', Icons.schedule_rounded, () => _addScheduleChip(replaceIndex: i)),
+      'place_not_found' => (
+          'Buscar el lugar',
+          Icons.search_rounded,
+          () => _addPlaceChip(replaceIndex: i, initialQuery: i != null ? _customMoodController.chips[i].text : null)
+        ),
+      'surprise' => ('Elegir a mi mejor amigo', Icons.card_giftcard_rounded, () => _addSurpriseChip(replaceIndex: i)),
+      _ => null,
+    };
+    return [
+      ?fix,
+      if (i != null)
+        ('Omitir', Icons.text_fields_rounded, () {
+          final chip = _customMoodController.chips[i];
+          if (chip.kind == 'place' && chip.poiId != null) {
+            _dismissedPlaceIds.add(chip.poiId!);
+            _requiredPlaces.removeWhere((p) => p.poiId == chip.poiId);
+          }
+          _customMoodController.unchip(i);
+          _scheduleDetect();
+        }),
+      if (i != null)
+        ('Quitar', Icons.close_rounded, () {
+          _customMoodController.removeChipAt(i);
+          _scheduleDetect();
+        }),
+    ];
+  }
+
+  /// Pone una etiqueta de un selector: reemplaza la indicada (al corregir un conflicto) o la
+  /// inserta donde está el cursor.
+  void _placeChip(PromptChip chip, int? replaceIndex) {
+    if (replaceIndex != null && replaceIndex >= 0 && replaceIndex < _customMoodController.chips.length) {
+      _customMoodController.replaceChip(replaceIndex, chip);
+      _scheduleDetect();
+    } else {
+      _insertPinned(chip);
+    }
+  }
+
   void _scheduleDetect() {
     setState(() {});
     _detectTimer?.cancel();
@@ -2961,7 +3065,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   /// que se buscan aquí con la lista de amigos de la persona.
   void _applyDetection(String plain, TripIntent? it) {
     final spans = <(int, int, PromptChip Function(String), int)>[]; // inicio, fin, etiqueta, prioridad
-    final conflicts = <String>[];
+    final conflicts = <_PromptConflict>[];
     final serverConflicts = it?.conflicts ?? const <IntentConflict>[];
     bool hasConflictAt(int a, int b) =>
         serverConflicts.any((c) => c.start != null && c.end != null && c.start! < b && c.end! > a);
@@ -2974,7 +3078,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       for (final c in serverConflicts)
         if (c.start == null || c.end == null || c.end! > plain.length ||
             !_customMoodController.isDismissedConflictText(plain.substring(c.start!, c.end!)))
-          c.message,
+          _PromptConflict(c.kind, c.message, start: c.start, end: c.end),
     ]);
 
     // Amigos por nombre: la destinataria de la sorpresa y los acompañantes (prompt_people.dart)
@@ -2999,7 +3103,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             kind: 'surprise', text: t, label: 'Sorpresa', icon: Icons.card_giftcard_rounded,
             warning: !people.surpriseValid), 2));
     }
-    conflicts.addAll(people.conflicts);
+    conflicts.addAll([for (final m in people.conflicts) _PromptConflict('surprise', m)]);
 
     // Sin traslapes: gana el más largo; a igual largo, amigos y sorpresa sobre el motor
     spans.sort((a, b) {
@@ -3059,7 +3163,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         final m = v is Map ? v : const {};
         final a = m['start']?.toString();
         final b = m['end']?.toString();
-        return PromptChip(kind: 'schedule', text: text, label: b != null ? '$a a $b' : 'Desde $a', icon: Icons.schedule_rounded,
+        return PromptChip(kind: 'schedule', text: text, label: a == null ? text : (b != null ? '$a a $b' : 'Desde $a'), icon: Icons.schedule_rounded,
             warning: warning);
       case 'transport':
         final mode = kPlannerModes.where((x) => x.id == v?.toString()).firstOrNull;
