@@ -5,7 +5,9 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../models/trip_model.dart';
+import '../screens/legal/legal_content.dart' show kRouteDisclaimer, kRouteDisclaimerTitle, kRouteDisclaimerShort;
 import '../theme/cdmx_photos.dart';
+import 'route_paths.dart' show fullRoute;
 import 'trip_transfers.dart';
 
 /// Tipografías del PDF (Outfit para títulos, Inter para texto), cargadas por quien lo genera.
@@ -55,7 +57,11 @@ typedef TripPdfNearbyFinder = Future<List<TripPdfNearby>> Function(double lat, d
 /// portada, mapa con cuadrícula, itinerario parada por parada e índice final.
 class TripPdfBuilder {
   TripPdfBuilder._(this.trip, this.sections, this.fonts, this.fetch, this.authorLine, this.qrUrl, this.edition,
-      this.nearbyFinder);
+      this.nearbyFinder,
+      {this.directions = const {}});
+
+  /// Indicaciones paso a paso de cada traslado (por id), si se pidió el PDF «con indicaciones».
+  final Map<String, List<String>> directions;
 
   final TripPdfEdition edition;
   final TripPdfNearbyFinder? nearbyFinder;
@@ -224,6 +230,7 @@ class TripPdfBuilder {
     String? qrUrl,
     TripPdfEdition? edition,
     TripPdfNearbyFinder? nearby,
+    Map<String, List<String>>? directions,
   }) async {
     final authors = [
       if (authorName != null && authorName.trim().isNotEmpty) authorName.trim() else 'Viajero Ohtli',
@@ -238,6 +245,7 @@ class TripPdfBuilder {
       (qrUrl != null && qrUrl.isNotEmpty) ? qrUrl : 'https://ohtli.quest/?tripId=${trip.id}&authorId=${trip.userId}',
       edition ?? editionFor(trip),
       nearby,
+      directions: directions ?? const {},
     );
     return b._build();
   }
@@ -272,7 +280,8 @@ class TripPdfBuilder {
         final legendRows = (places.length / 2).ceil();
         mapHeight = (640.0 - 64 - legendRows * 22).clamp(400.0, 580.0);
       }
-      _map = _AtlasMap(mappable.map((p) => (p.lat!, p.lng!)).toList(), width: 520, height: mapHeight);
+      // Con el trazo por calles guardado de cada tramo (recto donde falta).
+      _map = _AtlasMap(mappable.map((p) => (p.lat!, p.lng!)).toList(), width: 520, height: mapHeight, route: fullRoute(sections));
       loads.add(_map!.loadTiles(fetch));
     }
     await Future.wait(loads);
@@ -446,6 +455,8 @@ class TripPdfBuilder {
               ),
           ],
         ),
+        // El aviso cabe en la primera hoja, bajo el día de un vistazo (la guía es de dos hojas).
+        _disclaimerBox(),
         pw.NewPage(),
         _eyebrow('Parada por parada'),
         pw.SizedBox(height: 6),
@@ -569,17 +580,56 @@ class TripPdfBuilder {
       if (t.cost > 0) money(t.cost),
     ];
     final notes = _plain(t.notes);
+    final steps = directions[t.id] ?? const <String>[];
     return pw.Padding(
       padding: const pw.EdgeInsets.fromLTRB(20, 1, 0, 5),
-      child: pw.RichText(
-        text: pw.TextSpan(children: [
-          pw.TextSpan(text: 'Siguiente: ', style: _t(8, font: fonts.bodyBold, color: muted)),
-          pw.TextSpan(text: parts.join(' · '), style: _t(8, font: fonts.bodyBold, color: teal)),
-          if (notes.isNotEmpty) pw.TextSpan(text: '  —  $notes', style: _t(8, color: muted)),
-        ]),
+      child: pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.RichText(
+            text: pw.TextSpan(children: [
+              pw.TextSpan(text: 'Siguiente: ', style: _t(8, font: fonts.bodyBold, color: muted)),
+              pw.TextSpan(text: parts.join(' · '), style: _t(8, font: fonts.bodyBold, color: teal)),
+              if (notes.isNotEmpty) pw.TextSpan(text: '  —  $notes', style: _t(8, color: muted)),
+            ]),
+          ),
+          if (steps.isNotEmpty) ..._steps(steps),
+        ],
       ),
     );
   }
+
+  /// Indicaciones paso a paso de un traslado, compactas (las primeras 12).
+  List<pw.Widget> _steps(List<String> steps) => [
+        pw.SizedBox(height: 2),
+        for (final (i, st) in steps.take(12).indexed)
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(left: 6, top: 1),
+            child: pw.Text('${i + 1}. $st', style: _t(7.5, color: muted, height: 1.35)),
+          ),
+        if (steps.length > 12) pw.Padding(
+          padding: const pw.EdgeInsets.only(left: 6, top: 1),
+          child: pw.Text('… y ${steps.length - 12} indicaciones más', style: _t(7.5, color: muted)),
+        ),
+      ];
+
+  /// Aviso de responsabilidad sobre la seguridad y las rutas.
+  pw.Widget _disclaimerBox() => pw.Container(
+        margin: const pw.EdgeInsets.only(top: 8),
+        padding: const pw.EdgeInsets.fromLTRB(12, 9, 12, 10),
+        decoration: pw.BoxDecoration(
+          color: cream,
+          border: pw.Border(left: pw.BorderSide(color: teal, width: 2.5)),
+        ),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text(kRouteDisclaimerTitle.toUpperCase(), style: _t(7.5, font: fonts.bodyBold, color: teal)),
+            pw.SizedBox(height: 3),
+            pw.Text(kRouteDisclaimer, style: _t(8, color: onyx, height: 1.45)),
+          ],
+        ),
+      );
 
   /// En la guía solo van los consejos y avisos (lo útil en la calle), compactos.
   List<pw.Widget> _guideNotes(String md) {
@@ -948,6 +998,7 @@ class TripPdfBuilder {
         ..add(pw.SizedBox(height: 10))
         ..add(_errata());
     }
+    widgets.add(_disclaimerBox());
 
     return pw.MultiPage(
       pageFormat: PdfPageFormat.letter,
@@ -987,6 +1038,8 @@ class TripPdfBuilder {
           ),
           pw.SizedBox(height: 5),
           pw.Container(height: 0.8, color: teal),
+          pw.SizedBox(height: 3),
+          pw.Text(kRouteDisclaimerShort, style: _t(6.5, color: muted)),
         ],
       );
 
@@ -1112,6 +1165,8 @@ class TripPdfBuilder {
       };
 
   pw.Widget _transferRow(TransferSection t) {
+    final steps = directions[t.id] ?? const <String>[];
+    final shownSteps = math.min(steps.length, 12) + (steps.length > 12 ? 1 : 0);
     final parts = <String>[
       _modeLabel(t.mode.toLowerCase()),
       if ((t.durationMins ?? 0) > 0) '${t.durationMins} min',
@@ -1125,7 +1180,7 @@ class TripPdfBuilder {
         children: [
           pw.Container(
             width: 2,
-            height: t.notes.trim().isEmpty ? 22 : 34,
+            height: (t.notes.trim().isEmpty ? 22 : 34) + (steps.isEmpty ? 0 : 4 + shownSteps * 11.0),
             margin: const pw.EdgeInsets.only(right: 24),
             color: line,
           ),
@@ -1140,6 +1195,7 @@ class TripPdfBuilder {
                 ),
                 if (t.notes.trim().isNotEmpty)
                   pw.Text(_plain(t.notes), maxLines: 2, style: _t(8, color: muted, height: 1.5)),
+                if (steps.isNotEmpty) ..._steps(steps),
               ],
             ),
           ),
@@ -1457,11 +1513,14 @@ class TripPdfBuilder {
 
 /// Mapa estilo atlas: teselas de calles, cuadrícula A–F × 1–8, ruta, pines, escala y norte.
 class _AtlasMap {
-  _AtlasMap(this.points, {required this.width, required this.height}) {
+  _AtlasMap(this.points, {required this.width, required this.height, this.route}) {
     _fit();
   }
 
   final List<(double, double)> points;
+
+  /// Recorrido por calles ([lat, lng]); sin él, la ruta une las paradas en orden.
+  final List<List<double>>? route;
   final double width;
   final double height;
   static const int cols = 6;
@@ -1626,7 +1685,19 @@ class _AtlasMap {
               canvas.setLineDashPattern([]);
               if (pins.length > 1) {
                 final ordered = [...pins]..sort((a, b) => a.$3.compareTo(b.$3));
+                final street = route;
                 void path() {
+                  if (street != null && street.length >= 2) {
+                    for (var i = 0; i < street.length; i++) {
+                      final (x, y) = pos(street[i][0], street[i][1]);
+                      if (i == 0) {
+                        canvas.moveTo(x, height - y);
+                      } else {
+                        canvas.lineTo(x, height - y);
+                      }
+                    }
+                    return;
+                  }
                   for (var i = 0; i < ordered.length; i++) {
                     final (x, y) = pos(ordered[i].$1, ordered[i].$2);
                     if (i == 0) {

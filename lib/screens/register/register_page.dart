@@ -408,7 +408,7 @@ class _LegalNoteState extends State<_LegalNote> {
           TextSpan(text: 'Términos y Condiciones', style: link, recognizer: _terms, mouseCursor: SystemMouseCursors.click),
           const TextSpan(text: ' y el '),
           TextSpan(text: 'Aviso de Privacidad', style: link, recognizer: _privacy, mouseCursor: SystemMouseCursors.click),
-          const TextSpan(text: ' de Ohtli.'),
+          const TextSpan(text: ' de Ohtli, y entiendes que Ohtli te propone lugares y rutas pero no garantiza tu seguridad ni la exactitud de las rutas: recorrerlas es tu decisión y responsabilidad.'),
         ],
       ),
     );

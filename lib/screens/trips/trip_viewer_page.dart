@@ -61,6 +61,8 @@ import 'widgets/proposal_block.dart';
 import 'widgets/trip_branch_ui.dart';
 import '../../services/trip_branches.dart';
 import '../../services/route_paths.dart';
+import '../../widgets/pdf_options_dialog.dart';
+import '../legal/legal_content.dart' show kRouteDisclaimer, kRouteDisclaimerTitle;
 
 class TripViewerPage extends StatefulWidget {
   final Trip? trip;
@@ -182,6 +184,8 @@ class _TripViewerPageState extends State<TripViewerPage> {
 
   Future<void> _exportPdf({bool printOnly = false}) async {
     if (_trip == null || _sections.isEmpty) return;
+    final withDirections = await askPdfDirections(context, print: printOnly);
+    if (withDirections == null || !mounted) return;
 
     setState(() => _isExportingPdf = true);
 
@@ -225,6 +229,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
           authorName: authorName,
           coAuthors: coAuthorNames,
           qrBaseUrl: qrBaseUrl,
+          withDirections: withDirections,
         );
       } else {
         await PdfExportService.downloadTripPdf(
@@ -233,6 +238,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
           authorName: authorName,
           coAuthors: coAuthorNames,
           qrBaseUrl: qrBaseUrl,
+          withDirections: withDirections,
         );
       }
     } catch (e) {
@@ -3997,6 +4003,11 @@ class _TripViewerPageState extends State<TripViewerPage> {
                         constraints: const BoxConstraints(maxWidth: 820),
                         child: _buildErrataHistorySection(isDark),
                       ),
+                      if (!_isNotes && _sections.any((s) => s is PlaceSection))
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 820),
+                          child: _buildRouteDisclaimer(isDark),
+                        ),
                     ],
                   ),
                 ),
@@ -5786,6 +5797,41 @@ class _TripViewerPageState extends State<TripViewerPage> {
           children: [
             // Al desplegar el panel, los bloques entran uno tras otro.
             for (final (i, w) in blocks.indexed) StaggerIn(index: i, child: w),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Aviso de responsabilidad al final del viaje: Ohtli orienta, pero no garantiza la seguridad
+  /// ni la exactitud de las rutas.
+  Widget _buildRouteDisclaimer(bool isDark) {
+    final Color sub = isDark ? Colors.white70 : OhtliColors.subtleText;
+    return Padding(
+      padding: const EdgeInsets.only(top: 28),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        decoration: BoxDecoration(
+          color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF1F4F3),
+          borderRadius: BorderRadius.circular(16),
+          border: Border(left: BorderSide(color: OhtliColors.stormyTeal.withValues(alpha: 0.8), width: 3)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.health_and_safety_outlined, size: 20, color: isDark ? Colors.white70 : OhtliColors.stormyTeal),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(kRouteDisclaimerTitle,
+                      style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: isDark ? Colors.white : OhtliColors.onyx)),
+                  const SizedBox(height: 4),
+                  Text(kRouteDisclaimer, style: GoogleFonts.inter(fontSize: 12.5, height: 1.5, color: sub)),
+                ],
+              ),
+            ),
           ],
         ),
       ),

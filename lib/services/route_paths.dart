@@ -336,3 +336,67 @@ Future<LegRoute> routeLeg(LegRequest req) async {
   }
   return LegRoute.straight(req.from, req.to);
 }
+
+// ---------------------------------------------------------------------------
+// Indicaciones paso a paso (para el PDF «con indicaciones»)
+// ---------------------------------------------------------------------------
+
+String _meters(num m) => m < 1000 ? '${(m / 10).round() * 10} m' : '${(m / 1000).toStringAsFixed(1)} km';
+
+/// Indicaciones de un tramo según el servicio de rutas del motor (steps: true). Vacío si el
+/// medio no tiene ruteo (transporte público) o si el servicio no las da.
+Future<List<String>> legSteps(LatLng from, LatLng to, String profile) async {
+  String? token;
+  try {
+    token = await FirebaseAuth.instance.currentUser?.getIdToken();
+  } catch (_) {}
+  for (final base in ItineraryBlackboardService.apiBases) {
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$base/v1/osrm/route'),
+            headers: {'Content-Type': 'application/json', 'Authorization': ?(token == null ? null : 'Bearer $token')},
+            body: jsonEncode({
+              'origin': {'lat': from.lat, 'lng': from.lng},
+              'destination': {'lat': to.lat, 'lng': to.lng},
+              'profile': profile,
+              'steps': true,
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) continue;
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final route = ((data['routes'] as List?) ?? const []).firstOrNull;
+      final raw = (data['steps'] as List?) ?? (route is Map ? route['steps'] as List? : null) ?? const [];
+      final out = <String>[];
+      for (final st in raw) {
+        if (st is! Map) continue;
+        final text = (st['instruction'] ?? '').toString().trim();
+        if (text.isEmpty) continue;
+        final d = (st['distance_m'] ?? st['distance']) as num?;
+        out.add(d != null && d >= 20 ? '$text · ${_meters(d)}' : text);
+      }
+      return out;
+    } catch (_) {}
+  }
+  return const [];
+}
+
+/// Indicaciones de cada traslado que se pueda rutear, por id de traslado.
+Future<Map<String, List<String>>> legDirections(List<TripSection> sections) async {
+  final out = <String, List<String>>{};
+  for (int i = 0; i < sections.length; i++) {
+    final t = sections[i];
+    if (t is! TransferSection) continue;
+    final profile = routeProfileFor(t.mode);
+    if (profile == null) continue;
+    final (prev, next) = transferEnds(sections, i);
+    final stored = legEnds(t.pathKey);
+    final from = _coords(prev) ?? stored?.$1;
+    final to = _coords(next) ?? stored?.$2;
+    if (from == null || to == null) continue;
+    final steps = await legSteps(from, to, profile);
+    if (steps.isNotEmpty) out[t.id] = steps;
+  }
+  return out;
+}

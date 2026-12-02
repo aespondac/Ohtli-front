@@ -9,6 +9,7 @@ import 'package:printing/printing.dart';
 import '../models/poi_model.dart';
 import '../models/trip_model.dart';
 import 'trip_pdf_builder.dart';
+import 'route_paths.dart' show legDirections;
 
 /// Guía de ruta en PDF de un viaje (portada, mapa tipo atlas, itinerario e índice).
 /// El diseño vive en [TripPdfBuilder]; aquí se cargan tipografías e imágenes en la app.
@@ -101,7 +102,11 @@ class PdfExportService {
     List<String>? coAuthors,
     String? qrBaseUrl,
     TripPdfEdition? edition,
+    // «Con indicaciones»: paso a paso de cada traslado (si no se pasan, se piden al motor).
+    bool withDirections = false,
+    Map<String, List<String>>? directions,
   }) async {
+    final dirs = directions ?? (withDirections ? await legDirections(sections) : null);
     return TripPdfBuilder.build(
       trip: trip,
       sections: sections,
@@ -112,6 +117,7 @@ class PdfExportService {
       qrUrl: qrBaseUrl,
       edition: edition,
       nearby: _nearby,
+      directions: dirs,
     );
   }
 
@@ -122,6 +128,7 @@ class PdfExportService {
     String? authorName,
     List<String>? coAuthors,
     String? qrBaseUrl,
+    bool withDirections = false,
   }) async {
     final bytes = await generateTripPdf(
       trip: trip,
@@ -129,6 +136,7 @@ class PdfExportService {
       authorName: authorName,
       coAuthors: coAuthors,
       qrBaseUrl: qrBaseUrl,
+      withDirections: withDirections,
     );
     final clean = trip.title.trim().isNotEmpty
         ? trip.title.trim().replaceAll(RegExp(r'[^\w\s-]'), '').replaceAll(RegExp(r'\s+'), '_')
@@ -144,7 +152,10 @@ class PdfExportService {
     String? authorName,
     List<String>? coAuthors,
     String? qrBaseUrl,
+    bool withDirections = false,
   }) async {
+    // Las indicaciones se piden una vez (la vista de impresión puede volver a armar el PDF).
+    final dirs = withDirections ? await legDirections(sections) : null;
     await Printing.layoutPdf(
       name: 'Ohtli · ${trip.title}',
       onLayout: (PdfPageFormat format) => generateTripPdf(
@@ -153,6 +164,7 @@ class PdfExportService {
         authorName: authorName,
         coAuthors: coAuthors,
         qrBaseUrl: qrBaseUrl,
+        directions: dirs,
       ),
     );
   }

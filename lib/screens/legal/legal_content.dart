@@ -37,9 +37,21 @@ class LegalInfo {
   static const responsible = 'Ohtli';
   static const location = 'Ciudad de México, México';
   static const privacyEmail = 'privacidad@ohtli.quest';
-  static const effectiveDate = '14 de noviembre de 2026';
-  static const version = '2.0';
+  static const effectiveDate = '1 de diciembre de 2026';
+  static const version = '2.1';
 }
+
+/// Aviso de responsabilidad sobre rutas y seguridad. Va en los viajes, en las exportaciones
+/// (PDF), en los Términos y al crear la cuenta.
+const String kRouteDisclaimerTitle = 'Viaja con cuidado';
+const String kRouteDisclaimer =
+    'Ohtli te orienta hacia lugares seguros y te propone rutas, pero no garantiza tu seguridad ni que las rutas, '
+    'horarios y datos sean exactos. Aceptar una ruta y recorrerla es decisión y responsabilidad de cada persona: '
+    'revisa el camino y las condiciones del lugar antes de salir y durante el recorrido.';
+
+/// Versión corta, para pies de página y textos breves.
+const String kRouteDisclaimerShort =
+    'Ohtli no garantiza la seguridad de quien viaja ni la exactitud de las rutas; recorrerlas es responsabilidad de cada persona.';
 
 const _r = LegalInfo.responsible;
 const _mail = LegalInfo.privacyEmail;
@@ -56,6 +68,7 @@ const List<LegalDoc> kLegalDocs = [
       'Puedes explorar lugares y crónicas públicas sin cuenta; para crear rutas, guardar lugares y publicar necesitas registrarte.',
       'Tu contenido sigue siendo tuyo; solo nos das permiso de mostrarlo según la visibilidad que elijas.',
       'Precios, horarios y recomendaciones son orientativos: verifica antes de visitar un lugar.',
+      'Ohtli te propone rutas y lugares, pero no garantiza tu seguridad ni la exactitud de las rutas: recorrerlas es tu decisión y responsabilidad.',
       'Puedes dar de baja tu cuenta cuando quieras desde la configuración.',
     ],
     sections: [
@@ -64,14 +77,15 @@ const List<LegalDoc> kLegalDocs = [
       LegalSection('3. El servicio', 'Ohtli te permite descubrir lugares, recibir recomendaciones según tus gustos, generar itinerarios con apoyo de inteligencia artificial y documentar tus viajes en crónicas que puedes compartir.\n\nAlgunas secciones son públicas y no requieren cuenta (la portada, el catálogo de lugares y las crónicas que sus autores publican). Las funciones personales, como guardar lugares, crear rutas o publicar, requieren una cuenta.'),
       LegalSection('4. Tu cuenta', '• Debes tener al menos 18 años o contar con la autorización de quien ejerza tu patria potestad o tutela.\n• La información que registres debe ser verdadera y estar actualizada.\n• Eres responsable de mantener la confidencialidad de tu contraseña y de la actividad de tu cuenta. Avísanos de inmediato si detectas un acceso no autorizado.\n• Puedes iniciar sesión con correo y contraseña o con tu cuenta de Google.'),
       LegalSection('5. Recomendaciones e información de lugares', 'Las recomendaciones, itinerarios, precios estimados, horarios y descripciones se generan a partir de fuentes públicas, datos propios y modelos de inteligencia artificial. Son orientativos y pueden contener errores o cambiar sin aviso.\n\nAntes de visitar un lugar confirma su horario, costo y condiciones de acceso. Tú decides qué lugares visitar y cómo trasladarte; cuida tu seguridad y respeta los reglamentos de cada sitio.'),
-      LegalSection('6. Tu contenido', 'Conservas los derechos sobre las fotos, textos y crónicas que publiques. Al subirlos nos otorgas una licencia no exclusiva, gratuita y revocable para alojarlos, adaptarlos al formato de la plataforma y mostrarlos a las personas que elijas según la visibilidad que configures (privado, amigos o público). Esta licencia termina cuando eliminas el contenido o tu cuenta, salvo copias de respaldo temporales.\n\nGarantizas que tienes derecho a publicar ese contenido y que no infringe derechos de terceros.'),
-      LegalSection('7. Conducta no permitida', '• Publicar contenido ilegal, violento, discriminatorio, sexual explícito o que invada la privacidad de otras personas.\n• Acosar, suplantar o engañar a otras personas.\n• Extraer de forma automatizada el catálogo o el contenido de la plataforma.\n• Intentar vulnerar la seguridad, eludir controles de acceso o sobrecargar los servidores.\n• Usar Ohtli con fines distintos a los permitidos por estos términos o por la ley.'),
-      LegalSection('8. Propiedad intelectual', 'La marca Ohtli, el diseño de la plataforma, los textos editoriales y los modelos de recomendación son propiedad de $_r o de sus licenciantes. Parte de la información de lugares proviene de OpenStreetMap (© colaboradores de OpenStreetMap, licencia ODbL) y de otras fuentes abiertas, que conservan sus propias licencias.'),
-      LegalSection('9. Servicios de terceros', 'Ohtli se apoya en servicios de terceros, como Google (alojamiento, autenticación y mapas) y OpenStreetMap (mapas y rutas). Su uso puede estar sujeto a los términos de esos proveedores. Los enlaces a sitios externos se ofrecen por conveniencia; no controlamos su contenido.'),
-      LegalSection('10. Suspensión y baja', 'Puedes dar de baja tu cuenta en cualquier momento desde la configuración de tu cuenta. Podemos suspender o cancelar cuentas que incumplan estos términos, dando aviso cuando sea posible y salvo que la ley o la seguridad de otras personas lo impidan.'),
-      LegalSection('11. Responsabilidad', 'Trabajamos para que Ohtli esté disponible y funcione correctamente, pero el servicio se ofrece en su estado actual y puede tener interrupciones o errores. En la medida permitida por la ley, $_r no será responsable por daños indirectos derivados del uso de la información o de las visitas que realices. Nada en estos términos limita los derechos que te otorga la Ley Federal de Protección al Consumidor.'),
-      LegalSection('12. Cambios a estos términos', 'Podemos actualizar estos términos. Publicaremos la versión vigente en esta página con su fecha y, si el cambio es relevante, te avisaremos dentro de la app o por correo antes de que entre en vigor.'),
-      LegalSection('13. Ley aplicable y jurisdicción', 'Estos términos se rigen por las leyes federales de los Estados Unidos Mexicanos. Para cualquier controversia, las partes se someten a los tribunales competentes de la Ciudad de México, sin perjuicio de tu derecho a acudir a la Procuraduría Federal del Consumidor (Profeco).'),
+      LegalSection('6. Rutas, traslados y seguridad', 'Ohtli te orienta hacia lugares que considera seguros y te propone rutas, traslados y horarios, pero no garantiza la seguridad de quien viaja ni que las rutas, los tiempos, los costos o la información de los lugares sean exactos o estén vigentes. Las rutas se calculan con servicios de terceros (como OpenStreetMap) y pueden no reflejar obras, cierres, condiciones del camino o situaciones de riesgo.\n\nAceptar una ruta y recorrerla es tu decisión y tu responsabilidad. Revisa el camino y las condiciones del lugar antes de salir y durante el recorrido, sigue las indicaciones de las autoridades y cuida tu seguridad y la de quienes te acompañan. Este aviso también aparece en los viajes publicados y en las exportaciones (como el PDF del itinerario).'),
+      LegalSection('7. Tu contenido', 'Conservas los derechos sobre las fotos, textos y crónicas que publiques. Al subirlos nos otorgas una licencia no exclusiva, gratuita y revocable para alojarlos, adaptarlos al formato de la plataforma y mostrarlos a las personas que elijas según la visibilidad que configures (privado, amigos o público). Esta licencia termina cuando eliminas el contenido o tu cuenta, salvo copias de respaldo temporales.\n\nGarantizas que tienes derecho a publicar ese contenido y que no infringe derechos de terceros.'),
+      LegalSection('8. Conducta no permitida', '• Publicar contenido ilegal, violento, discriminatorio, sexual explícito o que invada la privacidad de otras personas.\n• Acosar, suplantar o engañar a otras personas.\n• Extraer de forma automatizada el catálogo o el contenido de la plataforma.\n• Intentar vulnerar la seguridad, eludir controles de acceso o sobrecargar los servidores.\n• Usar Ohtli con fines distintos a los permitidos por estos términos o por la ley.'),
+      LegalSection('9. Propiedad intelectual', 'La marca Ohtli, el diseño de la plataforma, los textos editoriales y los modelos de recomendación son propiedad de $_r o de sus licenciantes. Parte de la información de lugares proviene de OpenStreetMap (© colaboradores de OpenStreetMap, licencia ODbL) y de otras fuentes abiertas, que conservan sus propias licencias.'),
+      LegalSection('10. Servicios de terceros', 'Ohtli se apoya en servicios de terceros, como Google (alojamiento, autenticación y mapas) y OpenStreetMap (mapas y rutas). Su uso puede estar sujeto a los términos de esos proveedores. Los enlaces a sitios externos se ofrecen por conveniencia; no controlamos su contenido.'),
+      LegalSection('11. Suspensión y baja', 'Puedes dar de baja tu cuenta en cualquier momento desde la configuración de tu cuenta. Podemos suspender o cancelar cuentas que incumplan estos términos, dando aviso cuando sea posible y salvo que la ley o la seguridad de otras personas lo impidan.'),
+      LegalSection('12. Responsabilidad', 'Trabajamos para que Ohtli esté disponible y funcione correctamente, pero el servicio se ofrece en su estado actual y puede tener interrupciones o errores. En la medida permitida por la ley, $_r no será responsable por daños indirectos derivados del uso de la información o de las visitas que realices. Nada en estos términos limita los derechos que te otorga la Ley Federal de Protección al Consumidor.'),
+      LegalSection('13. Cambios a estos términos', 'Podemos actualizar estos términos. Publicaremos la versión vigente en esta página con su fecha y, si el cambio es relevante, te avisaremos dentro de la app o por correo antes de que entre en vigor.'),
+      LegalSection('14. Ley aplicable y jurisdicción', 'Estos términos se rigen por las leyes federales de los Estados Unidos Mexicanos. Para cualquier controversia, las partes se someten a los tribunales competentes de la Ciudad de México, sin perjuicio de tu derecho a acudir a la Procuraduría Federal del Consumidor (Profeco).'),
     ],
   ),
 

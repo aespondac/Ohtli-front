@@ -394,6 +394,8 @@ class _TripEditorPageState extends State<TripEditorPage> {
       _checkLocalCache();
       _syncSuggestionStatuses();
       if (mounted) _startLive();
+      // Viajes de antes del trazo por calles: sus tramos se trazan al abrirlos.
+      if (mounted) _scheduleRouteRefresh();
     } catch (e) {
       print("Error loading cloud content: $e");
       if (mounted) {

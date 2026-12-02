@@ -12,6 +12,7 @@ import '../services/pdf_export_service.dart';
 import 'ohtli_markdown_renderer.dart';
 import 'trip_polaroid.dart';
 import 'ohtli_ui.dart';
+import 'pdf_options_dialog.dart';
 import '../utils/friendly_errors.dart';
 
 class TripCard extends StatefulWidget {
@@ -152,6 +153,8 @@ class _TripCardState extends State<TripCard> {
 
   Future<void> _handlePdfExport(BuildContext context) async {
     if (_isExportingPdf) return;
+    final withDirections = await askPdfDirections(context);
+    if (withDirections == null || !context.mounted) return;
     setState(() => _isExportingPdf = true);
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -235,6 +238,7 @@ class _TripCardState extends State<TripCard> {
         authorName: authorName,
         coAuthors: widget.trip.coAuthorNames,
         qrBaseUrl: qrBaseUrl,
+        withDirections: withDirections,
       );
 
       if (context.mounted) {
