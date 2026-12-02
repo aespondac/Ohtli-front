@@ -215,6 +215,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // «Con indicaciones»: paso a paso del motor de Ohtli y, si hay cupo, de Google Maps (servicio
   // externo); el aviso se muestra una vez
   bool _wantsDirections = false;
+  // Foco de cada menú de etiquetas (Ruta, Cuándo, Plan, Con quién): con él se usa con teclado
+  final Map<String, FocusNode> _menuFocus = {};
+  // Primera opción de cada menú: al abrirlo el foco entra ahí (flechas, Enter y Esc dentro del menú)
+  final Map<String, FocusNode> _menuFirstItem = {};
   // Botones del Evaluador: zona a la que quiere ir, categorías a evitar y ritmo de visita
   String? _zoneName;
   final Set<String> _avoidCategories = {};
@@ -753,6 +757,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     _originSearchController.dispose();
     _destinationSearchController.dispose();
     _detectTimer?.cancel();
+    for (final n in [..._menuFocus.values, ..._menuFirstItem.values]) {
+      n.dispose();
+    }
     _customMoodController.dispose();
     _budgetController.dispose();
     super.dispose();
@@ -2360,78 +2367,106 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // Botones para agregar etiquetas y modales
   // ==========================================
   Widget _buildAddChipsBar() {
-    // Botones compactos dentro de la caja, como en un asistente: icono y palabra corta
-    Widget btn(IconData icon, String label, VoidCallback onTap) => Material(
-          color: OhtliColors.stormyTeal.withValues(alpha: 0.07),
-          shape: const StadiumBorder(),
-          child: InkWell(
-            customBorder: const StadiumBorder(),
-            onTap: _intentLoading ? null : onTap,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(icon, size: 15, color: OhtliColors.accentText),
-                const SizedBox(width: 5),
-                Text(label, style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
-              ]),
-            ),
-          ),
-        );
-    // Los botones de lo que ya está en el texto desaparecen; «Lugar» y «Amigos» admiten varios.
+    // Los botones de lo que ya está en el texto desaparecen; «Lugar», «Amigos» y «Evitar» admiten varios.
     final has = {for (final c in _customMoodController.chips) c.kind};
     final limit = has.contains('budget') || has.contains('places_count');
-    // Por secciones: Ruta, Cuándo, Plan y Con quién (una sección sin botones no se muestra)
-    final sections = <(String, List<Widget>)>[
-      ('RUTA', [
-        btn(Icons.add_location_alt_rounded, 'Lugar', _addPlaceChip),
-        if (!has.contains('origin')) btn(Icons.trip_origin_rounded, 'Inicio', () => _addEndpointChip('origin')),
+    PromptChip pinned(String kind, String text, String label, IconData icon) =>
+        PromptChip(kind: kind, text: text, label: label, icon: icon, pinned: true);
+    // Por secciones: Ruta, Cuándo, Plan y Con quién. Cada una es un menú desplegable (una sección sin
+    // opciones no se muestra).
+    final sections = <(String, IconData, List<(IconData, String, VoidCallback)>)>[
+      ('Ruta', Icons.route_rounded, [
+        (Icons.add_location_alt_rounded, 'Lugar', _addPlaceChip),
+        if (!has.contains('origin')) (Icons.trip_origin_rounded, 'Inicio', () => _addEndpointChip('origin')),
         if (!has.contains('destination') && !has.contains('round_trip'))
-          btn(Icons.flag_rounded, 'Final', () => _addEndpointChip('destination')),
-        if (!has.contains('zone')) btn(Icons.explore_rounded, 'Zona', _addZoneChip),
-        if (!has.contains('transport')) btn(Icons.directions_rounded, 'Medio', _addTransportChip),
+          (Icons.flag_rounded, 'Final', () => _addEndpointChip('destination')),
+        if (!has.contains('round_trip') && !has.contains('destination'))
+          (Icons.sync_rounded, 'Ida y vuelta',
+              () => _placeChip(pinned('round_trip', 'ida y vuelta', 'Ida y vuelta', Icons.sync_rounded), null)),
+        if (!has.contains('zone')) (Icons.explore_rounded, 'Zona', _addZoneChip),
+        if (!has.contains('transport')) (Icons.directions_rounded, 'Medio', _addTransportChip),
       ]),
-      ('CUÁNDO', [
-        if (!has.contains('date')) btn(Icons.event_rounded, 'Fecha', _addDateChip),
-        if (!has.contains('schedule')) btn(Icons.schedule_rounded, 'Horario', _addScheduleChip),
-        if (!has.contains('pace')) btn(Icons.speed_rounded, 'Ritmo', _addPaceChip),
+      ('Cuándo', Icons.event_rounded, [
+        if (!has.contains('date')) (Icons.event_rounded, 'Fecha', _addDateChip),
+        if (!has.contains('schedule')) (Icons.schedule_rounded, 'Horario', _addScheduleChip),
+        if (!has.contains('pace')) (Icons.speed_rounded, 'Ritmo', _addPaceChip),
       ]),
-      ('PLAN', [
-        if (!limit) btn(Icons.payments_outlined, 'Presupuesto', _addBudgetChip),
-        if (!limit) btn(Icons.pin_outlined, 'Nº lugares', _addPlacesCountChip),
-        if (!has.contains('saving')) btn(Icons.savings_outlined, 'Ahorro', () => _placeChip(PromptChip(
-              kind: 'saving', text: 'gastando poco', label: 'Modo ahorro', icon: Icons.savings_outlined, pinned: true), null)),
-        btn(Icons.block_rounded, 'Evitar', _addAvoidChip),
+      ('Plan', Icons.payments_outlined, [
+        if (!limit) (Icons.payments_outlined, 'Presupuesto', _addBudgetChip),
+        if (!limit) (Icons.pin_outlined, 'Nº lugares', _addPlacesCountChip),
+        if (!has.contains('saving'))
+          (Icons.savings_outlined, 'Ahorro',
+              () => _placeChip(pinned('saving', 'gastando poco', 'Modo ahorro', Icons.savings_outlined), null)),
+        (Icons.block_rounded, 'Evitar', _addAvoidChip),
       ]),
-      ('CON QUIÉN', [
-        btn(Icons.group_add_rounded, 'Amigos', _addFriendsChip),
-        if (!has.contains('surprise')) btn(Icons.card_giftcard_rounded, 'Sorpresa', _addSurpriseChip),
-        if (!has.contains('kids')) btn(Icons.child_care_rounded, 'Niños', () => _placeChip(PromptChip(
-              kind: 'kids', text: 'con niños', label: 'Van niños', icon: Icons.child_care_rounded, pinned: true), null)),
+      ('Con quién', Icons.groups_rounded, [
+        (Icons.group_add_rounded, 'Amigos', _addFriendsChip),
+        if (!has.contains('surprise')) (Icons.card_giftcard_rounded, 'Sorpresa', _addSurpriseChip),
+        if (!has.contains('kids'))
+          (Icons.child_care_rounded, 'Niños',
+              () => _placeChip(pinned('kids', 'con niños', 'Van niños', Icons.child_care_rounded), null)),
       ]),
     ];
-    return AnimatedSize(
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOut,
-      alignment: Alignment.topLeft,
-      child: Wrap(
-        spacing: 18,
-        runSpacing: 10,
-        children: [
-          for (final (title, buttons) in sections)
-            if (buttons.isNotEmpty)
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4, bottom: 4),
-                    child: Text(title, style: OhtliUi.eyebrow(OhtliColors.subtleText).copyWith(fontSize: 9.5)),
-                  ),
-                  Wrap(spacing: 6, runSpacing: 6, children: buttons),
-                ],
+    final label = GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.accentText);
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final (title, icon, items) in sections)
+          if (items.isNotEmpty)
+            // Menú desplegable: se cierra al elegir o al tocar fuera, se acomoda dentro de la pantalla
+            // y se usa con teclado (flechas, Enter, Esc)
+            MenuAnchor(
+              childFocusNode: _menuFocus.putIfAbsent(title, () => FocusNode(debugLabel: 'menu $title')),
+              style: MenuStyle(
+                backgroundColor: WidgetStatePropertyAll(OhtliColors.cardBg),
+                shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 6)),
               ),
-        ],
-      ),
+              menuChildren: [
+                for (final (n, (itemIcon, itemLabel, action)) in items.indexed)
+                  MenuItemButton(
+                    focusNode: n == 0 ? _menuFirstItem.putIfAbsent(title, () => FocusNode(debugLabel: 'menu $title 1')) : null,
+                    leadingIcon: Icon(itemIcon, size: 18, color: OhtliColors.accentText),
+                    onPressed: _intentLoading ? null : action,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: Text(itemLabel, style: GoogleFonts.inter(fontSize: 13.5, color: OhtliColors.onyx)),
+                    ),
+                  ),
+              ],
+              builder: (context, controller, _) => Material(
+                color: OhtliColors.stormyTeal.withValues(alpha: controller.isOpen ? 0.16 : 0.07),
+                shape: const StadiumBorder(),
+                child: InkWell(
+                  focusNode: _menuFocus[title],
+                  customBorder: const StadiumBorder(),
+                  onTap: _intentLoading
+                      ? null
+                      : () {
+                          // El foco pasa al botón del grupo: así las flechas recorren el menú y Esc lo cierra
+                          _menuFocus[title]?.requestFocus();
+                          if (controller.isOpen) {
+                            controller.close();
+                          } else {
+                            controller.open();
+                            WidgetsBinding.instance.addPostFrameCallback((_) => _menuFirstItem[title]?.requestFocus());
+                          }
+                        },
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(10, 6, 6, 6),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Icon(icon, size: 15, color: OhtliColors.accentText),
+                      const SizedBox(width: 5),
+                      Text(title, style: label),
+                      Icon(controller.isOpen ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded,
+                          size: 20, color: OhtliColors.accentText),
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+      ],
     );
   }
 
@@ -3094,6 +3129,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           _withKids = true;
         case 'saving':
           _budgetStrategy = 'ahorro';
+        case 'round_trip':
+          _selectedTopology = 'anillo';
       }
     }
     // Evitar, ritmo, niños y ahorro también cuando vienen del texto (no solo de un botón)
