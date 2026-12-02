@@ -26,6 +26,11 @@ void main() {
         ]},
       },
       'audit': {
+        'pipeline': {
+          'intent': {'source': 'gemini', 'categories': ['museum', 'bar'], 'added_by_llm': ['bar'], 'zones': ['Centro Histórico'],
+                     'avoid_categories': [], 'daypart': 'noche'},
+          'zone_search': {'zona': 'Centro Histórico', 'radius_km': 3.1, 'km_desde_inicio': 6.6},
+        },
         'comparador': {'catalog_total': 900, 'candidates': 40, 'selected': 36,
                        'drops': {'fuera_de_la_zona': 700, 'precio_mayor_al_presupuesto': 20},
                        'intent': {'categories': ['museum'], 'catalog': 30, 'unmatched_terms': ['jazz'], 'candidates': 10, 'drops': {'fuera_de_la_zona': 20},
@@ -45,6 +50,9 @@ void main() {
     expect(find.textContaining('Centro Histórico'), findsWidgets);
     expect(find.text('Causas probables'), findsOneWidget);
     expect(find.textContaining('relleno'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Cómo se entendió el pedido'), 300);
+    expect(find.textContaining('Gemini + reglas'), findsOneWidget);
+    expect(find.textContaining('radio 3.1 km'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Comparador'), 300);
     expect(find.textContaining('700 fuera de la zona'), findsOneWidget);
     expect(find.textContaining('jazz'), findsOneWidget);

@@ -225,6 +225,7 @@ const _reasonLabels = {
   'lejos_del_trayecto': 'lejos del inicio o del trayecto',
   'cerrado_en_la_jornada': 'cerrado en la jornada',
   'no_cupo': 'no cupo (tiempo, traslados o presupuesto)',
+  'evitado_en_la_intencion': 'la persona pidió evitarlo',
 };
 
 const _originLabel = {'ag': 'elegida por el AG', 'relleno': 'relleno', 'reintento': 'reintento'};
@@ -459,6 +460,23 @@ class TripAuditDetail extends StatelessWidget {
               Text('Este trabajo es anterior al registro detallado: solo hay pedido, resultado, libro y eventos.', style: _t(13)),
             ])
           else ...[
+            if (_m(_m(audit['pipeline'])['intent']).isNotEmpty)
+              _section('Cómo se entendió el pedido', [
+                _kv('Fuente', _m(_m(audit['pipeline'])['intent'])['source'] == 'gemini' ? 'Gemini + reglas' : 'Solo reglas'),
+                _kv('Categorías', _l(_m(_m(audit['pipeline'])['intent'])['categories']).join(', ')),
+                if (_l(_m(_m(audit['pipeline'])['intent'])['added_by_llm']).isNotEmpty)
+                  _kv('Agregadas por Gemini', _l(_m(_m(audit['pipeline'])['intent'])['added_by_llm']).join(', ')),
+                if (_l(_m(_m(audit['pipeline'])['intent'])['avoid_categories']).isNotEmpty)
+                  _kv('Pidió evitar', _l(_m(_m(audit['pipeline'])['intent'])['avoid_categories']).join(', ')),
+                _kv('Zonas', _l(_m(_m(audit['pipeline'])['intent'])['zones']).isEmpty
+                    ? '—'
+                    : _l(_m(_m(audit['pipeline'])['intent'])['zones']).join(', ')),
+                if (_m(_m(audit['pipeline'])['zone_search']).isNotEmpty)
+                  _kv('Búsqueda en la zona',
+                      '${_m(_m(audit['pipeline'])['zone_search'])['zona']} · radio ${_m(_m(audit['pipeline'])['zone_search'])['radius_km']} km · '
+                      'a ${_m(_m(audit['pipeline'])['zone_search'])['km_desde_inicio']} km del inicio'),
+                _kv('Momento del día', _m(_m(audit['pipeline'])['intent'])['daypart']),
+              ]),
             _section('Comparador', [
               _kv('Catálogo', comp['catalog_total']),
               _kv('Candidatos', '${comp['candidates']} (enviados al Generador: ${comp['selected']})'),
