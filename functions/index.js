@@ -272,6 +272,25 @@ exports.pushOnNotification = onDocumentCreated(
   }
 );
 
+// «Tus rutas con IA están listas» aunque Ohtli esté cerrado: el motor refleja cada trabajo en
+// itinerary_jobs/{jobId}; al pasar a listo o fallido se crea el aviso de la campana (y con él el
+// push de arriba). Ver functions/itinerary_alerts.js.
+const { onDocumentWritten } = require('firebase-functions/v2/firestore');
+const { FieldValue } = require('firebase-admin/firestore');
+const itineraryAlerts = require('./itinerary_alerts');
+
+exports.itineraryJobAlert = onDocumentWritten(
+  { document: 'itinerary_jobs/{jobId}', region: 'us-central1', memory: '256MiB', maxInstances: 10 },
+  async (event) => {
+    const before = event.data && event.data.before && event.data.before.exists ? event.data.before.data() : null;
+    const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
+    const alert = itineraryAlerts.alertForJobChange(event.params.jobId, before, after);
+    if (!alert) return;
+    const r = await itineraryAlerts.createJobAlert(admin.firestore(), alert, FieldValue.serverTimestamp());
+    console.log('[push] rutas con IA', alert.data.type, alert.uid, event.params.jobId, r);
+  }
+);
+
 // Cada 5 minutos: avisos de «hora de salir» del modo viaje y avisos en espera que ya tocan.
 exports.pushTick = onSchedule(
   { schedule: 'every 5 minutes', region: 'us-central1', memory: '256MiB', timeoutSeconds: 120, maxInstances: 1, retryCount: 0 },
