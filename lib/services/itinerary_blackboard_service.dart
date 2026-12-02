@@ -56,6 +56,9 @@ class ItineraryBlackboardService {
     List<String>? dismissedPoiIds,
     // «Con indicaciones»: la persona pidió el paso a paso (Ohtli y Google Maps) de cada traslado
     bool? wantsDirections,
+    // Van niños (chip del planificador): el Comparador quita lo solo para adultos y prefiere lo
+    // familiar. Solo se manda si está activo; si no, el motor lo deduce de la intención.
+    bool? withKids,
   }) async {
     final jobId = 'job_${const Uuid().v4()}';
     final nowUtc = DateTime.now().toUtc();
@@ -114,6 +117,7 @@ class ItineraryBlackboardService {
       'required_poi_ids': ?requiredPoiIds,
       'dismissed_poi_ids': ?dismissedPoiIds,
       'wants_directions': ?wantsDirections,
+      'with_kids': ?withKids,
       'created_at': nowUtc.toIso8601String(),
     };
 

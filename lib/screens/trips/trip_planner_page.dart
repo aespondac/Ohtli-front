@@ -150,6 +150,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
   // ¿Con quién vas? 'solo', 'amigos' o 'sorpresa' (solo para un mejor amigo mutuo).
   String _companions = 'solo';
+  // Van niños: chip del paso «¿Con quién vas?» (se combina con solo, amigos o sorpresa).
+  bool _withKids = false;
   List<FriendOption>? _friendOptions;
   bool _friendsLoading = false;
   final Set<String> _invitedIds = {};
@@ -1115,6 +1117,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         requiredPoiIds: [for (final p in _requiredPlaces) p.poiId],
         wantsDirections: _wantsDirections ? true : null,
         dismissedPoiIds: _dismissedPlaceIds.toList(),
+        withKids: _withKids ? true : null,
       );
 
       _activeJobId = jobId;
@@ -4747,6 +4750,30 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         ),
         const SizedBox(height: 24),
         for (final o in options) ...[o, const SizedBox(height: 12)],
+        if (!_manualMode) ...[
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OhtliChoiceChip(
+                key: const ValueKey('with_kids_chip'),
+                label: 'Van niños',
+                icon: Icons.child_care_rounded,
+                selected: _withKids,
+                onTap: () => setState(() => _withKids = !_withKids),
+              ),
+              Text(
+                _withKids
+                    ? 'Sin bares ni cantinas; más parques, museos y helados, de día.'
+                    : 'Actívalo si te acompañan niños.',
+                style: OhtliUi.body(size: 12.5),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+        ],
         if (friends || surprise) ...[
           const SizedBox(height: 12),
           Text(surprise ? '¿PARA QUIÉN ES LA SORPRESA?' : '¿A QUIÉN INVITAS?', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
@@ -5166,6 +5193,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         'budget_strategy': _budgetStrategy,
         'travel_date': _selectedTravelDate.toIso8601String(),
         'companions': _companions,
+        'with_kids': _withKids,
         if (_companions == 'amigos') 'group_size': _invitedIds.length + 1,
         'tags': _activeTags,
         'current_text': _customMoodController.plainText.trim(),
