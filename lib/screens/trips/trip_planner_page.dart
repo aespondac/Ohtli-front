@@ -2986,6 +2986,20 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   /// Cómo resolver cada conflicto: corregirlo con su selector (reemplaza la etiqueta), omitirlo
   /// (las palabras se quedan como texto) o quitarlo con sus palabras.
   List<(String, IconData, VoidCallback)> _conflictActions(_PromptConflict c) {
+    // Presupuesto y número de lugares a la vez: quedarse con uno (se quita la otra etiqueta)
+    if (c.kind == 'limit_both') {
+      void drop(String kind) {
+        final j = _customMoodController.chips.indexWhere((x) => x.kind == kind);
+        if (j >= 0) _customMoodController.removeChipAt(j);
+        _scheduleDetect();
+      }
+      final places = _customMoodController.chips.where((x) => x.kind == 'places_count').firstOrNull;
+      final budget = _customMoodController.chips.where((x) => x.kind == 'budget').firstOrNull;
+      return [
+        ('Quedarme con ${budget?.label ?? 'el presupuesto'}', Icons.payments_outlined, () => drop('places_count')),
+        ('Quedarme con ${places?.label ?? 'los lugares'}', Icons.pin_outlined, () => drop('budget')),
+      ];
+    }
     final i = _conflictChipIndex(c);
     final fix = switch (c.kind) {
       'budget' => ('Cambiar presupuesto', Icons.payments_outlined, () => _addBudgetChip(replaceIndex: i)),
