@@ -350,8 +350,14 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(_systemIcon(st), size: large ? 14 : 11, color: ink),
-            const SizedBox(width: 2),
+            if (st.system == null) ...[
+              Icon(Icons.directions_transit_rounded, size: large ? 14 : 11, color: ink),
+              const SizedBox(width: 2),
+            ],
+            if (st.prefix.isNotEmpty) ...[
+              Text(st.prefix, style: GoogleFonts.inter(fontSize: large ? 10.5 : 8.5, fontWeight: FontWeight.w800, height: 1, color: ink)),
+              const SizedBox(width: 2),
+            ],
             Text(st.badgeText,
                 style: GoogleFonts.inter(fontSize: large ? 15 : 12, fontWeight: FontWeight.w900, height: 1, color: ink)),
           ],
@@ -564,17 +570,6 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
       ),
     );
   }
-
-  IconData _systemIcon(TransitLineStyle st) => switch (st.system?.id) {
-        'metro' => Icons.subway_rounded,
-        'metrobus' => Icons.directions_bus_filled_rounded,
-        'tren_ligero' => Icons.tram_rounded,
-        'trolebus' => Icons.electric_bolt_rounded,
-        'cablebus' => Icons.cable_rounded,
-        'suburbano' || 'interurbano' => Icons.train_rounded,
-        'rtp' || 'concesionado' || 'pumabus' => Icons.directions_bus_rounded,
-        _ => Icons.directions_transit_rounded,
-      };
 
   static IconData _modeIcon(String mode) => switch (mode) {
         'DRIVING' => Icons.directions_car_rounded,

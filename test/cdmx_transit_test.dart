@@ -46,6 +46,10 @@ void main() {
     final mb4 = cdmxLineStyle(transit(vehicle: 'Metrobús', short: '4'));
     expect(mb4.color, 0xFFFF9A03);
     expect(mb4.longLabel, 'Metrobús Línea 4');
+    // En la insignia, el Metro va solo con su número; los demás con su sigla.
+    expect(l2.prefix, '');
+    expect(mb4.prefix, 'MB');
+    expect(cdmxLineStyle(transit(agency: 'Cablebus', short: '2')).prefix, 'CB');
   });
 
   test('la Línea 5 (amarilla) lleva texto oscuro para que se lea', () {

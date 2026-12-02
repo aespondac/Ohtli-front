@@ -71,6 +71,18 @@ class TransitLineStyle {
 
   const TransitLineStyle({this.system, required this.line, required this.color, required this.textColor, this.official = false});
 
+  /// Sigla del sistema que va antes del número ("MB 4", "T 1", "CB 2"). El Metro no lleva: en
+  /// la señalética su línea es solo el número en su color.
+  String get prefix => switch (system?.id) {
+        'metrobus' => 'MB',
+        'trolebus' => 'T',
+        'cablebus' => 'CB',
+        'suburbano' => line.isEmpty ? '' : 'S',
+        'rtp' => 'RTP',
+        'pumabus' => 'PB',
+        _ => '',
+      };
+
   /// Lo que va dentro del cuadro de la línea.
   String get badgeText => line.isNotEmpty ? line : switch (system?.id) {
         'tren_ligero' => 'TL',
