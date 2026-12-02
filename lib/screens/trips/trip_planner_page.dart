@@ -23,6 +23,8 @@ import '../../models/trip_model.dart';
 import '../../services/itinerary_blackboard_service.dart';
 import '../../services/option_trip.dart';
 import '../../services/mood_idea_service.dart';
+import '../../services/place_search.dart';
+import '../../services/trip_intent_service.dart';
 import '../../services/friend_options.dart';
 import '../../services/group_trip_service.dart';
 import '../../services/manual_plan.dart';
@@ -36,6 +38,7 @@ import '../../widgets/feedback_dialog.dart';
 import '../../widgets/ohtli_service_icon.dart';
 import '../../widgets/osrm_map_widget.dart';
 import '../../widgets/place_search_field.dart';
+import '../../widgets/prompt_chips.dart';
 import '../../utils/friendly_errors.dart';
 import '../../widgets/poi_detail_dialog.dart';
 import '../../widgets/photo_credit.dart';
@@ -47,6 +50,10 @@ import 'group_trip_page.dart';
 
 enum PlannerStep {
   bifurcation,
+  // «Describe tu viaje»: la descripción libre prellena el formulario (plan con IA)
+  describe,
+  // «Completa tu plan»: un solo paso con lo que la descripción no mencionó
+  complete,
   startingPoint,
   companions,
   preferences,
@@ -119,11 +126,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   final TextEditingController _destinationSearchController = TextEditingController();
   // 'origin' o 'destination' cuando la persona reabre un punto ya elegido para corregirlo.
   String? _editingEndpoint;
-  final TextEditingController _customMoodController = TextEditingController();
+  // «Cuéntanos tu viaje»: los datos detectados se vuelven etiquetas dentro del texto
+  final PromptChipController _customMoodController = PromptChipController();
   final TextEditingController _budgetController = TextEditingController(text: '450');
   int _ideaIndex = 0;
 
-  PlannerStep _currentStep = PlannerStep.bifurcation;
+  PlannerStep _currentStep = PlannerStep.describe;
 
   // Plan hecho a mano: pasa por la forma de ruta, con quién y la fecha, y abre el editor.
   bool _manualMode = false;
@@ -166,6 +174,28 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // Medio de traslado para el motor (kPlannerModes). Arranca con la preferencia del perfil.
   String _selectedTransportMode = 'walking';
   bool _transportModeTouched = false;
+
+  // «Describe tu viaje»: lo que se leyó de la descripción, los lugares obligatorios (y los que la
+  // persona quitó) y el horario de la jornada (null = lo decide el plan).
+  TripIntent? _intent;
+  bool _intentLoading = false;
+  Set<String> _prefilled = {};
+  final List<RequiredPlace> _requiredPlaces = [];
+  final Set<String> _dismissedPlaceIds = {};
+  List<String> _placesNotFound = [];
+  TimeOfDay? _startTime;
+  TimeOfDay? _endTime;
+  // Campos que pide «Completa tu plan»: se fijan al leer la descripción para que no
+  // desaparezcan mientras la persona los llena.
+  Set<String> _askFields = {};
+  // Detección mientras se escribe (sin Gemini) y conflictos por resolver antes de avanzar
+  Timer? _detectTimer;
+  int _detectSeq = 0;
+  List<String> _liveConflicts = [];
+  List<FriendOption> _detectedFriends = [];
+  bool _detectedSurprise = false;
+  bool _surpriseBlocked = false;
+  bool _showAllDetail = false;
 
   /// La persona ya movió el presupuesto: el de su perfil ya no lo reemplaza al cargar.
   bool _budgetTouched = false;
@@ -481,7 +511,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
   /// Etiquetas que aparecen en lo que escribió la persona.
   Set<String> get _detectedTags {
-    final text = ' ${_fold(_customMoodController.text)} ';
+    final text = ' ${_fold(_customMoodController.plainText)} ';
     if (text.trim().isEmpty) return {};
     return {
       for (final e in _moodTagKeywords.entries)
@@ -497,7 +527,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
   /// Lo que se manda al motor como intención: el texto y, aparte, las etiquetas.
   String get _moodForEngine {
-    final text = _customMoodController.text.trim();
+    final text = _customMoodController.plainText.trim();
     final tags = _activeTags;
     if (text.isEmpty && tags.isEmpty) return 'Conocer lo mejor de la Ciudad de México';
     if (tags.isEmpty) return text;
@@ -512,6 +542,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     SavedPlaces.ensureStarted();
     SavedPlaces.ids.addListener(_loadSavedPlaces);
     _loadSavedPlaces();
+    // Amigos para reconocer sus nombres en «Cuéntanos tu viaje»
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadFriendOptions();
+    });
 
     if (widget.initialOriginPoi != null) {
       _selectedOriginName = widget.initialOriginPoi!.name;
@@ -526,7 +560,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       _manualMode = true;
       _currentStep = PlannerStep.startingPoint;
     } else if (widget.startAi) {
-      _currentStep = PlannerStep.startingPoint;
+      _currentStep = PlannerStep.describe;
     }
     if (widget.groupTripId != null) {
       _currentStep = PlannerStep.routeTriadCarousel;
@@ -691,6 +725,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     SavedPlaces.ids.removeListener(_loadSavedPlaces);
     _originSearchController.dispose();
     _destinationSearchController.dispose();
+    _detectTimer?.cancel();
     _customMoodController.dispose();
     _budgetController.dispose();
     super.dispose();
@@ -1054,6 +1089,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         maxPlaces: _limitBy == 'places' ? _maxPlaces : null,
         // Sorpresa para un mejor amigo mutuo: el motor suma sus gustos a los tuyos.
         surpriseTargetId: _companions == 'sorpresa' ? _surpriseTargetId : null,
+        startTime: _scheduleSet ? _fmtTime(_startTime!) : null,
+        endTime: _scheduleSet ? _fmtTime(_endTime!) : null,
+        requiredPoiIds: [for (final p in _requiredPlaces) p.poiId],
+        dismissedPoiIds: _dismissedPlaceIds.toList(),
       );
 
       _activeJobId = jobId;
@@ -1066,7 +1105,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     } catch (e) {
       debugPrint('Error solicitando job al Blackboard: $e');
       setState(() {
-        _currentStep = PlannerStep.preferences;
+        _currentStep = _intent != null ? PlannerStep.complete : PlannerStep.preferences;
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1153,6 +1192,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 _isDetailExpanded = false;
                 _expandController.value = 0;
               });
+              _showRequiredPlacesNotice(res);
             }
           }
         },
@@ -1553,8 +1593,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               setState(() => _currentStep = PlannerStep.companions);
             } else if (_currentStep == PlannerStep.companions) {
               setState(() => _currentStep = PlannerStep.startingPoint);
-            } else if (_currentStep == PlannerStep.startingPoint && !widget.startManual && !widget.startAi) {
-              setState(() => _currentStep = PlannerStep.bifurcation);
+            } else if (_currentStep == PlannerStep.startingPoint && !widget.startManual) {
+              setState(() {
+                _manualMode = false;
+                _currentStep = PlannerStep.describe;
+              });
+            } else if (_currentStep == PlannerStep.complete) {
+              setState(() => _currentStep = PlannerStep.describe);
             } else {
               Navigator.of(context).pop();
             }
@@ -1661,7 +1706,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 constraints: BoxConstraints(
                   maxWidth: _currentStep == PlannerStep.routeTriadCarousel
                       ? double.infinity
-                      : (_currentStep == PlannerStep.startingPoint ? 1080 : 780),
+                      : (_currentStep == PlannerStep.startingPoint ||
+                              (_currentStep == PlannerStep.complete &&
+                                  (_askFields.contains('endpoints') || _askFields.contains('shape')))
+                          ? 1080
+                          : 780),
                 ),
                 child: _currentStep == PlannerStep.routeTriadCarousel
                     // El selector de rutas ocupa todo el alto disponible (sin scroll externo)
@@ -1697,6 +1746,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     switch (_currentStep) {
       case PlannerStep.bifurcation:
         return _buildBifurcationStep(isMobile);
+      case PlannerStep.describe:
+        return _buildDescribeStep(isMobile);
+      case PlannerStep.complete:
+        return _buildCompleteStep(isMobile);
       case PlannerStep.startingPoint:
         return _buildStartingPointStep(isMobile);
       case PlannerStep.companions:
@@ -1769,7 +1822,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 _jobWatchdog?.cancel();
                 setState(() {
                   _jobError = null;
-                  _currentStep = PlannerStep.preferences;
+                  _currentStep = _intent != null ? PlannerStep.complete : PlannerStep.preferences;
                 });
               },
             ),
@@ -1818,7 +1871,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         // Tarjeta 1: Obtener planes con IA
         _buildBifurcationCard(
           title: 'Obtener planes con IA',
-          subtitle: 'Te proponemos 3 rutas según tus gustos y presupuesto, con traslados bien calculados.',
+          subtitle: 'Cuéntanos tu viaje como se lo contarías a alguien: armamos el plan y te proponemos 3 rutas que lo cumplen.',
           badge: 'RECOMENDADO',
           badgeColor: OhtliColors.stormyTeal,
           icon: Icons.explore_rounded,
@@ -1826,7 +1879,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           onTap: () {
             setState(() {
               _manualMode = false;
-              _currentStep = PlannerStep.startingPoint;
+              _currentStep = PlannerStep.describe;
             });
           },
         ),
@@ -1843,6 +1896,1042 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             _currentStep = PlannerStep.startingPoint;
           }),
         ),
+      ],
+    );
+  }
+
+  // ==========================================
+  // PASO 0: DESCRIBE TU VIAJE (plan con IA)
+  // ==========================================
+  static const List<String> _describeExamples = [
+    'El sábado en la tarde quiero ir al Museo Soumaya y tomar un café cerca. Salgo de la colonia Roma, en metro, con unos 400 pesos.',
+    'Mañana con mis amigos, 4 lugares por el Centro: el Templo Mayor y una cantina tradicional. De 11 a 7, caminando.',
+    'Un domingo tranquilo en bici por Coyoacán: la Casa Azul, un mercado y un helado. Algo barato.',
+  ];
+
+  static const Map<String, String> _missingLabels = {
+    'origin': 'Punto de inicio',
+    'destination': 'Punto final',
+    'transport_mode': 'Cómo te mueves',
+    'limit': 'Presupuesto o número de lugares',
+    'travel_date': 'Fecha',
+    'schedule': 'Horario',
+  };
+
+  Widget _buildDescribeStep(bool isMobile) {
+    final text = _customMoodController.plainText.trim();
+    final hasConflicts = _liveConflicts.isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Cuéntanos tu viaje', style: OhtliUi.title(size: isMobile ? 26 : 32)),
+        const SizedBox(height: 6),
+        Text(
+          'Escríbelo como se lo contarías a alguien: qué quieres ver o comer, lugares que no te quieres perder, '
+          'cuándo, desde dónde, cómo te mueves, con quién vas y cuánto quieres gastar.',
+          style: OhtliUi.body(size: 14),
+        ),
+        const SizedBox(height: 22),
+        OhtliSurface(
+          radius: 22,
+          padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+          child: TextField(
+            controller: _customMoodController,
+            minLines: isMobile ? 5 : 4,
+            maxLines: 10,
+            maxLength: 1200,
+            autofocus: true,
+            style: GoogleFonts.inter(fontSize: 15.5, color: OhtliColors.onyx, height: 1.9),
+            cursorColor: OhtliColors.stormyTeal,
+            decoration: InputDecoration(
+              hintText: 'Quiero ir al Museo Soumaya el sábado en la tarde, salgo de la Roma en metro, con 400 pesos…',
+              hintStyle: GoogleFonts.inter(fontSize: 14.5, color: OhtliColors.subtleText),
+              border: InputBorder.none,
+              isDense: true,
+              counterText: '',
+            ),
+            onChanged: (_) => _scheduleDetect(),
+          ),
+        ),
+        if (hasConflicts) ...[
+          const SizedBox(height: 14),
+          _buildConflictsCard(),
+        ],
+        if (text.isEmpty) ...[
+          const SizedBox(height: 14),
+          Text('O empieza con un ejemplo', style: OhtliUi.body(size: 12.5)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final e in _describeExamples)
+                ActionChip(
+                  label: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: Text(e, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  ),
+                  labelStyle: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.accentText, height: 1.35),
+                  backgroundColor: OhtliColors.stormyTeal.withValues(alpha: 0.08),
+                  side: BorderSide(color: OhtliColors.stormyTeal.withValues(alpha: 0.25)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  onPressed: () {
+                    _customMoodController.setPlain(e);
+                    setState(() {});
+                    _detectNow();
+                  },
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 24),
+        Align(
+          alignment: Alignment.centerRight,
+          child: OhtliPrimaryButton(
+            label: _intentLoading ? 'Leyendo tu viaje…' : 'Armar mi plan',
+            icon: Icons.auto_awesome_rounded,
+            highlight: true,
+            loading: _intentLoading,
+            onPressed: text.length < 3 || _intentLoading || hasConflicts ? null : () => _analyzeDescription(),
+          ),
+        ),
+        const SizedBox(height: 40),
+        // Controles avanzados: el formulario completo o el plan a mano
+        Text('CONTROLES AVANZADOS', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          children: [
+            TextButton.icon(
+              onPressed: _intentLoading
+                  ? null
+                  : () => setState(() {
+                        _manualMode = false;
+                        _currentStep = PlannerStep.startingPoint;
+                      }),
+              icon: const Icon(Icons.tune_rounded, size: 16),
+              label: const Text('Llenar el formulario completo'),
+              style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
+            ),
+            TextButton.icon(
+              onPressed: _intentLoading
+                  ? null
+                  : () => setState(() {
+                        _manualMode = true;
+                        _currentStep = PlannerStep.startingPoint;
+                      }),
+              icon: const Icon(Icons.edit_note_rounded, size: 18),
+              label: const Text('Armar el plan a mano'),
+              style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Conflictos de la descripción: se avisan antes de avanzar; se pueden resolver o ignorar.
+  Widget _buildConflictsCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+      decoration: BoxDecoration(
+        color: OhtliColors.warning.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: OhtliColors.warning.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            const Icon(Icons.warning_amber_rounded, size: 18, color: OhtliColors.warning),
+            const SizedBox(width: 8),
+            Text('Revisa esto antes de seguir',
+                style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
+          ]),
+          const SizedBox(height: 8),
+          for (final c in _liveConflicts)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 7, right: 8),
+                  child: Container(width: 5, height: 5, decoration: const BoxDecoration(color: OhtliColors.warning, shape: BoxShape.circle)),
+                ),
+                Expanded(child: Text(c, style: OhtliUi.body(size: 13))),
+              ]),
+            ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: _intentLoading ? null : () => _analyzeDescription(ignoreConflicts: true),
+              child: Text('Continuar de todos modos',
+                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: OhtliColors.accentText)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _scheduleDetect() {
+    setState(() {});
+    _detectTimer?.cancel();
+    _detectTimer = Timer(const Duration(milliseconds: 650), _detectNow);
+  }
+
+  /// Detección rápida (reglas y catálogo, sin Gemini) para ir marcando etiquetas.
+  Future<void> _detectNow() async {
+    final plain = _customMoodController.plainText;
+    final seq = ++_detectSeq;
+    if (plain.trim().length < 3) {
+      setState(() => _liveConflicts = []);
+      return;
+    }
+    final it = await TripIntentService.interpret(plain, near: _selectedOriginCoords, fast: true);
+    if (!mounted || seq != _detectSeq || plain != _customMoodController.plainText) return;
+    _applyDetection(plain, it);
+  }
+
+  /// Etiquetas en el texto y conflictos: lo que detectó el motor más los amigos y la sorpresa,
+  /// que se buscan aquí con la lista de amigos de la persona.
+  void _applyDetection(String plain, TripIntent? it) {
+    final spans = <(int, int, PromptChip Function(String), int)>[]; // inicio, fin, etiqueta, prioridad
+    final conflicts = <String>[];
+    final serverConflicts = it?.conflicts ?? const <IntentConflict>[];
+    bool hasConflictAt(int a, int b) =>
+        serverConflicts.any((c) => c.start != null && c.end != null && c.start! < b && c.end! > a);
+    for (final sp in it?.spans ?? const <IntentSpan>[]) {
+      if (sp.end > plain.length) continue;
+      final warn = sp.kind == 'place_not_found' || hasConflictAt(sp.start, sp.end);
+      spans.add((sp.start, sp.end, (t) => _chipForSpan(sp, t, warn), 1));
+    }
+    conflicts.addAll([for (final c in serverConflicts) c.message]);
+
+    // Amigos por nombre (completo o de pila) y la sorpresa
+    final folded = _fold(plain);
+    final friends = <FriendOption>[];
+    for (final f in _friendOptions ?? const <FriendOption>[]) {
+      final full = _fold(f.name.trim());
+      final first = full.split(' ').first;
+      for (final cand in {full, if (first.length >= 3) first}) {
+        if (cand.isEmpty) continue;
+        final m = RegExp('(?<![a-z0-9])${RegExp.escape(cand)}(?![a-z0-9])').firstMatch(folded);
+        if (m != null) {
+          friends.add(f);
+          spans.add((m.start, m.end, (t) => PromptChip(
+                kind: 'friend', text: t, label: f.name.split(' ').first, icon: Icons.person_rounded,
+                photoUrl: f.photoUrl, friendUid: f.uid,
+                warning: _surpriseBlockedFor(f, folded)), 2));
+          break;
+        }
+      }
+    }
+    final surprise = RegExp(r'\b(sorpresa|sorprender(la|lo|le)?)\b').firstMatch(folded);
+    var surpriseBlocked = false;
+    if (surprise != null) {
+      String? problem;
+      if (friends.isEmpty) {
+        problem = '¿Para quién es la sorpresa? Escribe el nombre de tu mejor amigo.';
+      } else if (friends.length > 1) {
+        problem = 'La sorpresa es para una sola persona; menciona solo a tu mejor amigo.';
+      } else if (!friends.first.isMutualCloseFriend) {
+        problem = '${friends.first.name} no es tu mejor amigo mutuo: la sorpresa solo se puede preparar entre mejores amigos.';
+      }
+      surpriseBlocked = problem != null;
+      if (problem != null) conflicts.add(problem);
+      spans.add((surprise.start, surprise.end, (t) => PromptChip(
+            kind: 'surprise', text: t, label: 'Sorpresa', icon: Icons.card_giftcard_rounded, warning: surpriseBlocked), 2));
+    }
+
+    // Sin traslapes: gana el más largo; a igual largo, amigos y sorpresa sobre el motor
+    spans.sort((a, b) {
+      final l = (b.$2 - b.$1).compareTo(a.$2 - a.$1);
+      return l != 0 ? l : b.$4.compareTo(a.$4);
+    });
+    final kept = <(int, int, PromptChip Function(String), int)>[];
+    for (final sp in spans) {
+      if (kept.every((k) => sp.$2 <= k.$1 || sp.$1 >= k.$2)) kept.add(sp);
+    }
+    _customMoodController.applySpans([for (final k in kept) DetectedSpan(k.$1, k.$2, k.$3)]);
+    setState(() {
+      _liveConflicts = conflicts;
+      _detectedFriends = friends;
+      _detectedSurprise = surprise != null;
+      _surpriseBlocked = surpriseBlocked;
+    });
+  }
+
+  bool _surpriseBlockedFor(FriendOption f, String folded) =>
+      RegExp(r'\b(sorpresa|sorprender(la|lo|le)?)\b').hasMatch(folded) && !f.isMutualCloseFriend;
+
+  /// Foto redonda de un lugar: la suya si el catálogo la tiene; si no, una de su tipo de lugar.
+  String? _chipPhoto(IntentSpan sp) {
+    final own = sp.photoUrl;
+    if (own != null && own.isNotEmpty) return own;
+    if (sp.poiId == null) return null;
+    return CdmxPhotos.sized(CdmxPhotos.forCategory(sp.category, sp.poiId.hashCode), 40, 2);
+  }
+
+  PromptChip _chipForSpan(IntentSpan sp, String text, bool warning) {
+    final v = sp.value;
+    switch (sp.kind) {
+      case 'place':
+        return PromptChip(kind: 'place', text: text, label: sp.name ?? text, icon: Icons.place_rounded,
+            photoUrl: _chipPhoto(sp), poiId: sp.poiId, warning: warning);
+      case 'place_not_found':
+        return PromptChip(kind: 'place_not_found', text: text, label: text, icon: Icons.search_off_rounded, warning: true);
+      case 'origin':
+        return PromptChip(kind: 'origin', text: text, label: 'Inicio · ${sp.name ?? text}', icon: Icons.trip_origin_rounded,
+            photoUrl: _chipPhoto(sp), warning: warning);
+      case 'destination':
+        return PromptChip(kind: 'destination', text: text, label: 'Final · ${sp.name ?? text}', icon: Icons.flag_rounded,
+            photoUrl: _chipPhoto(sp), warning: warning);
+      case 'budget':
+        final n = (v as num?)?.round() ?? 0;
+        return PromptChip(kind: 'budget', text: text, label: n < 0 ? '-\$${-n}' : '\$$n', icon: Icons.payments_outlined,
+            value: v, warning: warning);
+      case 'places_count':
+        return PromptChip(kind: 'places_count', text: text, label: '$v lugares', icon: Icons.place_outlined, warning: warning);
+      case 'saving':
+        return PromptChip(kind: 'saving', text: text, label: 'Modo ahorro', icon: Icons.savings_outlined, warning: warning);
+      case 'date':
+        final d = DateTime.tryParse(v?.toString() ?? '');
+        return PromptChip(kind: 'date', text: text, label: d != null ? _shortDate(d) : text, icon: Icons.event_rounded,
+            warning: warning);
+      case 'schedule':
+        final m = v is Map ? v : const {};
+        final a = m['start']?.toString();
+        final b = m['end']?.toString();
+        return PromptChip(kind: 'schedule', text: text, label: b != null ? '$a a $b' : 'Desde $a', icon: Icons.schedule_rounded,
+            warning: warning);
+      case 'transport':
+        final mode = kPlannerModes.where((x) => x.id == v?.toString()).firstOrNull;
+        return PromptChip(kind: 'transport', text: text, label: mode?.label ?? text, icon: mode?.icon ?? Icons.directions_rounded,
+            warning: warning);
+      case 'round_trip':
+        return PromptChip(kind: 'round_trip', text: text, label: 'Ida y vuelta', icon: Icons.sync_rounded, warning: warning);
+      case 'companions':
+        final solo = v?.toString() == 'solo';
+        return PromptChip(kind: 'companions', text: text, label: solo ? 'Solo yo' : 'Con amigos',
+            icon: solo ? Icons.person_rounded : Icons.groups_rounded, warning: warning);
+      default:
+        return PromptChip(kind: sp.kind, text: text, label: text, icon: Icons.label_outline_rounded, warning: warning);
+    }
+  }
+
+  Future<void> _analyzeDescription({bool ignoreConflicts = false}) async {
+    final text = _customMoodController.plainText.trim();
+    if (text.length < 3) return;
+    _detectTimer?.cancel();
+    setState(() => _intentLoading = true);
+    final intent = await TripIntentService.interpret(text, near: _selectedOriginCoords);
+    if (!mounted) return;
+    if (intent == null) {
+      setState(() {
+        _intentLoading = false;
+        _currentStep = PlannerStep.startingPoint;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('No pudimos leer tu descripción ahora. Llena el formulario; tu texto se usa como estilo del día.',
+            style: GoogleFonts.inter()),
+        backgroundColor: OhtliColors.warning,
+      ));
+      return;
+    }
+    // La lectura completa (con Gemini) puede encontrar más conflictos: se avisan antes de avanzar
+    if (_customMoodController.plainText.trim() == text) _applyDetection(_customMoodController.plainText, intent);
+    if (_liveConflicts.isNotEmpty && !ignoreConflicts) {
+      setState(() => _intentLoading = false);
+      return;
+    }
+    await _applyIntent(intent);
+    if (!mounted) return;
+    // Amigos y sorpresa detectados en el texto (una sorpresa no posible se omite)
+    setState(() {
+      if (_detectedSurprise && !_surpriseBlocked && _detectedFriends.length == 1) {
+        _companions = 'sorpresa';
+        _surpriseTargetId = _detectedFriends.first.uid;
+        _invitedIds.clear();
+      } else if (_detectedFriends.isNotEmpty && !_detectedSurprise) {
+        _companions = 'amigos';
+        _invitedIds
+          ..clear()
+          ..addAll(_detectedFriends.map((f) => f.uid));
+      } else if (_detectedSurprise) {
+        _companions = 'solo';
+        _surpriseTargetId = null;
+      }
+      _intentLoading = false;
+      _askFields = _computeAskFields(intent);
+      _showAllDetail = false;
+    });
+    if (_companions == 'amigos') _loadFriendOptions();
+    if (_askFields.isEmpty && _completeReady) {
+      // Nada que preguntar: directo a calcular
+      if (_isAiGroup) {
+        setState(() => _currentStep = PlannerStep.complete);
+      } else {
+        _launchBlackboardJob();
+      }
+      return;
+    }
+    setState(() => _currentStep = PlannerStep.complete);
+  }
+
+  /// Prellena el formulario con lo que se leyó. Lo que la persona no dijo se queda como estaba.
+  Future<void> _applyIntent(TripIntent it) async {
+    final filled = <String>{};
+    setState(() {
+      final mode = it.transportMode;
+      if (mode != null && kPlannerModes.any((m) => m.id == mode)) {
+        _selectedTransportMode = mode;
+        _transportModeTouched = true;
+        filled.add('transport_mode');
+      }
+      if (it.limitBy == 'places' && it.maxPlaces != null) {
+        _limitBy = 'places';
+        _maxPlaces = it.maxPlaces!.clamp(2, 8);
+        filled.add('limit');
+      } else if (it.budget != null) {
+        _limitBy = 'budget';
+        _budgetMxn = it.budget!;
+        _budgetController.text = it.budget!.toStringAsFixed(0);
+        _budgetTouched = true;
+        filled.add('limit');
+      }
+      if (it.budgetStrategy == 'ahorro') _budgetStrategy = 'ahorro';
+      if (it.travelDate != null) {
+        _selectedTravelDate = it.travelDate!;
+        filled.add('travel_date');
+      }
+      final st = _parseHm(it.startTime);
+      if (st != null) {
+        _startTime = st;
+        _endTime = _parseHm(it.endTime) ?? _addMinutes(st, 6 * 60);
+        filled.add('schedule');
+      }
+      if (it.companions == 'amigos' || it.companions == 'solo') {
+        _companions = it.companions!;
+        filled.add('companions');
+      }
+      if (it.roundTrip == true) {
+        _selectedTopology = 'anillo';
+      } else if (it.destination != null) {
+        _selectedTopology = 'radio';
+        _openEnds = it.origin != null ? 'ambos' : 'fin';
+      } else if (it.roundTrip == false) {
+        _selectedTopology = 'radio';
+        _openEnds = 'inicio';
+      }
+      _requiredPlaces
+        ..clear()
+        ..addAll(it.places);
+      _dismissedPlaceIds.clear();
+      _placesNotFound = it.placesNotFound;
+    });
+    final origin = await _resolveEndpoint(it.origin, _originSearchController);
+    final dest = await _resolveEndpoint(it.destination, _destinationSearchController);
+    if (!mounted) return;
+    setState(() {
+      if (origin != null) {
+        _selectedOriginName = origin.name;
+        _selectedOriginCoords = {'lat': origin.lat, 'lng': origin.lng};
+        _originSearchController.text = origin.name;
+        filled.add('origin');
+      }
+      if (dest != null) {
+        _destinationName = dest.name;
+        _destinationCoords = {'lat': dest.lat, 'lng': dest.lng};
+        _destinationSearchController.text = dest.name;
+        filled.add('destination');
+      }
+      _prefilled = filled;
+      _intent = it;
+    });
+  }
+
+  /// Inicio o final de la descripción: del catálogo trae coordenadas; si no, se busca con Google
+  /// Places y se toma la primera sugerencia. Si no se encuentra, el texto queda en el buscador.
+  Future<ResolvedPlace?> _resolveEndpoint(IntentEndpoint? e, TextEditingController controller) async {
+    if (e == null) return null;
+    if (e.resolved) return ResolvedPlace(e.name ?? 'Punto elegido', e.lat!, e.lng!);
+    final q = (e.query ?? '').trim();
+    if (q.isEmpty) return null;
+    try {
+      final found = await PlaceSearch.suggest(q);
+      if (found.isNotEmpty) {
+        final place = await PlaceSearch.resolve(found.first);
+        if (place != null) return ResolvedPlace(found.first.title, place.lat, place.lng);
+      }
+    } catch (_) {}
+    controller.text = q;
+    return null;
+  }
+
+  /// Lo que la descripción no mencionó y hay que preguntar en «Completa tu plan».
+  Set<String> _computeAskFields(TripIntent it) {
+    return {
+      if (it.roundTrip == null && it.destination == null) 'shape',
+      if ((_fixesOrigin && _selectedOriginCoords == null) || (_fixesDestination && _destinationCoords == null)) 'endpoints',
+      if (!_prefilled.contains('transport_mode')) 'transport_mode',
+      if (!_prefilled.contains('limit')) 'limit',
+      if (!_prefilled.contains('travel_date')) 'travel_date',
+      if (!_prefilled.contains('schedule')) 'schedule',
+      if (_companions == 'amigos' && _invitedIds.isEmpty) 'friends',
+    };
+  }
+
+  bool get _completeReady =>
+      !(_fixesOrigin && _selectedOriginCoords == null) &&
+      !(_fixesDestination && _destinationCoords == null) &&
+      !(_companions == 'amigos' && _invitedIds.isEmpty);
+
+  /// «Completa tu plan»: un solo paso con lo que faltó en la descripción, y a calcular.
+  Widget _buildCompleteStep(bool isMobile) {
+    Widget label(String text) => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Text(text, style: OhtliUi.eyebrow(OhtliColors.subtleText)),
+        );
+    // «Ver todo el detalle» muestra en esta misma vista todo lo que se tomó de la descripción
+    final ask = _showAllDetail
+        ? {..._askFields, 'shape', 'endpoints', 'transport_mode', 'limit', 'travel_date', 'schedule'}
+        : _askFields;
+    final sections = <Widget>[
+      if (ask.contains('shape')) _buildRouteShapeSection(),
+      if (ask.contains('shape') || ask.contains('endpoints')) _buildEndpointsSection(isMobile),
+      if (ask.contains('transport_mode')) _buildTransportSection(),
+      if (ask.contains('limit')) _buildLimitSection(),
+      if (ask.contains('travel_date')) Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        label('FECHA DEL VIAJE'),
+        _buildTravelDateSurface(),
+      ]),
+      if (ask.contains('schedule')) Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        label('HORARIO'),
+        _buildScheduleSurface(),
+      ]),
+      if (ask.contains('friends')) Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        label('¿A QUIÉN INVITAS?'),
+        _buildFriendPicker(),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            onPressed: () => setState(() {
+              _companions = 'solo';
+              _invitedIds.clear();
+              _askFields = {..._askFields}..remove('friends');
+            }),
+            child: Text('Mejor voy solo',
+                style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
+          ),
+        ),
+        if (_isAiGroup) ...[
+          const SizedBox(height: 12),
+          label('PLAZOS DEL GRUPO'),
+          _buildGroupDeadlines(),
+        ],
+      ]),
+      if (_showAllDetail && (_requiredPlaces.isNotEmpty || _placesNotFound.isNotEmpty))
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          label('LUGARES QUE SÍ O SÍ QUIERES VISITAR'),
+          _buildRequiredPlacesSurface(),
+        ]),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(child: Text('Solo nos falta un paso más', style: OhtliUi.title(size: isMobile ? 24 : 30))),
+            TextButton(
+              onPressed: () => setState(() => _showAllDetail = !_showAllDetail),
+              style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText, padding: const EdgeInsets.symmetric(horizontal: 8)),
+              child: Text(_showAllDetail ? 'Ocultar detalle' : 'Ver todo el detalle',
+                  style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, decoration: TextDecoration.underline)),
+            ),
+          ],
+        ),
+        for (final w in sections) ...[const SizedBox(height: 28), w],
+        const SizedBox(height: 32),
+        Align(
+          alignment: Alignment.centerRight,
+          child: OhtliPrimaryButton(
+              label: _isAiGroup ? 'Invitar y esperar respuestas' : 'Calcular opciones de viaje',
+              icon: _isAiGroup ? Icons.groups_rounded : Icons.auto_awesome_rounded,
+              highlight: true,
+              loading: _isAiGroup && _isSavingTrip,
+              onPressed: !_completeReady
+                  ? null
+                  : (_isAiGroup ? (_isSavingTrip || !_groupDeadlinesFit ? null : _createAiGroup) : _launchBlackboardJob),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Resumen arriba del formulario: qué se llenó con la descripción y qué falta revisar.
+  Widget _buildIntentSummary({bool showMissing = true}) {
+    final it = _intent!;
+    final missing = <String>{
+      for (final m in it.missing)
+        if (!_prefilled.contains(m) && _missingLabels.containsKey(m)) _missingLabels[m]!,
+      if (_fixesOrigin && _selectedOriginCoords == null) _missingLabels['origin']!,
+    }.toList();
+    final got = <String>[
+      if (_prefilled.contains('origin')) 'Inicio: $_selectedOriginName',
+      if (_prefilled.contains('destination')) 'Final: $_destinationName',
+      if (_prefilled.contains('transport_mode'))
+        kPlannerModes.firstWhere((m) => m.id == _selectedTransportMode).label,
+      if (_prefilled.contains('limit'))
+        _limitBy == 'places' ? '$_maxPlaces lugares' : '\$${_budgetMxn.toStringAsFixed(0)} por persona',
+      if (_prefilled.contains('travel_date')) _shortDate(_selectedTravelDate),
+      if (_scheduleSet) '${_fmtTime(_startTime!)} a ${_fmtTime(_endTime!)}',
+      for (final p in _requiredPlaces) p.name,
+    ];
+    return OhtliSurface(
+      radius: 20,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Icon(Icons.auto_awesome_rounded, size: 16, color: OhtliColors.accentText),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(got.isEmpty ? 'Usamos tu descripción como estilo del día' : 'Lo llenamos con tu descripción',
+                  style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
+            ),
+            TextButton(
+              onPressed: () => setState(() => _currentStep = PlannerStep.describe),
+              child: Text('Editar', style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: OhtliColors.accentText)),
+            ),
+          ]),
+          if (got.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final g in got)
+                Chip(
+                  avatar: Icon(Icons.check_rounded, size: 15, color: OhtliColors.accentText),
+                  label: Text(g),
+                  labelStyle: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.accentText),
+                  backgroundColor: OhtliColors.stormyTeal.withValues(alpha: 0.10),
+                  side: BorderSide.none,
+                  shape: const StadiumBorder(),
+                  visualDensity: VisualDensity.compact,
+                ),
+            ]),
+          ],
+          if (showMissing && missing.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text('Revisa y completa: ${missing.join(' · ')}', style: OhtliUi.body(size: 12.5)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  String _shortDate(DateTime d) {
+    const days = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+    const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    return '${days[d.weekday - 1]} ${d.day} ${months[d.month - 1]}';
+  }
+
+  // ---------- Horario de la jornada ----------
+  bool get _scheduleSet => _startTime != null && _endTime != null;
+
+  String _fmtTime(TimeOfDay t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+  TimeOfDay? _parseHm(String? v) {
+    final m = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch((v ?? '').trim());
+    if (m == null) return null;
+    final h = int.parse(m.group(1)!), mi = int.parse(m.group(2)!);
+    if (h > 23 || mi > 59) return null;
+    return TimeOfDay(hour: h, minute: mi);
+  }
+
+  TimeOfDay _addMinutes(TimeOfDay t, int minutes) {
+    final total = (t.hour * 60 + t.minute + minutes).clamp(0, 23 * 60 + 59);
+    return TimeOfDay(hour: total ~/ 60, minute: total % 60);
+  }
+
+  static const List<(String, TimeOfDay, TimeOfDay)> _schedulePresets = [
+    ('Mañana · 9 a 14', TimeOfDay(hour: 9, minute: 0), TimeOfDay(hour: 14, minute: 0)),
+    ('Tarde · 14 a 20', TimeOfDay(hour: 14, minute: 0), TimeOfDay(hour: 20, minute: 0)),
+    ('Noche · 18 a 23', TimeOfDay(hour: 18, minute: 0), TimeOfDay(hour: 23, minute: 0)),
+    ('Todo el día · 9:30 a 19', TimeOfDay(hour: 9, minute: 30), TimeOfDay(hour: 19, minute: 0)),
+  ];
+
+  bool _isPreset(TimeOfDay a, TimeOfDay b) => _scheduleSet && _startTime == a && _endTime == b;
+
+  Future<void> _pickTime({required bool start}) async {
+    final initial = (start ? _startTime : _endTime) ??
+        (start ? const TimeOfDay(hour: 10, minute: 0) : _addMinutes(_startTime ?? const TimeOfDay(hour: 10, minute: 0), 6 * 60));
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: initial,
+      helpText: start ? '¿A qué hora empiezas?' : '¿A qué hora terminas?',
+    );
+    if (picked == null || !mounted) return;
+    final s = start ? picked : (_startTime ?? const TimeOfDay(hour: 10, minute: 0));
+    var e = start ? (_endTime ?? _addMinutes(picked, 6 * 60)) : picked;
+    if (e.hour * 60 + e.minute <= s.hour * 60 + s.minute) {
+      if (!start) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('La hora de fin debe ser después de la de inicio.', style: GoogleFonts.inter()),
+          backgroundColor: OhtliColors.warning,
+        ));
+        return;
+      }
+      e = _addMinutes(s, 6 * 60);
+    }
+    setState(() {
+      _startTime = s;
+      _endTime = e;
+    });
+  }
+
+  Widget _buildScheduleSurface() {
+    final custom = _scheduleSet && !_schedulePresets.any((p) => _isPreset(p.$2, p.$3));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OhtliChoiceChip(
+              label: 'Lo decide el plan',
+              icon: Icons.schedule_rounded,
+              selected: !_scheduleSet,
+              onTap: () => setState(() {
+                _startTime = null;
+                _endTime = null;
+              }),
+            ),
+            for (final p in _schedulePresets)
+              OhtliChoiceChip(
+                label: p.$1,
+                selected: _isPreset(p.$2, p.$3),
+                onTap: () => setState(() {
+                  _startTime = p.$2;
+                  _endTime = p.$3;
+                }),
+              ),
+            OhtliChoiceChip(
+              label: custom ? '${_fmtTime(_startTime!)} a ${_fmtTime(_endTime!)}' : 'Otro horario',
+              icon: Icons.edit_calendar_rounded,
+              selected: custom,
+              onTap: () => _pickTime(start: true),
+            ),
+          ],
+        ),
+        if (_scheduleSet) ...[
+          const SizedBox(height: 8),
+          Row(children: [
+            TextButton.icon(
+              onPressed: () => _pickTime(start: true),
+              icon: const Icon(Icons.login_rounded, size: 16),
+              label: Text('Inicio ${_fmtTime(_startTime!)}'),
+              style: TextButton.styleFrom(foregroundColor: OhtliColors.accentText),
+            ),
+            TextButton.icon(
+              onPressed: () => _pickTime(start: false),
+              icon: const Icon(Icons.logout_rounded, size: 16),
+              label: Text('Fin ${_fmtTime(_endTime!)}'),
+              style: TextButton.styleFrom(foregroundColor: OhtliColors.accentText),
+            ),
+          ]),
+        ],
+        const SizedBox(height: 6),
+        _plannerNote(Icons.info_outline_rounded,
+            'Las paradas se acomodan al horario de cada lugar ese día. Sin horario, lo tomamos de tu descripción («en la tarde») o del tipo de ruta.'),
+      ],
+    );
+  }
+
+  // ---------- Lugares obligatorios ----------
+  Widget _buildRequiredPlacesSurface() {
+    return OhtliSurface(
+      radius: 22,
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (_requiredPlaces.isNotEmpty)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final p in _requiredPlaces)
+                  InputChip(
+                    avatar: Icon(Icons.place_rounded, size: 16, color: OhtliColors.accentText),
+                    label: Text(p.name),
+                    labelStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: OhtliColors.accentText),
+                    backgroundColor: OhtliColors.stormyTeal.withValues(alpha: 0.12),
+                    side: BorderSide(color: OhtliColors.stormyTeal.withValues(alpha: 0.35)),
+                    shape: const StadiumBorder(),
+                    deleteIcon: const Icon(Icons.close_rounded, size: 15),
+                    deleteIconColor: OhtliColors.accentText,
+                    deleteButtonTooltipMessage: 'Quitar ${p.name}',
+                    onDeleted: () => setState(() {
+                      _requiredPlaces.remove(p);
+                      _dismissedPlaceIds.add(p.poiId);
+                    }),
+                  ),
+              ],
+            ),
+          if (_requiredPlaces.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _plannerNote(Icons.verified_outlined,
+                'Van en las tres opciones. Si ese día cierra o no cabe en tu presupuesto, te lo decimos.'),
+          ],
+          for (final m in _placesNotFound) ...[
+            const SizedBox(height: 8),
+            _plannerNote(Icons.search_off_rounded,
+                'No encontramos «$m» en nuestro catálogo; lo tomamos como idea para tu día.'),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Al llegar las rutas: avisa si un lugar pedido no entró y por qué.
+  void _showRequiredPlacesNotice(Map<String, dynamic> res) {
+    final notes = <String>[];
+    for (final r in (res['required_places'] as List?) ?? const []) {
+      if (r is! Map) continue;
+      final name = (r['name'] ?? r['mention'] ?? 'Un lugar que pediste').toString();
+      if (r['status'] == 'over_budget') {
+        final price = (r['price_mxn'] as num?)?.toStringAsFixed(0);
+        notes.add(price != null
+            ? '$name cuesta \$$price y no cabe en tu presupuesto.'
+            : '$name no cabe en tu presupuesto.');
+      } else if (r['status'] == 'not_found') {
+        notes.add('$name ya no está disponible en el catálogo.');
+      }
+    }
+    final missingIn = <String, Set<String>>{};
+    for (final o in _generatedOptions) {
+      for (final r in (o['required_places'] as List?) ?? const []) {
+        if (r is Map && r['included'] == false) {
+          missingIn.putIfAbsent((r['name'] ?? '').toString(), () => {}).add((r['reason'] ?? 'no_fit').toString());
+        }
+      }
+    }
+    missingIn.forEach((name, reasons) {
+      notes.add(reasons.contains('closed')
+          ? '$name no abre en el horario de ese día; cambia la fecha o el horario para incluirlo.'
+          : '$name no cupo en alguna opción por tiempo o presupuesto.');
+    });
+    if (notes.isEmpty || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(notes.join('\n'), style: GoogleFonts.inter()),
+      backgroundColor: OhtliColors.warning,
+      duration: const Duration(seconds: 9),
+      action: SnackBarAction(label: 'Entendido', textColor: Colors.white, onPressed: () {}),
+    ));
+  }
+
+  /// Medio de traslado (paso de inicio y «Completa tu plan»).
+  Widget _buildTransportSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('¿CÓMO TE MUEVES?', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final m in kPlannerModes)
+              OhtliChoiceChip(
+                label: m.label,
+                icon: m.icon,
+                selected: _selectedTransportMode == m.id,
+                onTap: () => setState(() {
+                  _selectedTransportMode = m.id;
+                  _transportModeTouched = true;
+                }),
+              ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Text(_transportModeHint(_selectedTransportMode), style: OhtliUi.body(size: 12.5)),
+      ],
+    );
+  }
+
+  /// Qué limita el plan: presupuesto o número de lugares (preferencias y «Completa tu plan»).
+  Widget _buildLimitSection() {
+    Widget label(String text) => Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Text(text, style: OhtliUi.eyebrow(OhtliColors.subtleText)),
+        );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        label('¿QUÉ LIMITA TU PLAN?'),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OhtliChoiceChip(
+              label: 'Presupuesto',
+              icon: Icons.payments_outlined,
+              selected: _limitBy == 'budget',
+              onTap: () => setState(() => _limitBy = 'budget'),
+            ),
+            OhtliChoiceChip(
+              label: 'Número de lugares',
+              icon: Icons.place_outlined,
+              selected: _limitBy == 'places',
+              onTap: () => setState(() => _limitBy = 'places'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (_limitBy == 'budget') ...[
+          label('PRESUPUESTO POR PERSONA'),
+        OhtliSurface(
+          radius: 22,
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('¿Cuánto quieres gastar?',
+                            style: GoogleFonts.outfit(fontSize: 16, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
+                        const SizedBox(height: 2),
+                        Text('Escribe el monto o usa la barra', style: OhtliUi.body(size: 12.5)),
+                      ],
+                    ),
+                  ),
+                  // Monto libre: cualquier cantidad, sincronizada con la barra
+                  Container(
+                    width: 150,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: OhtliColors.innerCardBg,
+                      borderRadius: BorderRadius.circular(30),
+                      border: Border.all(color: OhtliColors.cardBorder),
+                    ),
+                    child: Row(
+                      children: [
+                        Text('\$', style: GoogleFonts.outfit(fontSize: 20, fontWeight: FontWeight.w800, color: OhtliColors.accentText)),
+                        const SizedBox(width: 2),
+                        Expanded(
+                          child: TextField(
+                            controller: _budgetController,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
+                            cursorColor: OhtliColors.stormyTeal,
+                            style: GoogleFonts.outfit(fontSize: 20, fontWeight: FontWeight.w800, color: OhtliColors.accentText),
+                            decoration: const InputDecoration(border: InputBorder.none, isDense: true, contentPadding: EdgeInsets.symmetric(vertical: 12)),
+                            onChanged: (v) {
+                              final value = double.tryParse(v);
+                              if (value != null && value > 0) {
+                                setState(() {
+                                  _budgetMxn = value;
+                                  _budgetTouched = true;
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                        Text('MXN', style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w700, color: OhtliColors.subtleText)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  activeTrackColor: OhtliColors.stormyTeal,
+                  inactiveTrackColor: OhtliColors.stormyTeal.withValues(alpha: 0.15),
+                  thumbColor: OhtliColors.stormyTeal,
+                  overlayColor: OhtliColors.stormyTeal.withValues(alpha: 0.12),
+                  trackHeight: 5,
+                ),
+                child: Slider(
+                  value: _budgetMxn.clamp(150.0, 2000.0),
+                  min: 150.0,
+                  max: 2000.0,
+                  divisions: 37,
+                  onChanged: (val) => setState(() {
+                    _budgetMxn = val;
+                    _budgetTouched = true;
+                    _budgetController.text = val.toStringAsFixed(0);
+                  }),
+                ),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Casual · \$150', style: OhtliUi.body(size: 12)),
+                  Text('Serio · \$2,000', style: OhtliUi.body(size: 12)),
+                ],
+              ),
+              const SizedBox(height: 10),
+              // Modo ahorro: desmarcado, el plan aprovecha entre 80 % y 100 % del presupuesto.
+              Semantics(
+                checked: _budgetStrategy == 'ahorro',
+                label: 'Modo ahorro',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => setState(() => _budgetStrategy = _budgetStrategy == 'ahorro' ? 'presupuesto' : 'ahorro'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: Checkbox(
+                            value: _budgetStrategy == 'ahorro',
+                            onChanged: (v) => setState(() => _budgetStrategy = (v ?? false) ? 'ahorro' : 'presupuesto'),
+                            activeColor: OhtliColors.stormyTeal,
+                            side: BorderSide(color: OhtliColors.onyx.withValues(alpha: 0.45), width: 1.4),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Modo ahorro',
+                                  style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
+                              const SizedBox(height: 2),
+                              Text(
+                                _budgetStrategy == 'ahorro'
+                                    ? 'Priorizamos lugares gratuitos y económicos sin sacrificar lo que más te interesa.'
+                                    : 'Sin marcar, el plan aprovecha entre el 80 % y el 100 % de tu presupuesto, si es posible.',
+                                style: OhtliUi.body(size: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        ] else
+          _buildPlacesLimitSurface(),
+        const SizedBox(height: 10),
+        _plannerNote(Icons.traffic_outlined, 'Los tiempos de traslado son aproximados; el tráfico puede alargarlos.'),
       ],
     );
   }
@@ -2266,6 +3355,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildModeBanner(),
+        if (!_manualMode && _intent != null) ...[
+          const SizedBox(height: 16),
+          _buildIntentSummary(),
+        ],
         const SizedBox(height: 20),
         Text('¿Desde dónde inicia tu recorrido?', style: OhtliUi.title(size: isMobile ? 24 : 30)),
         const SizedBox(height: 6),
@@ -2279,26 +3372,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         const SizedBox(height: 28),
 
         // Medio de traslado entre paradas
-        Text('¿CÓMO TE MUEVES?', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final m in kPlannerModes)
-              OhtliChoiceChip(
-                label: m.label,
-                icon: m.icon,
-                selected: _selectedTransportMode == m.id,
-                onTap: () => setState(() {
-                  _selectedTransportMode = m.id;
-                  _transportModeTouched = true;
-                }),
-              ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Text(_transportModeHint(_selectedTransportMode), style: OhtliUi.body(size: 12.5)),
+        _buildTransportSection(),
 
         const SizedBox(height: 36),
 
@@ -2810,6 +3884,14 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         // Fecha del viaje
         label('FECHA DEL VIAJE'),
         _buildTravelDateSurface(),
+        const SizedBox(height: 28),
+        label('HORARIO'),
+        _buildScheduleSurface(),
+        if (_requiredPlaces.isNotEmpty || _placesNotFound.isNotEmpty) ...[
+          const SizedBox(height: 28),
+          label('LUGARES QUE SÍ O SÍ QUIERES VISITAR'),
+          _buildRequiredPlacesSurface(),
+        ],
         if (_isAiGroup) ...[
           const SizedBox(height: 18),
           label('PLAZOS DEL GRUPO'),
@@ -2818,166 +3900,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         const SizedBox(height: 28),
 
         // Qué limita el plan: presupuesto o número de lugares
-        label('¿QUÉ LIMITA TU PLAN?'),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            OhtliChoiceChip(
-              label: 'Presupuesto',
-              icon: Icons.payments_outlined,
-              selected: _limitBy == 'budget',
-              onTap: () => setState(() => _limitBy = 'budget'),
-            ),
-            OhtliChoiceChip(
-              label: 'Número de lugares',
-              icon: Icons.place_outlined,
-              selected: _limitBy == 'places',
-              onTap: () => setState(() => _limitBy = 'places'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        if (_limitBy == 'budget') ...[
-          label('PRESUPUESTO POR PERSONA'),
-        OhtliSurface(
-          radius: 22,
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('¿Cuánto quieres gastar?',
-                            style: GoogleFonts.outfit(fontSize: 16, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
-                        const SizedBox(height: 2),
-                        Text('Escribe el monto o usa la barra', style: OhtliUi.body(size: 12.5)),
-                      ],
-                    ),
-                  ),
-                  // Monto libre: cualquier cantidad, sincronizada con la barra
-                  Container(
-                    width: 150,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: OhtliColors.innerCardBg,
-                      borderRadius: BorderRadius.circular(30),
-                      border: Border.all(color: OhtliColors.cardBorder),
-                    ),
-                    child: Row(
-                      children: [
-                        Text('\$', style: GoogleFonts.outfit(fontSize: 20, fontWeight: FontWeight.w800, color: OhtliColors.accentText)),
-                        const SizedBox(width: 2),
-                        Expanded(
-                          child: TextField(
-                            controller: _budgetController,
-                            keyboardType: TextInputType.number,
-                            inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(6)],
-                            cursorColor: OhtliColors.stormyTeal,
-                            style: GoogleFonts.outfit(fontSize: 20, fontWeight: FontWeight.w800, color: OhtliColors.accentText),
-                            decoration: const InputDecoration(border: InputBorder.none, isDense: true, contentPadding: EdgeInsets.symmetric(vertical: 12)),
-                            onChanged: (v) {
-                              final value = double.tryParse(v);
-                              if (value != null && value > 0) {
-                                setState(() {
-                                  _budgetMxn = value;
-                                  _budgetTouched = true;
-                                });
-                              }
-                            },
-                          ),
-                        ),
-                        Text('MXN', style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w700, color: OhtliColors.subtleText)),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  activeTrackColor: OhtliColors.stormyTeal,
-                  inactiveTrackColor: OhtliColors.stormyTeal.withValues(alpha: 0.15),
-                  thumbColor: OhtliColors.stormyTeal,
-                  overlayColor: OhtliColors.stormyTeal.withValues(alpha: 0.12),
-                  trackHeight: 5,
-                ),
-                child: Slider(
-                  value: _budgetMxn.clamp(150.0, 2000.0),
-                  min: 150.0,
-                  max: 2000.0,
-                  divisions: 37,
-                  onChanged: (val) => setState(() {
-                    _budgetMxn = val;
-                    _budgetTouched = true;
-                    _budgetController.text = val.toStringAsFixed(0);
-                  }),
-                ),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Casual · \$150', style: OhtliUi.body(size: 12)),
-                  Text('Serio · \$2,000', style: OhtliUi.body(size: 12)),
-                ],
-              ),
-              const SizedBox(height: 10),
-              // Modo ahorro: desmarcado, el plan aprovecha entre 80 % y 100 % del presupuesto.
-              Semantics(
-                checked: _budgetStrategy == 'ahorro',
-                label: 'Modo ahorro',
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => setState(() => _budgetStrategy = _budgetStrategy == 'ahorro' ? 'presupuesto' : 'ahorro'),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: Checkbox(
-                            value: _budgetStrategy == 'ahorro',
-                            onChanged: (v) => setState(() => _budgetStrategy = (v ?? false) ? 'ahorro' : 'presupuesto'),
-                            activeColor: OhtliColors.stormyTeal,
-                            side: BorderSide(color: OhtliColors.onyx.withValues(alpha: 0.45), width: 1.4),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Modo ahorro',
-                                  style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
-                              const SizedBox(height: 2),
-                              Text(
-                                _budgetStrategy == 'ahorro'
-                                    ? 'Priorizamos lugares gratuitos y económicos sin sacrificar lo que más te interesa.'
-                                    : 'Sin marcar, el plan aprovecha entre el 80 % y el 100 % de tu presupuesto, si es posible.',
-                                style: OhtliUi.body(size: 12),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        ] else
-          _buildPlacesLimitSurface(),
-        const SizedBox(height: 10),
-        _plannerNote(Icons.traffic_outlined, 'Los tiempos de traslado son aproximados; el tráfico puede alargarlos.'),
+        _buildLimitSection(),
         const SizedBox(height: 28),
 
         // Estilo del día: el texto manda; las etiquetas se suman solas al detectarse o al elegirse
@@ -3242,7 +4165,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         'companions': _companions,
         if (_companions == 'amigos') 'group_size': _invitedIds.length + 1,
         'tags': _activeTags,
-        'current_text': _customMoodController.text.trim(),
+        'current_text': _customMoodController.plainText.trim(),
         'previous_ideas': _givenIdeas.length > 6 ? _givenIdeas.sublist(_givenIdeas.length - 6) : _givenIdeas,
       };
 
@@ -3254,8 +4177,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     if (!mounted) return;
     setState(() {
       _ideaLoading = false;
-      _customMoodController.text = idea ?? _fallbackIdea();
-      _givenIdeas.add(_customMoodController.text);
+      _customMoodController.setPlain(idea ?? _fallbackIdea());
+      _givenIdeas.add(_customMoodController.plainText);
       _dismissedTags.clear();
     });
   }

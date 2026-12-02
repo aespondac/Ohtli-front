@@ -47,6 +47,13 @@ class ItineraryBlackboardService {
     // Plan sorpresa para un mejor amigo mutuo: el motor promedia sus gustos con los tuyos
     // (solo si de verdad son mejores amigos mutuos).
     String? surpriseTargetId,
+    // Horario de la jornada ("HH:MM"); sin él, el motor usa el momento del día de la intención.
+    String? startTime,
+    String? endTime,
+    // Lugares que la persona pidió por nombre (paradas obligatorias en las tres alternativas) y
+    // los que quitó: el motor también busca nombres en mood_text y no repone los quitados.
+    List<String>? requiredPoiIds,
+    List<String>? dismissedPoiIds,
   }) async {
     final jobId = 'job_${const Uuid().v4()}';
     final nowUtc = DateTime.now().toUtc();
@@ -100,6 +107,10 @@ class ItineraryBlackboardService {
       'limit_by': ?limitBy,
       'max_places': ?maxPlaces,
       'surprise_target_id': ?surpriseTargetId,
+      'start_time': ?startTime,
+      'end_time': ?endTime,
+      'required_poi_ids': ?requiredPoiIds,
+      'dismissed_poi_ids': ?dismissedPoiIds,
       'created_at': nowUtc.toIso8601String(),
     };
 
