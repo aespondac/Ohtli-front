@@ -63,7 +63,19 @@ class TripMiniMap extends StatelessWidget {
   final Map<String, dynamic>? startPoint;
   final Map<String, dynamic>? endPoint;
 
-  const TripMiniMap({super.key, required this.stops, this.isDark = false, this.segments, this.startPoint, this.endPoint});
+  /// Trazo de los tramos que no unen dos paradas ([lat, lng]): la salida desde el punto de
+  /// partida y el regreso.
+  final List<List<List<double>>> outerPaths;
+
+  const TripMiniMap({
+    super.key,
+    required this.stops,
+    this.isDark = false,
+    this.segments,
+    this.startPoint,
+    this.endPoint,
+    this.outerPaths = const [],
+  });
 
   /// Pines del inicio y el fin: (tipo, lat, lng).
   List<(EndpointKind, double, double)> get _endpoints {
@@ -190,6 +202,10 @@ class TripMiniMap extends StatelessWidget {
         for (final seg in segments ?? const <MiniMapSegment>[])
           seg.path == null || seg.path!.length < 2 ? null : [for (final pt in seg.path!) toView(_world(pt[0], pt[1], zoom))],
       ];
+      final outer = [
+        for (final path in outerPaths)
+          if (path.length >= 2) [for (final pt in path) toView(_world(pt[0], pt[1], zoom))],
+      ];
 
       return ClipRect(
         child: Stack(
@@ -201,7 +217,9 @@ class TripMiniMap extends StatelessWidget {
               child: ColoredBox(color: (isDark ? Colors.black : Colors.white).withValues(alpha: isDark ? 0.18 : 0.22)),
             ),
             Positioned.fill(
-              child: CustomPaint(painter: _RoutePainter(points: points, stops: stops, isDark: isDark, segments: segments, paths: paths)),
+              child: CustomPaint(
+                painter: _RoutePainter(points: points, stops: stops, isDark: isDark, segments: segments, paths: paths, outer: outer),
+              ),
             ),
             for (final e in ends)
               Builder(builder: (_) {
@@ -243,7 +261,10 @@ class _RoutePainter extends CustomPainter {
   /// Trazo proyectado de cada tramo de [segments] (null = línea recta).
   final List<List<Offset>?> paths;
 
-  _RoutePainter({required this.points, required this.stops, required this.isDark, this.segments, this.paths = const []});
+  /// Salida y regreso, ya proyectados.
+  final List<List<Offset>> outer;
+
+  _RoutePainter({required this.points, required this.stops, required this.isDark, this.segments, this.paths = const [], this.outer = const []});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -258,16 +279,7 @@ class _RoutePainter extends CustomPainter {
     final tramos = segments ??
         [for (int i = 0; i + 1 < points.length; i++) MiniMapSegment(i, i + 1)];
     const dash = 7.0, gap = 5.0;
-    for (final (j, seg) in tramos.indexed) {
-      if (seg.from < 0 || seg.to < 0 || seg.from >= points.length || seg.to >= points.length) continue;
-      final line = Paint()
-        ..color = seg.color ?? teal
-        ..strokeWidth = 3
-        ..strokeCap = StrokeCap.round
-        ..style = PaintingStyle.stroke;
-      // Por calles si el tramo tiene trazo; si no, recto entre las dos paradas. Los guiones
-      // siguen de un pedazo al otro para que la línea punteada se vea pareja.
-      final pts = (j < paths.length ? paths[j] : null) ?? [points[seg.from], points[seg.to]];
+    void dashed(List<Offset> pts, Paint line) {
       double phase = 0;
       for (int i = 0; i + 1 < pts.length; i++) {
         final a = pts[i];
@@ -289,6 +301,28 @@ class _RoutePainter extends CustomPainter {
           phase = (phase + step) % (dash + gap);
         }
       }
+    }
+
+    // La salida y el regreso, con el mismo trazo.
+    for (final pts in outer) {
+      dashed(
+          pts,
+          Paint()
+            ..color = teal
+            ..strokeWidth = 3
+            ..strokeCap = StrokeCap.round
+            ..style = PaintingStyle.stroke);
+    }
+    for (final (j, seg) in tramos.indexed) {
+      if (seg.from < 0 || seg.to < 0 || seg.from >= points.length || seg.to >= points.length) continue;
+      final line = Paint()
+        ..color = seg.color ?? teal
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke;
+      // Por calles si el tramo tiene trazo; si no, recto entre las dos paradas. Los guiones
+      // siguen de un pedazo al otro para que la línea punteada se vea pareja.
+      dashed((j < paths.length ? paths[j] : null) ?? [points[seg.from], points[seg.to]], line);
     }
 
     for (int i = 0; i < points.length; i++) {
@@ -324,5 +358,10 @@ class _RoutePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RoutePainter old) =>
-      old.points != points || old.isDark != isDark || old.stops != stops || old.segments != segments || old.paths != paths;
+      old.points != points ||
+      old.isDark != isDark ||
+      old.stops != stops ||
+      old.segments != segments ||
+      old.paths != paths ||
+      old.outer != outer;
 }

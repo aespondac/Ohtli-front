@@ -297,6 +297,20 @@ List<List<double>>? pathBetween(List<TripSection> sections, String fromId, Strin
   return null;
 }
 
+/// El trazo de los tramos que no unen dos paradas: la salida desde el punto de partida (antes
+/// de la primera parada) y el regreso o la llegada (después de la última).
+List<List<List<double>>> outerLegPaths(List<TripSection> sections) {
+  final firstPlace = sections.indexWhere((s) => s is PlaceSection);
+  final lastPlace = sections.lastIndexWhere((s) => s is PlaceSection);
+  return [
+    for (int i = 0; i < sections.length; i++)
+      if (sections[i] is TransferSection &&
+          (sections[i] as TransferSection).path != null &&
+          (firstPlace < 0 || i < firstPlace || i > lastPlace))
+        decodePath((sections[i] as TransferSection).path!),
+  ];
+}
+
 /// El recorrido completo sin ramas, de la salida a la llegada: el trazo guardado de cada tramo
 /// o una línea recta donde no lo hay. Null si ningún tramo tiene trazo (se dibuja como antes).
 List<List<double>>? fullRoute(List<TripSection> sections) {

@@ -129,6 +129,28 @@ void main() {
       expect(staleLegs(routed, start: ends.start, end: ends.end), isEmpty);
     });
 
+    test('el minimapa recibe aparte el trazo de la salida y del regreso', () {
+      final out = encodePath([
+        [19.43, -99.13],
+        [19.0, -98.0],
+      ]);
+      final back = encodePath([
+        [19.0, -97.0],
+        [19.43, -99.13],
+      ]);
+      final sections = <TripSection>[
+        TransferSection(id: 'salida', path: out),
+        p('A', 19.0, -98.0),
+        TransferSection(id: 'ab', path: encodePath([[19.0, -98.0], [19.0, -97.0]])),
+        p('B', 19.0, -97.0),
+        TransferSection(id: 'regreso', path: back),
+      ];
+      final outer = outerLegPaths(sections);
+      expect(outer, hasLength(2));
+      expect(outer.first.first[0], closeTo(19.43, 1e-5));
+      expect(outer.last.last[1], closeTo(-99.13, 1e-5));
+    });
+
     test('si el inicio es la primera parada, no hay salida que trazar', () {
       final sections = <TripSection>[p('A', 19.0, -98.0), TransferSection(id: 'ab'), p('B', 19.0, -97.0)];
       final ends = legEndpoints({'name': 'A', 'lat': 19.0, 'lng': -98.0}, null, sections);

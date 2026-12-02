@@ -5920,6 +5920,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
                   segments: segments,
                   startPoint: ends.start?.toPoint(),
                   endPoint: ends.end?.toPoint(),
+                  outerPaths: outerLegPaths(_sections),
                   stops: [
                     for (final p in withCoords)
                       MiniMapStop(
