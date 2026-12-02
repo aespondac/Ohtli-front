@@ -313,7 +313,11 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
   /// Caminata y líneas de la ruta en una tira: 🚶 → [L2] → [L1] → 🚶
   Widget _lineStrip(RouteOption r) {
     final items = <Widget>[];
+    String? lastMode;
     for (final s in r.steps) {
+      // Las vueltas seguidas a pie (o en auto, en bici) son un solo tramo en la tira.
+      if (!s.isTransit && s.mode == lastMode) continue;
+      lastMode = s.isTransit ? null : s.mode;
       if (items.isNotEmpty) items.add(Icon(Icons.chevron_right_rounded, size: 16, color: _sub));
       items.add(s.isTransit ? _linePill(s) : Icon(_modeIcon(s.mode), size: 17, color: _sub));
     }
