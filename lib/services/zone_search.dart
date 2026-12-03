@@ -77,7 +77,7 @@ class ZoneSearch {
             ? 'CP ${addr['postcode'] ?? it['name'] ?? q}'
             : (it['name'] ?? '').toString();
         if (name.isEmpty) continue;
-        final detail = kind == 'Alcaldía' ? 'Alcaldía de la CDMX' : [if (borough.isNotEmpty) borough, 'CDMX'].join(', ');
+        final detail = kind == 'Alcaldía' ? 'CDMX' : [if (borough.isNotEmpty) borough, 'CDMX'].join(', ');
         if (!seen.add('$kind|$name|$borough')) continue;
         out.add(ZoneResult(name, kind, detail, lat, lng, _radius(bb, lat, lng)));
       }
