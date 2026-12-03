@@ -6502,16 +6502,26 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                       maxLines: 1,
                       style: GoogleFonts.outfit(fontSize: 26, fontWeight: FontWeight.w800, color: OhtliColors.onyx, height: 1.05, letterSpacing: -0.5),
                     ),
-                    if (_activeJobId != null && !_isAiGroup)
-                      TextButton(
+                    if (_activeJobId != null && !_isAiGroup) ...[
+                      const SizedBox(height: 10),
+                      // Una salida clara pero secundaria: píldora con borde, no un enlace subrayado.
+                      OutlinedButton.icon(
                         key: const ValueKey('none_convinces'),
-                        style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 30),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: OhtliColors.onyx.withValues(alpha: 0.78),
+                          side: BorderSide(color: OhtliColors.onyx.withValues(alpha: 0.16)),
+                          backgroundColor: OhtliColors.onyx.withValues(alpha: 0.03),
+                          shape: const StadiumBorder(),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          minimumSize: const Size(0, 34),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
                         onPressed: _noneConvinces,
-                        child: Text('Ninguna me convence',
-                            style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.subtleText,
-                                decoration: TextDecoration.underline)),
+                        icon: const Icon(Icons.tune_rounded, size: 16),
+                        label: const Text('Ninguna me convence'),
                       ),
+                    ],
                   ],
                 ),
               ),

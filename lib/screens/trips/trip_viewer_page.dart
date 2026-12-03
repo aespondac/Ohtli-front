@@ -6235,17 +6235,110 @@ class _TripViewerPageState extends State<TripViewerPage> {
     final bool upcoming = item.unplanned;
     final Color tag = upcoming ? OhtliColors.accent : releaseTagColor(item.changeTag);
     final photos = [item.mainPhotoUrl, ...item.secondaryPhotoUrls].where((u) => u.isNotEmpty).toList();
-    Widget shot(String url, double ratio) => ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: AspectRatio(
-            aspectRatio: ratio,
-            child: Image(
-              image: _getImageProvider(url),
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => ColoredBox(color: isDark ? const Color(0xFF26343A) : OhtliColors.cantera.withValues(alpha: 0.4)),
+    // Las capturas van dentro de una ventana del navegador sobre un fondo con el color de la
+    // novedad; se recortan desde arriba (ahí está lo importante) y al tocarlas se ven completas.
+    Widget shot(String url, int index, double ratio, {bool compact = false}) => MouseRegion(
+          cursor: SystemMouseCursors.zoomIn,
+          child: GestureDetector(
+            onTap: () => _showImageLightbox(urls: photos, initialIndex: index, title: item.title.trim().isNotEmpty ? item.title.trim() : 'Novedad'),
+            child: Container(
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF26262B) : Colors.white,
+                borderRadius: BorderRadius.circular(compact ? 10 : 12),
+                border: Border.all(color: isDark ? Colors.white12 : Colors.black.withValues(alpha: 0.08)),
+                boxShadow: [
+                  BoxShadow(color: tag.withValues(alpha: isDark ? 0.25 : 0.22), blurRadius: 28, offset: const Offset(0, 12)),
+                  BoxShadow(color: Colors.black.withValues(alpha: 0.10), blurRadius: 6, offset: const Offset(0, 2)),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    height: compact ? 18 : 24,
+                    padding: EdgeInsets.symmetric(horizontal: compact ? 7 : 10),
+                    color: isDark ? const Color(0xFF2F2F35) : const Color(0xFFF1EFEA),
+                    child: Row(
+                      children: [
+                        for (final c in const [Color(0xFFFF6159), Color(0xFFFFBD2E), Color(0xFF28C941)]) ...[
+                          Container(width: compact ? 6 : 8, height: compact ? 6 : 8, decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+                          SizedBox(width: compact ? 4 : 5),
+                        ],
+                        if (!compact) ...[
+                          const Spacer(),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: isDark ? Colors.white10 : Colors.white,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text('ohtli.quest',
+                                style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w600, color: isDark ? Colors.white54 : OhtliColors.subtleText)),
+                          ),
+                          const Spacer(),
+                          const SizedBox(width: 39),
+                        ],
+                      ],
+                    ),
+                  ),
+                  // Cada captura conserva su proporción (son recortes de distinto tamaño); solo
+                  // las muy altas se cortan desde arriba.
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: compact ? 220 : 560),
+                    child: Image(
+                      image: _getImageProvider(url),
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      alignment: Alignment.topCenter,
+                      frameBuilder: (_, child, frame, sync) => frame == null && !sync
+                          ? AspectRatio(aspectRatio: ratio, child: ColoredBox(color: isDark ? const Color(0xFF1E1E22) : const Color(0xFFF6F4EF)))
+                          : child,
+                      errorBuilder: (_, __, ___) => AspectRatio(
+                          aspectRatio: ratio, child: ColoredBox(color: isDark ? const Color(0xFF26343A) : OhtliColors.cantera.withValues(alpha: 0.4))),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         );
+    Widget? gallery;
+    if (photos.isNotEmpty) {
+      gallery = Container(
+        padding: const EdgeInsets.fromLTRB(18, 20, 18, 22),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              tag.withValues(alpha: isDark ? 0.30 : 0.16),
+              tag.withValues(alpha: isDark ? 0.08 : 0.04),
+            ],
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            shot(photos.first, 0, 16 / 10),
+            if (photos.length > 1) ...[
+              const SizedBox(height: 14),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final (i, u) in photos.skip(1).take(3).indexed) ...[
+                    if (i > 0) const SizedBox(width: 12),
+                    Expanded(child: shot(u, i + 1, 16 / 10, compact: true)),
+                  ],
+                  for (int k = photos.length - 1; k < 2; k++) ...[const SizedBox(width: 12), const Expanded(child: SizedBox())],
+                ],
+              ),
+            ],
+          ],
+        ),
+      );
+    }
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
@@ -6278,7 +6371,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
                 ],
                 Text(
                   item.title.trim().isNotEmpty ? item.title.trim() : (upcoming ? 'Próximamente' : 'Novedad'),
-                  style: GoogleFonts.outfit(fontSize: 21, fontWeight: FontWeight.bold, height: 1.15, color: isDark ? Colors.white : OhtliColors.onyx),
+                  style: GoogleFonts.outfit(fontSize: 23, fontWeight: FontWeight.bold, height: 1.15, color: isDark ? Colors.white : OhtliColors.onyx),
                 ),
                 if (item.description.trim().isNotEmpty) ...[
                   const SizedBox(height: 10),
@@ -6287,24 +6380,10 @@ class _TripViewerPageState extends State<TripViewerPage> {
                     style: GoogleFonts.inter(fontSize: 14, height: 1.55, color: isDark ? Colors.white70 : OhtliColors.onyx.withValues(alpha: 0.82)),
                   ),
                 ],
-                if (photos.length == 1) ...[
-                  const SizedBox(height: 16),
-                  shot(photos.first, 16 / 9),
-                ] else if (photos.length > 1) ...[
-                  const SizedBox(height: 16),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (final (i, u) in photos.indexed) ...[
-                        if (i > 0) const SizedBox(width: 10),
-                        Expanded(child: shot(u, 4 / 3)),
-                      ],
-                    ],
-                  ),
-                ],
               ],
             ),
           ),
+          if (gallery != null) gallery,
         ],
       ),
     );
