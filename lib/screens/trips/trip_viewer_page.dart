@@ -4013,7 +4013,8 @@ class _TripViewerPageState extends State<TripViewerPage> {
       builder: (context, box) {
         // Mensajes al margen de cada bloque cuando hay espacio a la derecha.
         _marginLayout = _socialVisible && box.maxWidth - asideInset >= 1060;
-        final double readingWidth = _marginLayout ? 1040 : 820;
+        // Las notas de versión lucen sus capturas: columna ancha aunque no haya mensajes al margen.
+        final double readingWidth = (_marginLayout || _isNotes) ? 1040 : 820;
         return NotificationListener<ScrollNotification>(
           onNotification: _onCardScroll,
           child: SingleChildScrollView(
@@ -5065,7 +5066,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
       alignment: Alignment.topCenter,
       padding: EdgeInsets.only(right: _asideInset),
       child: Container(
-        constraints: BoxConstraints(maxWidth: _marginLayout ? 1040 : 820),
+        constraints: BoxConstraints(maxWidth: (_marginLayout || _isNotes) ? 1040 : 820),
         padding: EdgeInsets.fromLTRB(24, onImage ? 0 : 64, 24, onImage ? 34 : 36),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -6235,6 +6236,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
     final bool upcoming = item.unplanned;
     final Color tag = upcoming ? OhtliColors.accent : releaseTagColor(item.changeTag);
     final photos = [item.mainPhotoUrl, ...item.secondaryPhotoUrls].where((u) => u.isNotEmpty).toList();
+    final int number = _sections.whereType<PlaceSection>().where((p) => !p.unplanned).toList().indexOf(item) + 1;
     // Las capturas van dentro de una ventana del navegador sobre un fondo con el color de la
     // novedad; se recortan desde arriba (ahí está lo importante) y al tocarlas se ven completas.
     Widget shot(String url, int index, double ratio, {bool compact = false}) => MouseRegion(
@@ -6307,7 +6309,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
     Widget? gallery;
     if (photos.isNotEmpty) {
       gallery = Container(
-        padding: const EdgeInsets.fromLTRB(18, 20, 18, 22),
+        padding: const EdgeInsets.fromLTRB(28, 26, 28, 30),
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
@@ -6321,19 +6323,9 @@ class _TripViewerPageState extends State<TripViewerPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            shot(photos.first, 0, 16 / 10),
-            if (photos.length > 1) ...[
-              const SizedBox(height: 14),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final (i, u) in photos.skip(1).take(3).indexed) ...[
-                    if (i > 0) const SizedBox(width: 12),
-                    Expanded(child: shot(u, i + 1, 16 / 10, compact: true)),
-                  ],
-                  for (int k = photos.length - 1; k < 2; k++) ...[const SizedBox(width: 12), const Expanded(child: SizedBox())],
-                ],
-              ),
+            for (final (i, u) in photos.indexed) ...[
+              if (i > 0) const SizedBox(height: 18),
+              shot(u, i, 16 / 10),
             ],
           ],
         ),
@@ -6352,7 +6344,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
         children: [
           Container(height: 5, color: tag),
           Padding(
-            padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
+            padding: const EdgeInsets.fromLTRB(28, 24, 28, 26),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -6369,15 +6361,38 @@ class _TripViewerPageState extends State<TripViewerPage> {
                   ),
                   const SizedBox(height: 8),
                 ],
-                Text(
-                  item.title.trim().isNotEmpty ? item.title.trim() : (upcoming ? 'Próximamente' : 'Novedad'),
-                  style: GoogleFonts.outfit(fontSize: 23, fontWeight: FontWeight.bold, height: 1.15, color: isDark ? Colors.white : OhtliColors.onyx),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (!upcoming && number > 0) ...[
+                      ShaderMask(
+                        blendMode: BlendMode.srcIn,
+                        shaderCallback: (r) => LinearGradient(
+                          colors: [tag, Color.lerp(tag, isDark ? Colors.white : OhtliColors.onyx, 0.35)!],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ).createShader(r),
+                        child: Text(number.toString().padLeft(2, '0'),
+                            style: GoogleFonts.outfit(fontSize: 46, fontWeight: FontWeight.w900, height: 1, letterSpacing: -1.5)),
+                      ),
+                      const SizedBox(width: 16),
+                      Container(width: 2, height: 40, color: tag.withValues(alpha: 0.35)),
+                      const SizedBox(width: 16),
+                    ],
+                    Expanded(
+                      child: Text(
+                        item.title.trim().isNotEmpty ? item.title.trim() : (upcoming ? 'Próximamente' : 'Novedad'),
+                        style: GoogleFonts.outfit(
+                            fontSize: 26, fontWeight: FontWeight.w800, height: 1.12, letterSpacing: -0.4, color: isDark ? Colors.white : OhtliColors.onyx),
+                      ),
+                    ),
+                  ],
                 ),
                 if (item.description.trim().isNotEmpty) ...[
                   const SizedBox(height: 10),
                   OhtliMarkdownText(
                     text: item.description,
-                    style: GoogleFonts.inter(fontSize: 14, height: 1.55, color: isDark ? Colors.white70 : OhtliColors.onyx.withValues(alpha: 0.82)),
+                    style: GoogleFonts.inter(fontSize: 15.5, height: 1.6, color: isDark ? Colors.white70 : OhtliColors.onyx.withValues(alpha: 0.82)),
                   ),
                 ],
               ],
