@@ -3060,6 +3060,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   /// Opciones del Agente Evaluador para el grupo «Admin»: ícono, nombre, clave del motor
   /// (ItineraryRequest.admin_options) y valores posibles. Deben coincidir con ADMIN_OPTIONS del motor.
   static const List<(IconData, String, String, List<(String, Object)>)> _adminOptionSpecs = [
+    // Modo del viaje: «Anónimo» ignora el gusto de todos los involucrados (también su historial y
+    // retroalimentación); «Autodescubrimiento» usa solo tus gustos e ignora la intención del texto.
+    (Icons.theater_comedy_rounded, 'Modo del viaje', 'trip_mode', [('Anónimo', 'anonimo'), ('Autodescubrimiento', 'autodescubrimiento')]),
     (Icons.child_care_rounded, 'Niños', 'with_kids', [('Van niños', true), ('Sin niños', false)]),
     (Icons.radar_rounded, 'Radio de búsqueda', 'radius_km', [('2 km', 2.0), ('4 km', 4.0), ('6 km', 6.0), ('10 km', 10.0), ('15 km', 15.0)]),
     (Icons.filter_list_rounded, 'Candidatos por afinidad', 'top_k', [('24', 24), ('36', 36), ('60', 60), ('90', 90)]),

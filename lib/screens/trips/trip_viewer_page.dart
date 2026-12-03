@@ -2910,7 +2910,9 @@ class _TripViewerPageState extends State<TripViewerPage> {
 
   /// Calificar la parada en curso desde el modo viaje.
   Future<void> _rateStop(PlaceSection p, int stars) async {
-    // 4 o 5 estrellas en el lugar mismo: le gustó (no se usa la baja como "no me interesa")
+    // Cada calificación cuenta para el gusto de la persona: 1–2 estrellas alejan su vector de gusto y
+    // bajan el lugar para ella (sin excluirlo, como «no me interesa»); 4–5 además cuentan como «me gusta».
+    FeedbackService.track('poi_rated', poiId: _catalogPoiOf(p), tripId: widget.tripId, surface: 'trip', value: stars);
     if (stars >= 4) FeedbackService.track('poi_like', poiId: _catalogPoiOf(p), tripId: widget.tripId, surface: 'trip');
     await _changeContent((l) => _updatePlace(l, p.id, (x) => x.copyWith(rating: stars)), done: '${p.title}: $stars ${stars == 1 ? 'estrella' : 'estrellas'}');
   }
