@@ -180,6 +180,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // Lo puso una etiqueta del prompt (para quitarlo si se quita la etiqueta)
   bool _kidsByChip = false;
   bool _accessibilityByChip = false;
+  // Capas urbanas elegidas con el menú «Entorno» (claves de core/urban_layers.py)
+  final Set<String> _layers = {};
   List<FriendOption>? _friendOptions;
   bool _friendsLoading = false;
   final Set<String> _invitedIds = {};
@@ -1231,6 +1233,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         withKids: _withKids ? true : null,
         // Activado o apagado a propósito se manda; sin tocar y sin dato en el perfil, el motor decide
         accessibility: _accessibilityTouched || _accessibility != null ? _accessibility : null,
+        layers: _layers.isEmpty ? null : _layers.toList(),
         definedFields: _definedFields(),
       );
 
@@ -2655,6 +2658,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               () => _placeChip(pinned('saving', 'gastando poco', 'Modo ahorro', Icons.savings_outlined), null)),
         (Icons.block_rounded, 'Evitar', _addAvoidChip),
       ]),
+      // Capas urbanas del motor (core/urban_layers.py): dónde está el lugar, no qué es
+      ('Entorno', Icons.layers_rounded, [
+        for (final (key, icon, label, words) in _urbanLayers)
+          if (!_customMoodController.chips.any((c) => c.kind == 'layer' && c.data?['layer'] == key))
+            (icon, label, () => _placeChip(PromptChip(kind: 'layer', text: words, label: label, icon: icon, pinned: true,
+                data: {'layer': key}), null)),
+      ]),
       ('Con quién', Icons.groups_rounded, [
         (Icons.group_add_rounded, 'Amigos', _addFriendsChip),
         if (!has.contains('surprise')) (Icons.card_giftcard_rounded, 'Sorpresa', _addSurpriseChip),
@@ -2662,8 +2672,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           (Icons.child_care_rounded, 'Van niños',
               () => _placeChip(pinned('kids', 'con niños', 'Van niños', Icons.child_care_rounded), null)),
         if (!has.contains('accessibility'))
-          (Icons.accessible_rounded, 'Silla de ruedas',
-              () => _placeChip(pinned('accessibility', 'en silla de ruedas', 'Silla de ruedas', Icons.accessible_rounded), null)),
+          (Icons.accessible_rounded, 'Accesibilidad',
+              () => _placeChip(pinned('accessibility', 'accesible', 'Accesibilidad', Icons.accessible_rounded), null)),
       ]),
       // Solo el administrador: todas las opciones, estrategias y herramientas del Agente Evaluador
       if (isSuperUser())
@@ -3371,6 +3381,15 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     ), replaceIndex);
   }
 
+  /// Capas urbanas (claves de core/urban_layers.py del motor): pueblo originario, junto a un mercado
+  /// público, con áreas verdes cerca y zona patrimonial (3+ inmuebles del INAH o el INBAL).
+  static const List<(String, IconData, String, String)> _urbanLayers = [
+    ('pueblo_originario', Icons.diversity_3_rounded, 'Pueblo originario', 'en un pueblo originario'),
+    ('mercado', Icons.storefront_rounded, 'Junto a un mercado', 'junto a un mercado'),
+    ('area_verde', Icons.park_rounded, 'Con áreas verdes', 'con áreas verdes cerca'),
+    ('patrimonio', Icons.account_balance_rounded, 'Zona patrimonial', 'en zona patrimonial'),
+  ];
+
   // Zonas de core/zonas.py del motor (mismos nombres)
   static const List<String> _zones = [
     'Centro Histórico', 'Coyoacán', 'San Ángel', 'Roma', 'Condesa', 'Polanco', 'Chapultepec', 'Reforma / Juárez',
@@ -3641,6 +3660,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     if (_kidsByChip && !chipKinds.contains('kids')) _withKids = false;
     if (_accessibilityByChip && !chipKinds.contains('accessibility')) _accessibility = null;
     _kidsByChip = chipKinds.contains('kids');
+    _layers
+      ..clear()
+      ..addAll([
+        for (final c in _customMoodController.chips)
+          if (c.kind == 'layer' && (c.data?['layer'] ?? c.value) != null) (c.data?['layer'] ?? c.value).toString(),
+      ]);
     _accessibilityByChip = chipKinds.contains('accessibility');
     if (_accessibilityByChip) {
       _accessibility = true;
@@ -3953,8 +3978,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             value: sp.value, warning: warning, data: sp.data == null ? null : {'zone': sp.name ?? text, ...sp.data!});
       case 'kids':
         return PromptChip(kind: 'kids', text: text, label: 'Van niños', icon: Icons.child_care_rounded, value: true, warning: warning);
+      case 'layer':
+        final layer = _urbanLayers.where((l) => l.$1 == v?.toString()).firstOrNull;
+        return PromptChip(kind: 'layer', text: text, label: layer?.$3 ?? text, icon: layer?.$2 ?? Icons.layers_rounded,
+            value: v, data: {'layer': v?.toString()}, warning: warning);
       case 'accessibility':
-        return PromptChip(kind: 'accessibility', text: text, label: 'Silla de ruedas', icon: Icons.accessible_rounded,
+        return PromptChip(kind: 'accessibility', text: text, label: 'Accesibilidad', icon: Icons.accessible_rounded,
             value: true, warning: warning);
       case 'pace':
         final f = (v as num?)?.toDouble() ?? 1.0;
@@ -5565,7 +5594,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             children: [
               OhtliChoiceChip(
                 key: const ValueKey('accessibility_chip'),
-                label: 'Silla de ruedas',
+                label: 'Accesibilidad',
                 icon: Icons.accessible_rounded,
                 selected: _accessibility == true,
                 onTap: () => setState(() {

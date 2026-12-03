@@ -73,6 +73,8 @@ class ItineraryBlackboardService {
     // Accesibilidad (silla de ruedas): true/false si se eligió; null deja que el motor decida
     // (texto y perfil del onboarding).
     bool? accessibility,
+    // Capas urbanas pedidas (menú «Entorno»): pueblo_originario, mercado, area_verde, patrimonio
+    List<String>? layers,
   }) async {
     final jobId = 'job_${const Uuid().v4()}';
     final nowUtc = DateTime.now().toUtc();
@@ -134,6 +136,7 @@ class ItineraryBlackboardService {
       'with_kids': ?withKids,
       'defined_fields': ?definedFields,
       'accessibility': ?accessibility,
+      'layers': ?layers,
       'zone_name': ?zoneName,
       'zone_center': ?zoneCenter,
       'zone_radius_km': ?zoneRadiusKm,
