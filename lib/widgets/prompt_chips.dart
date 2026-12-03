@@ -446,6 +446,6 @@ class _PromptChipViewState extends State<PromptChipView> with SingleTickerProvid
         ),
       );
     }
-    return Tooltip(message: 'Toca para cambiar o quitar', waitDuration: const Duration(milliseconds: 600), child: body);
+    return Tooltip(message: 'Toca para ver opciones', waitDuration: const Duration(milliseconds: 600), child: body);
   }
 }

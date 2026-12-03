@@ -2093,6 +2093,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      // En móvil, con conflictos, el encabezado cede su lugar al aviso
+                      if (!(isMobile && hasConflicts)) ...[
                       SizedBox(height: isMobile ? 12 : 28),
                       Center(
                         child: Container(
@@ -2123,6 +2125,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                           ),
                         ),
                       ),
+                      ],
                       const Spacer(),
                       SizedBox(height: isMobile ? 20 : 24),
                       AnimatedOpacity(
@@ -2340,47 +2343,17 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
     Widget card(int i, int slot) {
       final (icon, title, body) = _describeIdeas[i];
-      final accent = accents[slot % accents.length];
-      return Material(
-        color: OhtliColors.cardBg.withValues(alpha: 0.85),
-        borderRadius: BorderRadius.circular(18),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: () {
-            _customMoodController.setPlain(body);
-            setState(() {});
-            _detectNow();
-          },
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: OhtliColors.cardBorder),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(children: [
-                  Container(
-                    width: 30,
-                    height: 30,
-                    decoration: BoxDecoration(color: accent.withValues(alpha: 0.15), shape: BoxShape.circle),
-                    child: Icon(icon, size: 17, color: accent),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
-                  ),
-                ]),
-                const SizedBox(height: 8),
-                Text(body, maxLines: isMobile ? 3 : 4, overflow: TextOverflow.ellipsis, style: OhtliUi.body(size: 12.5)),
-              ],
-            ),
-          ),
-        ),
+      return _IdeaCard(
+        icon: icon,
+        title: title,
+        body: body,
+        accent: accents[slot % accents.length],
+        compact: isMobile,
+        onTap: () {
+          _customMoodController.setPlain(body);
+          setState(() {});
+          _detectNow();
+        },
       );
     }
 
@@ -2394,7 +2367,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (var k = 0; k < items.length; k++) ...[
-                  if (k > 0) const SizedBox(width: 12),
+                  if (k > 0) const SizedBox(width: 16),
                   Expanded(child: card(items[k], k)),
                 ],
               ],
@@ -2451,80 +2424,174 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     );
   }
 
+  /// Icono de cada tipo de conflicto (en el aviso y en el menú de la etiqueta).
+  static IconData _conflictIcon(String kind) => switch (kind) {
+        'date' => Icons.event_busy_rounded,
+        'schedule' => Icons.schedule_rounded,
+        'budget' || 'over_budget' => Icons.payments_outlined,
+        'places_count' => Icons.pin_outlined,
+        'limit_both' => Icons.balance_rounded,
+        'place_not_found' || 'origin' || 'destination' => Icons.wrong_location_outlined,
+        'surprise' => Icons.card_giftcard_rounded,
+        _ => Icons.error_outline_rounded,
+      };
+
   /// Conflictos de la descripción: se avisan antes de avanzar; se pueden resolver o ignorar.
   Widget _buildConflictsCard() {
+    // Todo en una lista: lugares de inicio/final que no están en el mapa y los conflictos del texto
+    final items = <(IconData, String, List<(String, IconData, VoidCallback)>)>[
+      for (final (kind, query) in _endpointIssues)
+        (
+          _conflictIcon(kind),
+          'No encontramos «$query» en el mapa.',
+          [
+            (
+              kind == 'origin' ? 'Elegir el inicio en el mapa' : 'Elegir el final en el mapa',
+              Icons.add_location_alt_rounded,
+              () {
+                final idx = _customMoodController.chips.indexWhere((c) => c.kind == kind);
+                _addEndpointChip(kind, initialQuery: query, replaceIndex: idx >= 0 ? idx : null);
+              }
+            ),
+          ]
+        ),
+      for (final c in _liveConflicts) (_conflictIcon(c.kind), c.message, _conflictActions(c)),
+    ];
+    final n = items.length;
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
       decoration: BoxDecoration(
-        color: OhtliColors.warning.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: OhtliColors.warning.withValues(alpha: 0.45)),
+        color: OhtliColors.cardBg,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: OhtliColors.warning.withValues(alpha: 0.35)),
+        boxShadow: [BoxShadow(color: OhtliColors.warning.withValues(alpha: 0.10), blurRadius: 24, offset: const Offset(0, 8))],
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(children: [
-            const Icon(Icons.warning_amber_rounded, size: 18, color: OhtliColors.warning),
-            const SizedBox(width: 8),
-            Text('Revisa esto antes de seguir',
-                style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
-          ]),
-          const SizedBox(height: 8),
-          for (final (kind, query) in _endpointIssues)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, children: [
-                Text('No encontramos «$query» en el mapa.', style: OhtliUi.body(size: 13)),
-                TextButton.icon(
-                  onPressed: () {
-                    final idx = _customMoodController.chips.indexWhere((c) => c.kind == kind);
-                    _addEndpointChip(kind, initialQuery: query, replaceIndex: idx >= 0 ? idx : null);
-                  },
-                  icon: const Icon(Icons.add_location_alt_rounded, size: 16),
-                  label: Text(kind == 'origin' ? 'Elegir el inicio en el mapa' : 'Elegir el final en el mapa'),
-                  style: TextButton.styleFrom(foregroundColor: OhtliColors.accentText),
-                ),
+          // Encabezado con franja cálida
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: [
+                OhtliColors.warning.withValues(alpha: 0.16),
+                OhtliColors.warning.withValues(alpha: 0.04),
               ]),
             ),
-          for (final c in _liveConflicts)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 7, right: 8),
-                  child: Container(width: 5, height: 5, decoration: const BoxDecoration(color: OhtliColors.warning, shape: BoxShape.circle)),
+            child: Row(children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(color: OhtliColors.warning.withValues(alpha: 0.18), shape: BoxShape.circle),
+                child: const Icon(Icons.priority_high_rounded, size: 19, color: OhtliColors.warning),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Antes de armar tu plan',
+                      style: GoogleFonts.inter(fontSize: 14.5, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
+                  Text(n == 1 ? 'Hay una cosa que no cuadra en tu descripción.' : 'Hay $n cosas que no cuadran en tu descripción.',
+                      style: OhtliUi.body(size: 12)),
+                ]),
+              ),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+            child: Column(children: [
+              for (var k = 0; k < items.length; k++) ...[
+                if (k > 0) const SizedBox(height: 8),
+                _conflictTile(items[k].$1, items[k].$2, items[k].$3),
+              ],
+            ]),
+          ),
+          // Pie: seguir sin resolver
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 12, 12),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              runSpacing: 6,
+              children: [
+                Text('Si lo dejas así, lo tomamos tal como lo escribiste.', style: OhtliUi.body(size: 12)),
+                OutlinedButton.icon(
+                  onPressed: _intentLoading ? null : () => _analyzeDescription(ignoreConflicts: true),
+                  icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+                  label: const Text('Continuar de todos modos'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: OhtliColors.accentText,
+                    side: BorderSide(color: OhtliColors.accentText.withValues(alpha: 0.4)),
+                    shape: const StadiumBorder(),
+                    textStyle: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
                 ),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(c.message, style: OhtliUi.body(size: 13)),
-                    Wrap(spacing: 2, children: [
-                      for (final (label, icon, action) in _conflictActions(c))
-                        TextButton.icon(
-                          onPressed: _intentLoading ? null : action,
-                          icon: Icon(icon, size: 15),
-                          label: Text(label),
-                          style: TextButton.styleFrom(
-                            foregroundColor: OhtliColors.accentText,
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            textStyle: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                    ]),
-                  ]),
-                ),
-              ]),
-            ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: _intentLoading ? null : () => _analyzeDescription(ignoreConflicts: true),
-              child: Text('Continuar de todos modos',
-                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: OhtliColors.accentText)),
+              ],
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Un conflicto: icono, qué pasa y cómo resolverlo (la primera acción resalta; omitir y quitar, discretas).
+  Widget _conflictTile(IconData icon, String message, List<(String, IconData, VoidCallback)> actions) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
+      decoration: BoxDecoration(
+        color: OhtliColors.warning.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: OhtliColors.warning.withValues(alpha: 0.14)),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 1),
+          child: Icon(icon, size: 18, color: OhtliColors.warning),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(message, style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w600, color: OhtliColors.onyx, height: 1.35)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              for (var j = 0; j < actions.length; j++)
+                _conflictActionButton(actions[j], primary: j == 0 && !_isQuietAction(actions[j].$1)),
+            ]),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  static bool _isQuietAction(String label) => label == 'Omitir' || label == 'Quitar';
+
+  Widget _conflictActionButton((String, IconData, VoidCallback) a, {required bool primary}) {
+    final (label, icon, action) = a;
+    final onPressed = _intentLoading ? null : action;
+    final text = GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700);
+    if (primary) {
+      return FilledButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 15),
+        label: Text(label),
+        style: FilledButton.styleFrom(
+          backgroundColor: OhtliColors.stormyTeal,
+          foregroundColor: Colors.white,
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          textStyle: text,
+        ),
+      );
+    }
+    final quiet = _isQuietAction(label);
+    return TextButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 15),
+      label: Text(label),
+      style: TextButton.styleFrom(
+        foregroundColor: quiet ? OhtliColors.subtleText : OhtliColors.accentText,
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        textStyle: text,
       ),
     );
   }
@@ -2644,41 +2711,156 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
   /// Menú de una etiqueta: dejarla como texto (sus palabras se quedan, pero no se aplican),
   /// cambiar el punto en el mapa o quitarla con sus palabras.
+  /// Qué se puede hacer con una etiqueta, además de dejarla como texto o quitarla: corregirla con su
+  /// selector (reemplaza la misma etiqueta) o completarla.
+  List<(String, IconData, VoidCallback)> _chipEditActions(int i, PromptChip chip) {
+    PromptChip pinned(String kind, String text, String label, IconData icon) =>
+        PromptChip(kind: kind, text: text, label: label, icon: icon, pinned: true);
+    final name = chip.data?['name']?.toString() ?? chip.text;
+    return switch (chip.kind) {
+      'origin' => [('Cambiar el inicio en el mapa', Icons.edit_location_alt_rounded, () => _addEndpointChip('origin', initialQuery: name, replaceIndex: i))],
+      'destination' => [('Cambiar el final en el mapa', Icons.edit_location_alt_rounded, () => _addEndpointChip('destination', initialQuery: name, replaceIndex: i))],
+      'place' => [
+          ('Cambiar por otro lugar', Icons.swap_horiz_rounded, () => _addPlaceChip(replaceIndex: i)),
+          ('Agregar otro lugar', Icons.add_location_alt_outlined, () => _addPlaceChip()),
+        ],
+      'place_not_found' => [('Buscar el lugar', Icons.search_rounded, () => _addPlaceChip(replaceIndex: i, initialQuery: chip.text))],
+      'date' => [('Cambiar la fecha', Icons.event_rounded, () => _addDateChip(replaceIndex: i))],
+      'schedule' => [('Cambiar el horario', Icons.schedule_rounded, () => _addScheduleChip(replaceIndex: i))],
+      'budget' => [('Cambiar el presupuesto', Icons.payments_outlined, () => _addBudgetChip(replaceIndex: i))],
+      'saving' => [('Poner un presupuesto', Icons.payments_outlined, () => _addBudgetChip(replaceIndex: i))],
+      'places_count' => [('Cambiar cuántos lugares', Icons.pin_outlined, () => _addPlacesCountChip(replaceIndex: i))],
+      'transport' => [('Cambiar cómo te mueves', Icons.directions_rounded, () => _addTransportChip(replaceIndex: i))],
+      'zone' => [('Cambiar la zona', Icons.map_outlined, () => _addZoneChip(replaceIndex: i))],
+      'pace' => [('Cambiar el ritmo', Icons.speed_rounded, () => _addPaceChip(replaceIndex: i))],
+      'surprise' => [('Cambiar para quién es', Icons.card_giftcard_rounded, () => _addSurpriseChip(replaceIndex: i))],
+      'friend' || 'companions' => [('Agregar amigos', Icons.group_add_rounded, () => _addFriendsChip())],
+      'avoid' => [('Evitar algo más', Icons.block_rounded, () => _addAvoidChip())],
+      'round_trip' => [
+          ('Cambiar a ruta abierta', Icons.east_rounded,
+              () => _placeChip(pinned('open_route', 'sin regresar al inicio', 'Ruta abierta', Icons.east_rounded), i)),
+        ],
+      'open_route' => [
+          ('Cambiar a ida y vuelta', Icons.sync_rounded,
+              () => _placeChip(pinned('round_trip', 'ida y vuelta', 'Ida y vuelta', Icons.sync_rounded), i)),
+        ],
+      _ => const [],
+    };
+  }
+
+  /// Menú de una etiqueta: si tiene conflicto, primero qué pasa y cómo resolverlo; luego cambiarla,
+  /// dejarla como texto o quitarla.
   Future<void> _onChipTap(int index, PromptChip chip, Offset at) async {
-    final isEndpoint = chip.kind == 'origin' || chip.kind == 'destination';
-    final choice = await showMenu<String>(
+    _PromptConflict? conflict;
+    for (final c in _liveConflicts) {
+      if (_conflictChipIndex(c) == index) {
+        conflict = c;
+        break;
+      }
+    }
+    // Acciones: las del conflicto (sin omitir/quitar, que van al final) y las de la etiqueta
+    final actions = <(String, IconData, VoidCallback)>[
+      if (conflict != null) ..._conflictActions(conflict).where((a) => !_isQuietAction(a.$1)),
+    ];
+    for (final a in _chipEditActions(index, chip)) {
+      // Sin repetir lo que ya ofrece el conflicto (mismo selector, otro nombre)
+      if (!actions.any((b) => b.$2 == a.$2 || b.$1.toLowerCase() == a.$1.toLowerCase())) actions.add(a);
+    }
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final choice = await showMenu<Object>(
       context: context,
       position: RelativeRect.fromLTRB(at.dx, at.dy + 8, at.dx + 1, at.dy + 9),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      constraints: const BoxConstraints(minWidth: 260, maxWidth: 320),
       items: [
         PopupMenuItem(
           enabled: false,
-          height: 30,
-          child: Text(chip.label, style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: OhtliColors.subtleText)),
+          height: 34,
+          child: Row(children: [
+            Icon(chip.icon, size: 16, color: OhtliColors.accentText),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(chip.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
+            ),
+          ]),
         ),
-        if (isEndpoint)
-          const PopupMenuItem(value: 'map', child: ListTile(dense: true, leading: Icon(Icons.edit_location_alt_rounded), title: Text('Cambiar en el mapa'))),
-        const PopupMenuItem(
+        if (conflict != null)
+          PopupMenuItem(
+            enabled: false,
+            height: 0,
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+              decoration: BoxDecoration(
+                color: OhtliColors.warning.withValues(alpha: dark ? 0.16 : 0.10),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Icon(_conflictIcon(conflict.kind), size: 15, color: OhtliColors.warning),
+                const SizedBox(width: 8),
+                Expanded(child: Text(conflict.message, style: OhtliUi.body(size: 12))),
+              ]),
+            ),
+          ),
+        for (var k = 0; k < actions.length; k++)
+          PopupMenuItem(
+            value: k,
+            height: 40,
+            child: Row(children: [
+              Icon(actions[k].$2, size: 18, color: OhtliColors.accentText),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(actions[k].$1,
+                    style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w600, color: OhtliColors.onyx)),
+              ),
+            ]),
+          ),
+        if (actions.isNotEmpty) const PopupMenuDivider(height: 8),
+        PopupMenuItem(
           value: 'text',
-          child: ListTile(dense: true, leading: Icon(Icons.text_fields_rounded), title: Text('Dejar como texto'),
-              subtitle: Text('Se quedan las palabras como parte de tu intención')),
+          child: ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(Icons.text_fields_rounded, color: OhtliColors.subtleText),
+            title: const Text('Dejar como texto'),
+            subtitle: const Text('Las palabras siguen contando como parte de tu intención'),
+          ),
         ),
-        const PopupMenuItem(value: 'remove', child: ListTile(dense: true, leading: Icon(Icons.close_rounded), title: Text('Quitar'))),
+        PopupMenuItem(
+          value: 'remove',
+          height: 40,
+          child: Row(children: [
+            Icon(Icons.close_rounded, size: 18, color: OhtliColors.subtleText),
+            const SizedBox(width: 12),
+            Text('Quitar con sus palabras', style: GoogleFonts.inter(fontSize: 13.5, color: OhtliColors.onyx)),
+          ]),
+        ),
       ],
     );
     if (!mounted || choice == null) return;
+    if (choice is int) {
+      actions[choice].$3();
+      return;
+    }
+    // La etiqueta pudo moverse mientras el menú estaba abierto (detección en curso): se busca otra vez
+    var i = index;
+    if (i >= _customMoodController.chips.length || _customMoodController.chips[i].text != chip.text) {
+      i = _customMoodController.chips.indexWhere((c) => c.kind == chip.kind && c.text == chip.text);
+      if (i < 0) return;
+    }
     switch (choice) {
-      case 'map':
-        await _addEndpointChip(chip.kind, initialQuery: chip.data?['name']?.toString() ?? chip.text, replaceIndex: index);
       case 'text':
         if (chip.kind == 'place' && chip.poiId != null) {
           _dismissedPlaceIds.add(chip.poiId!);
           _requiredPlaces.removeWhere((p) => p.poiId == chip.poiId);
         }
-        _customMoodController.unchip(index);
+        _customMoodController.unchip(i);
         _scheduleDetect();
       case 'remove':
-        _customMoodController.removeChipAt(index);
+        _customMoodController.removeChipAt(i);
         _scheduleDetect();
     }
   }
@@ -3078,16 +3260,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     'taxi': 'en taxi', 'car': 'en auto',
   };
 
-  Future<void> _addTransportChip() async {
+  Future<void> _addTransportChip({int? replaceIndex}) async {
     final mode = await _sheet<PlannerMode>('¿Cómo te mueves?', (ctx, setSheet) => Wrap(spacing: 8, runSpacing: 8, children: [
           for (final m in kPlannerModes)
             OhtliChoiceChip(label: m.label, icon: m.icon, selected: false, onTap: () => Navigator.of(ctx).pop(m)),
         ]));
     if (mode == null || !mounted) return;
-    _insertPinned(PromptChip(
+    _placeChip(PromptChip(
       kind: 'transport', text: _modePhrases[mode.id] ?? mode.label, label: mode.label, icon: mode.icon,
       pinned: true, data: {'mode': mode.id},
-    ));
+    ), replaceIndex);
   }
 
   Widget _friendAvatar(FriendOption f) => CircleAvatar(
@@ -7493,4 +7675,124 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   }
 }
 
+/// Tarjeta de «Ideas para empezar»: un tinte suave del color de acento, el icono en un mosaico con
+/// degradado, la idea como cita y «Usar esta idea». Al pasar el puntero se eleva un poco.
+class _IdeaCard extends StatefulWidget {
+  final IconData icon;
+  final String title;
+  final String body;
+  final Color accent;
+  final bool compact;
+  final VoidCallback onTap;
+  const _IdeaCard({
+    required this.icon,
+    required this.title,
+    required this.body,
+    required this.accent,
+    required this.compact,
+    required this.onTap,
+  });
 
+  @override
+  State<_IdeaCard> createState() => _IdeaCardState();
+}
+
+class _IdeaCardState extends State<_IdeaCard> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = widget.accent;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        transform: Matrix4.translationValues(0, _hover ? -4 : 0, 0),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(22),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color.alphaBlend(a.withValues(alpha: dark ? 0.20 : 0.12), OhtliColors.cardBg),
+              OhtliColors.cardBg,
+            ],
+          ),
+          border: Border.all(color: a.withValues(alpha: _hover ? 0.55 : 0.22), width: _hover ? 1.4 : 1),
+          boxShadow: [
+            BoxShadow(
+              color: a.withValues(alpha: _hover ? 0.22 : 0.08),
+              blurRadius: _hover ? 26 : 16,
+              offset: Offset(0, _hover ? 12 : 6),
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(22),
+            onTap: widget.onTap,
+            child: Padding(
+              padding: EdgeInsets.all(widget.compact ? 14 : 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(13),
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [a, Color.lerp(a, OhtliColors.xoconostle, 0.45)!],
+                        ),
+                        boxShadow: [BoxShadow(color: a.withValues(alpha: 0.35), blurRadius: 10, offset: const Offset(0, 4))],
+                      ),
+                      child: Icon(widget.icon, size: 21, color: Colors.white),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(widget.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.outfit(fontSize: 17, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
+                    ),
+                  ]),
+                  const SizedBox(height: 12),
+                  Text(
+                    '«${widget.body}»',
+                    maxLines: widget.compact ? 3 : 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      fontSize: 13.5,
+                      height: 1.5,
+                      fontStyle: FontStyle.italic,
+                      color: OhtliColors.onyx.withValues(alpha: 0.78),
+                    ),
+                  ),
+                  if (!widget.compact) const Spacer(),
+                  const SizedBox(height: 12),
+                  Row(children: [
+                    Text('Usar esta idea',
+                        style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w800, color: a)),
+                    const SizedBox(width: 4),
+                    AnimatedSlide(
+                      duration: const Duration(milliseconds: 220),
+                      offset: Offset(_hover ? 0.3 : 0, 0),
+                      child: Icon(Icons.arrow_forward_rounded, size: 16, color: a),
+                    ),
+                  ]),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
