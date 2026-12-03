@@ -3063,7 +3063,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     // Modo del viaje: «Anónimo» ignora el gusto de todos los involucrados (también su historial y
     // retroalimentación); «Autodescubrimiento» usa solo tus gustos e ignora la intención del texto.
     (Icons.theater_comedy_rounded, 'Modo del viaje', 'trip_mode', [('Anónimo', 'anonimo'), ('Autodescubrimiento', 'autodescubrimiento')]),
-    (Icons.child_care_rounded, 'Niños', 'with_kids', [('Van niños', true), ('Sin niños', false)]),
     (Icons.radar_rounded, 'Radio de búsqueda', 'radius_km', [('2 km', 2.0), ('4 km', 4.0), ('6 km', 6.0), ('10 km', 10.0), ('15 km', 15.0)]),
     (Icons.filter_list_rounded, 'Candidatos por afinidad', 'top_k', [('24', 24), ('36', 36), ('60', 60), ('90', 90)]),
     (Icons.travel_explore_rounded, 'Cosecha del Recolector', 'a2a_harvest', [('Activada', true), ('Desactivada', false)]),
@@ -3071,10 +3070,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     (Icons.psychology_rounded, 'Intención con Gemini', 'intent_llm', [('Gemini y reglas', true), ('Solo reglas', false)]),
     (Icons.alt_route_rounded, 'Política del Generador', 'policy_arm',
         [('Estándar', 'estandar'), ('Compacta', 'compacta'), ('Temática', 'tematica'), ('Variada', 'variada')]),
-    (Icons.account_balance_wallet_outlined, 'Estrategia de presupuesto', 'budget_strategy',
-        [('Usar el presupuesto', 'presupuesto'), ('Ahorro', 'ahorro'), ('Libre', 'libre')]),
     (Icons.fact_check_rounded, 'Correcciones del Evaluador', 'max_corrections', [('Sin revisión', 0), ('1', 1), ('2', 2), ('3', 3)]),
     (Icons.explore_rounded, 'Mínimo en la zona pedida', 'zone_share_min', [('50 %', 0.5), ('60 %', 0.6), ('80 %', 0.8), ('100 %', 1.0)]),
+    // Interruptores para comparar el sistema con y sin cada pieza. Las corridas con cualquier
+    // opción de administrador son experimentos: no entrenan el aprendizaje de los agentes.
+    (Icons.casino_rounded, 'Exploración del Evaluador', 'explore', [('Activada', true), ('Desactivada', false)]),
+    (Icons.school_rounded, 'Aprendido del Crítico', 'learned', [('Usarlo', true), ('Ignorarlo', false)]),
+    (Icons.auto_fix_high_rounded, 'Libre criterio y hábitos', 'free_criteria', [('Activado', true), ('Desactivado', false)]),
   ];
 
   String _adminLabel(String key, Object value) {
