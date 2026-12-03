@@ -3,6 +3,11 @@ const admin = require('firebase-admin');
 
 admin.initializeApp();
 const maintenance = require('./maintenance');
+const antiScraping = require('./anti_scraping');
+const zlib = require('zlib');
+
+// Motor Yollotl (Cloud Run). Solo el gateway y las funciones lo llaman con GATEWAY_KEY.
+const ENGINE_URL = 'https://api-xluju5gywq-uc.a.run.app';
 
 /**
  * Helper to strip markdown characters and formatting to yield a clean description text.
@@ -21,6 +26,11 @@ function stripMarkdown(text) {
 }
 
 exports.serveTripMeta = functions.https.onRequest(async (req, res) => {
+  // Rastreadores de IA: ni vista previa ni redirección (ver functions/anti_scraping.js)
+  if (antiScraping.isAiBot(req.headers['user-agent'])) {
+    res.status(403).set('X-Robots-Tag', 'noai, noimageai').send('Forbidden');
+    return;
+  }
   const pathParts = req.path.split('/').filter(Boolean); // Remove empty strings
   // Expected path format: /viajes/authorId/tripId
   // pathParts will be: ['viajes', 'authorId', 'tripId']
@@ -173,7 +183,7 @@ exports.apiGateway = functions.https.onRequest({ secrets: ['GATEWAY_KEY'] }, asy
   // Configuración de CORS
   res.set('Access-Control-Allow-Origin', '*');
   res.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, DELETE');
-  res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Firebase-AppCheck');
 
   if (req.method === 'OPTIONS') {
     res.status(204).send('');
@@ -186,17 +196,40 @@ exports.apiGateway = functions.https.onRequest({ secrets: ['GATEWAY_KEY'] }, asy
     return;
   }
 
+  // Crawlers de IA y scrapers declarados: fuera (ver functions/anti_scraping.js)
+  if (antiScraping.isAiBot(req.get('User-Agent'))) {
+    res.status(403).send({ error: 'ai_crawler_blocked' });
+    return;
+  }
+
+  // Listado de lugares: el catálogo entero solo con App Check; sin él, consultas chicas
+  let forwardUrl = req.url;
+  const poisList = req.method === 'GET' && antiScraping.isPoisList(req.path);
+  if (poisList) {
+    const appCheck = await antiScraping.hasAppCheck(admin, req);
+    let superUser = false;
+    if (req.query.include_vectors && maintenance.bearer(req)) {
+      try {
+        superUser = maintenance.isSuperToken(await admin.auth().verifyIdToken(maintenance.bearer(req)));
+      } catch (_) {}
+    }
+    const decision = antiScraping.poisPolicy(req.query, { appCheck, superUser });
+    if (decision.block) {
+      res.status(decision.block.status).send({ error: decision.block.error });
+      return;
+    }
+    const qs = new URLSearchParams(decision.query).toString();
+    forwardUrl = req.path + (qs ? `?${qs}` : '');
+  }
+
   // replicate/cleanup también purgan el Firestore local, pero solo después de que el motor
   // aceptó la petición (exige el ID token de un miembro de Ohtli Labs): una petición anónima
   // no debe poder disparar la purga.
   const purgesLocal = req.path.includes('/recolector/cleanup') || req.path.includes('/recolector/replicate');
   let localPurged = null;
 
-  // El backend Yollotl Engine está desplegado en Cloud Run / Cloud Functions Gen2
-  const targetHost = 'https://api-xluju5gywq-uc.a.run.app';
-  
   // Como el rewrite en Firebase Hosting incluye /api/... y /v1/..., usamos req.url o req.path directamente
-  const targetUrl = targetHost + req.url;
+  const targetUrl = ENGINE_URL + forwardUrl;
 
   try {
     const fetchResponse = await fetch(targetUrl, {
@@ -219,7 +252,11 @@ exports.apiGateway = functions.https.onRequest({ secrets: ['GATEWAY_KEY'] }, asy
     // Copy some relevant headers back
     res.set('Content-Type', fetchResponse.headers.get('Content-Type') || 'application/json');
     const cacheControl = fetchResponse.headers.get('Cache-Control');
-    if (cacheControl) {
+    if (poisList) {
+      // Nunca en el CDN: la caché compartida no distingue quién trae App Check y serviría el
+      // catálogo completo a cualquiera que pida la misma URL.
+      res.set('Cache-Control', 'private, max-age=180');
+    } else if (cacheControl) {
       res.set('Cache-Control', cacheControl);
     } else if (req.path.startsWith('/v1/pois') && req.method === 'GET') {
       res.set('Cache-Control', 'public, max-age=180, s-maxage=300');
@@ -390,3 +427,66 @@ exports.maintenanceTick = onSchedule(
     console.log('[mantenimiento] sesiones cerradas:', n);
   }
 );
+
+// Copia del catálogo de Lugares para que la app cargue al instante (antes era el archivo público
+// /pois_catalog.json en Hosting: todo el catálogo en una sola descarga para cualquier scraper).
+// catalogSnapshot la guarda cada 30 min en Storage (fuera del alcance de las reglas) y poisCatalog
+// la entrega solo a la app con App Check. Ver functions/anti_scraping.js.
+const CATALOG_OBJECT = 'private/pois_catalog.json.gz';
+let catalogCache = { at: 0, gz: null };
+
+exports.catalogSnapshot = onSchedule(
+  { schedule: 'every 30 minutes', region: 'us-central1', memory: '512MiB', timeoutSeconds: 300, maxInstances: 1, retryCount: 0, secrets: ['GATEWAY_KEY'] },
+  async () => {
+    const res = await fetch(`${ENGINE_URL}/v1/pois`, {
+      headers: { Accept: 'application/json', ...(process.env.GATEWAY_KEY ? { 'X-Ohtli-Gateway-Key': process.env.GATEWAY_KEY } : {}) },
+      signal: AbortSignal.timeout(240 * 1000),
+    });
+    if (!res.ok) throw new Error(`catálogo: HTTP ${res.status}`);
+    const text = await res.text();
+    const data = JSON.parse(text);
+    if (!Array.isArray(data.pois) || data.pois.length < 100) throw new Error('catálogo: respuesta incompleta');
+    await admin.storage().bucket().file(CATALOG_OBJECT).save(zlib.gzipSync(Buffer.from(text, 'utf8')), {
+      contentType: 'application/json',
+      metadata: { cacheControl: 'private, no-store' },
+      resumable: false,
+    });
+    console.log('[catálogo] copia guardada:', data.pois.length, 'lugares');
+  }
+);
+
+exports.poisCatalog = functions.https.onRequest({ memory: '512MiB', maxInstances: 20 }, async (req, res) => {
+  res.set('X-Robots-Tag', 'noindex, noai, noimageai');
+  if (antiScraping.isAiBot(req.get('User-Agent'))) {
+    res.status(403).send({ error: 'ai_crawler_blocked' });
+    return;
+  }
+  if (await maintenance.blocksRequest(admin, maintenance.bearer(req))) {
+    res.status(503).send({ error: 'maintenance' });
+    return;
+  }
+  if (!(await antiScraping.hasAppCheck(admin, req))) {
+    res.status(403).send({ error: 'app_check_required' });
+    return;
+  }
+  try {
+    if (!catalogCache.gz || Date.now() - catalogCache.at > 5 * 60 * 1000) {
+      const [buf] = await admin.storage().bucket().file(CATALOG_OBJECT).download();
+      catalogCache = { at: Date.now(), gz: buf };
+    }
+  } catch (e) {
+    console.error('[catálogo] sin copia:', e.message);
+    if (!catalogCache.gz) {
+      res.status(404).send({ error: 'catalog_unavailable' });
+      return;
+    }
+  }
+  res.set('Content-Type', 'application/json; charset=utf-8');
+  res.set('Cache-Control', 'private, max-age=600');
+  if (/\bgzip\b/.test(req.get('Accept-Encoding') || '')) {
+    res.set('Content-Encoding', 'gzip');
+    res.status(200).send(catalogCache.gz);
+  } else {
+    res.status(200).send(zlib.gunzipSync(catalogCache.gz));
+  }
+});

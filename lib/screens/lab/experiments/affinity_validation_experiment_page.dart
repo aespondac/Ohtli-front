@@ -12,6 +12,7 @@ import '../../../labs/lab_access.dart';
 import '../../../labs/lab_repository.dart';
 import '../../../theme/colors.dart';
 import '../widgets/lab_experiment_shell.dart';
+import '../../../services/app_check_headers.dart';
 
 const _accent = Color(0xFF2F6F4F);
 const _apiBase = 'https://api-xluju5gywq-uc.a.run.app';
@@ -99,7 +100,7 @@ class _AffinityValidationExperimentPageState extends State<AffinityValidationExp
 
   Future<List<Map<String, dynamic>>> _catalog() async {
     if (_catalogCache != null) return _catalogCache!;
-    final res = await http.get(Uri.parse('$_apiBase/v1/pois?limit=1000')).timeout(const Duration(seconds: 60));
+    final res = await http.get(Uri.parse('https://api.ohtli.quest/v1/pois?limit=1000'), headers: await appCheckHeaders()).timeout(const Duration(seconds: 60));
     if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
     final pois = ((jsonDecode(res.body) as Map)['pois'] as List? ?? const [])
         .whereType<Map>()

@@ -10,6 +10,7 @@ import '../models/poi_model.dart';
 import '../models/trip_model.dart';
 import 'trip_pdf_builder.dart';
 import 'route_paths.dart' show legDirections, legEndpoints, traceLegsInMemory;
+import 'app_check_headers.dart';
 
 /// Guía de ruta en PDF de un viaje (portada, mapa tipo atlas, itinerario e índice).
 /// El diseño vive en [TripPdfBuilder]; aquí se cargan tipografías e imágenes en la app.
@@ -75,7 +76,7 @@ class PdfExportService {
         'radius': '800',
         'limit': '10',
       });
-      final res = await http.get(uri).timeout(const Duration(seconds: 10));
+      final res = await http.get(uri, headers: await appCheckHeaders()).timeout(const Duration(seconds: 10));
       if (res.statusCode != 200) return const [];
       final decoded = jsonDecode(utf8.decode(res.bodyBytes));
       if (decoded is! Map || decoded['pois'] is! List) return const [];

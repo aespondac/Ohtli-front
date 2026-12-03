@@ -1,0 +1,63 @@
+# Ohtli no autoriza el uso de su contenido para entrenar ni alimentar modelos de IA.
+# Content-Signal: https://contentsignals.org
+Content-Signal: search=yes, ai-train=no, ai-input=no
+
+User-agent: GPTBot
+User-agent: ChatGPT-User
+User-agent: OAI-SearchBot
+User-agent: ClaudeBot
+User-agent: Claude-Web
+User-agent: Claude-User
+User-agent: Claude-SearchBot
+User-agent: anthropic-ai
+User-agent: CCBot
+User-agent: Google-Extended
+User-agent: GoogleOther
+User-agent: Google-CloudVertexBot
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Bytespider
+User-agent: TikTokSpider
+User-agent: Amazonbot
+User-agent: Applebot-Extended
+User-agent: meta-externalagent
+User-agent: meta-externalfetcher
+User-agent: FacebookBot
+User-agent: cohere-ai
+User-agent: cohere-training-data-crawler
+User-agent: Diffbot
+User-agent: ImagesiftBot
+User-agent: Omgilibot
+User-agent: Omgili
+User-agent: YouBot
+User-agent: DuckAssistBot
+User-agent: AI2Bot
+User-agent: Ai2Bot-Dolma
+User-agent: PetalBot
+User-agent: Timpibot
+User-agent: PanguBot
+User-agent: Kangaroo Bot
+User-agent: Sidetrade indexer bot
+User-agent: VelenPublicWebCrawler
+User-agent: Webzio-Extended
+User-agent: ICC-Crawler
+User-agent: iaskspider/2.0
+User-agent: ISSCyberRiskCrawler
+User-agent: MistralAI-User
+User-agent: Brightbot 1.0
+User-agent: img2dataset
+User-agent: Crawl4AI
+User-agent: FirecrawlAgent
+User-agent: Scrapy
+User-agent: Bravebot
+User-agent: Andibot
+User-agent: LinerBot
+Disallow: /
+
+User-agent: *
+Disallow: /api/
+Disallow: /v1/
+Disallow: /pois_catalog.json
+Disallow: /__sso/
+Disallow: /__directory/
+Allow: /

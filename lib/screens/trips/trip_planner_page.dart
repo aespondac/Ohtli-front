@@ -52,6 +52,7 @@ import '../places/places_page.dart';
 import 'trip_viewer_page.dart';
 import 'trip_editor_page.dart';
 import 'group_trip_page.dart';
+import '../../services/app_check_headers.dart';
 
 /// Valor para «Como venga» en las opciones de administrador (quita la opción).
 class _AdminReset {
@@ -1366,7 +1367,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     if (ids.isEmpty) return out;
     try {
       final uri = Uri.parse('$_apiUrl/v1/pois').replace(queryParameters: {'ids': ids.take(200).join(',')});
-      final response = await http.get(uri).timeout(const Duration(seconds: 60));
+      final response = await http.get(uri, headers: await appCheckHeaders()).timeout(const Duration(seconds: 60));
       if (response.statusCode != 200) throw Exception('HTTP ${response.statusCode}');
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       for (final item in ((decoded as Map)['pois'] as List? ?? const [])) {

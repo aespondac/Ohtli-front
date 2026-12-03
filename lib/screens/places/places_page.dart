@@ -22,6 +22,7 @@ import '../../widgets/poi_card.dart';
 import '../../widgets/poi_detail_dialog.dart';
 import '../../widgets/trip_planner_dialog.dart';
 import '../../utils/friendly_errors.dart';
+import '../../services/app_check_headers.dart';
 
 class PlacesPage extends StatefulWidget {
   final VoidCallback? onBack;
@@ -102,7 +103,7 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
     if (missing.isEmpty) return false;
     try {
       final uri = Uri.parse('$_apiUrl/v1/pois').replace(queryParameters: {'ids': missing.join(',')});
-      final response = await http.get(uri).timeout(const Duration(seconds: 60));
+      final response = await http.get(uri, headers: await appCheckHeaders()).timeout(const Duration(seconds: 60));
       if (response.statusCode != 200) throw Exception('HTTP ${response.statusCode}');
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       for (final poi in _parsePois((decoded as Map)['pois'] as List, keepClosed: true)) {
@@ -132,7 +133,7 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
   static Future<List<Poi>> _fetchStaticCatalog() async {
     if (!kIsWeb) throw Exception('Solo web');
     final uri = Uri.parse('${Uri.base.origin}/pois_catalog.json');
-    final response = await http.get(uri).timeout(const Duration(seconds: 15));
+    final response = await http.get(uri, headers: await appCheckHeaders()).timeout(const Duration(seconds: 15));
     if (response.statusCode != 200) throw Exception('HTTP ${response.statusCode}');
     // Si el archivo no existe, Hosting devuelve index.html: jsonDecode falla y se usa la API
     final body = utf8.decode(response.bodyBytes);
@@ -144,7 +145,7 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
   /// Catálogo vivo desde la API. El tiempo de espera cubre el arranque en frío (~1 min).
   static Future<List<Poi>> _fetchApiCatalog({bool forceRefresh = false}) async {
     final uri = Uri.parse('$_apiUrl/v1/pois${forceRefresh ? "?refresh=true" : ""}');
-    final response = await http.get(uri).timeout(const Duration(seconds: 90));
+    final response = await http.get(uri, headers: await appCheckHeaders()).timeout(const Duration(seconds: 90));
     if (response.statusCode != 200) throw Exception('HTTP ${response.statusCode}');
     final body = utf8.decode(response.bodyBytes);
     final list = _parseCatalog(jsonDecode(body));
@@ -520,7 +521,7 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
     setState(() => _isSearchingRemote = true);
     try {
       final uri = Uri.parse('$_apiUrl/v1/pois').replace(queryParameters: {'q': q, 'limit': '80'});
-      final response = await http.get(uri).timeout(const Duration(seconds: 60));
+      final response = await http.get(uri, headers: await appCheckHeaders()).timeout(const Duration(seconds: 60));
       if (response.statusCode != 200) throw Exception('HTTP ${response.statusCode}');
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
       final pois = _parsePois((decoded as Map)['pois'] as List);

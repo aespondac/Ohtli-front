@@ -25,6 +25,7 @@ import '../screens/places/places_page.dart';
 import '../screens/trips/trip_screens.dart' deferred as trips;
 import 'deferred_view.dart';
 import 'trip_planner_dialog.dart';
+import '../services/app_check_headers.dart';
 
 class PoiDetailDialog extends StatefulWidget {
   final Poi poi;
@@ -337,7 +338,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
         'radius': _nearbyRadius.toInt().toString(),
         'limit': '14',
       });
-      final res = await http.get(uri).timeout(const Duration(seconds: 8));
+      final res = await http.get(uri, headers: await appCheckHeaders()).timeout(const Duration(seconds: 8));
       if (res.statusCode != 200) return null;
       final decoded = jsonDecode(res.body);
       if (decoded is! Map || decoded['pois'] is! List) return null;

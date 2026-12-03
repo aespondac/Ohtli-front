@@ -12,6 +12,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/trip_model.dart';
 import '../theme/cdmx_photos.dart';
+import 'app_check_headers.dart';
 
 /// Encuentra la ubicación de una parada que no la trae guardada: primero en el catálogo
 /// (o en la sugerencia de la que salió) y, si no, buscando su nombre en Google Places
@@ -45,7 +46,7 @@ class PlaceLocator {
     return _engineDocs.putIfAbsent(id, () async {
       try {
         final uri = Uri.parse('$_apiUrl/v1/pois').replace(queryParameters: {'ids': id});
-        final res = await http.get(uri).timeout(const Duration(seconds: 8));
+        final res = await http.get(uri, headers: await appCheckHeaders()).timeout(const Duration(seconds: 8));
         if (res.statusCode != 200) return null;
         final decoded = jsonDecode(res.body);
         final list = decoded is Map ? decoded['pois'] : null;
