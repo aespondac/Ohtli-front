@@ -25,6 +25,7 @@ import '../../services/option_trip.dart';
 import '../../services/mood_idea_service.dart';
 import '../../services/place_search.dart';
 import '../../services/trip_intent_service.dart';
+import '../../services/zone_search.dart';
 import '../../config/admin.dart' show isSuperUser;
 import '../../services/prompt_people.dart';
 import '../../services/friend_options.dart';
@@ -262,6 +263,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   final Map<String, FocusNode> _menuFirstItem = {};
   // Botones del Evaluador: zona a la que quiere ir, categorías a evitar y ritmo de visita
   String? _zoneName;
+  // Colonia, alcaldía o CP: centro y radio (las zonas conocidas no los llevan; el motor ya las tiene)
+  Map<String, double>? _zoneCenter;
+  double? _zoneRadiusKm;
   final Set<String> _avoidCategories = {};
   double? _stayFactor;
   bool _directionsNoticeShown = false;
@@ -1201,6 +1205,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         requiredPoiIds: [for (final p in _requiredPlaces) p.poiId],
         wantsDirections: _wantsDirections ? true : null,
         zoneName: _zoneName,
+        zoneCenter: _zoneCenter,
+        zoneRadiusKm: _zoneRadiusKm,
         avoidCategories: _avoidCategories.isEmpty ? null : _avoidCategories.toList(),
         stayFactor: _stayFactor,
         adminOptions: isSuperUser() && _adminOptions.isNotEmpty ? Map.of(_adminOptions) : null,
@@ -3431,21 +3437,124 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     );
   }
 
-  /// «+ Zona»: a qué zona quieres ir. El recorrido sale de tu inicio y busca los lugares ahí.
+  /// «Zona»: cualquier colonia, alcaldía o código postal de la CDMX (buscador de OpenStreetMap),
+  /// o una de las zonas conocidas con un toque. La etiqueta guarda el centro y el radio.
   Future<void> _addZoneChip({int? replaceIndex}) async {
-    final z = await _sheet<String>('¿A qué zona quieres ir?', (ctx, setSheet) => Column(
+    final ctrl = TextEditingController();
+    Timer? debounce;
+    var results = <ZoneResult>[];
+    var searching = false;
+    var searchedFor = '';
+    final pick = await _sheet<Object>('¿A qué zona quieres ir?', (ctx, setSheet) {
+      void runSearch(String q) {
+        debounce?.cancel();
+        if (q.trim().length < 3) {
+          setSheet(() {
+            results = [];
+            searching = false;
+            searchedFor = '';
+          });
+          return;
+        }
+        setSheet(() => searching = true);
+        debounce = Timer(const Duration(milliseconds: 500), () async {
+          final r = await ZoneSearch.search(q);
+          if (!ctx.mounted || ctrl.text != q) return;
+          setSheet(() {
+            results = r;
+            searching = false;
+            searchedFor = q.trim();
+          });
+        });
+      }
+
+      return SingleChildScrollView(
+        child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Saldrás de tu punto de inicio y los lugares se buscan en esa zona.', style: OhtliUi.body(size: 13)),
+            Text('Cualquier colonia, alcaldía o código postal de la CDMX. Saldrás de tu punto de inicio y los '
+                'lugares se buscan en esa zona.', style: OhtliUi.body(size: 13)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              textInputAction: TextInputAction.search,
+              onChanged: runSearch,
+              style: GoogleFonts.inter(fontSize: 15, color: OhtliColors.onyx),
+              decoration: InputDecoration(
+                hintText: 'Ej. Doctores, Iztapalapa, 06700…',
+                prefixIcon: const Icon(Icons.search_rounded),
+                suffixIcon: searching
+                    ? const Padding(
+                        padding: EdgeInsets.all(14),
+                        child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                      )
+                    : null,
+                filled: true,
+                fillColor: OhtliColors.cardBg,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: OhtliColors.cardBorder)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: OhtliColors.cardBorder)),
+              ),
+            ),
+            if (results.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Container(
+                decoration: BoxDecoration(
+                  color: OhtliColors.cardBg,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: OhtliColors.cardBorder),
+                ),
+                child: Column(children: [
+                  for (var k = 0; k < results.length; k++) ...[
+                    if (k > 0) Divider(height: 1, color: OhtliColors.cardBorder),
+                    ListTile(
+                      leading: Icon(
+                        switch (results[k].kind) {
+                          'CP' => Icons.markunread_mailbox_outlined,
+                          'Alcaldía' => Icons.account_balance_outlined,
+                          _ => Icons.location_city_rounded,
+                        },
+                        color: OhtliColors.accentText,
+                      ),
+                      title: Text(results[k].name,
+                          style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
+                      subtitle: Text('${results[k].kind} · ${results[k].detail}', style: OhtliUi.body(size: 12)),
+                      onTap: () => Navigator.of(ctx).pop(results[k]),
+                    ),
+                  ],
+                ]),
+              ),
+            ] else if (!searching && searchedFor.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('No encontramos «$searchedFor» en la CDMX. Prueba con el nombre de la colonia, la alcaldía o el código postal.',
+                  style: OhtliUi.body(size: 12.5)),
+            ],
+            const SizedBox(height: 16),
+            Text('ZONAS POPULARES', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
             const SizedBox(height: 10),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final z in _zones)
                 OhtliChoiceChip(label: z, icon: Icons.explore_rounded, selected: z == _zoneName, onTap: () => Navigator.of(ctx).pop(z)),
             ]),
           ],
-        ));
-    if (z == null || !mounted) return;
+        ),
+      );
+    });
+    debounce?.cancel();
+    ctrl.dispose();
+    if (pick == null || !mounted) return;
+    if (pick is ZoneResult) {
+      final text = switch (pick.kind) {
+        'CP' => 'en el código postal ${pick.name.replaceFirst('CP ', '')}',
+        'Alcaldía' => 'en la alcaldía ${pick.name}',
+        _ => 'en la colonia ${pick.name}',
+      };
+      _placeChip(PromptChip(kind: 'zone', text: text, label: 'Zona · ${pick.name}', icon: Icons.explore_rounded,
+          pinned: true, value: pick.name, data: pick.toData()), replaceIndex);
+      return;
+    }
+    final z = pick as String;
     _placeChip(PromptChip(kind: 'zone', text: 'en la zona de $z', label: 'Zona · $z', icon: Icons.explore_rounded,
         pinned: true, value: z, data: {'zone': z}), replaceIndex);
   }
@@ -3588,6 +3697,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     // Zona: la de la etiqueta (del texto o del botón); el motor busca ahí y sale del inicio hacia ella
     final zoneChip = _customMoodController.chips.where((c) => c.kind == 'zone').firstOrNull;
     _zoneName = zoneChip == null ? null : (zoneChip.data?['zone'] ?? zoneChip.value)?.toString();
+    final zc = zoneChip?.data?['center'];
+    _zoneCenter = zc is Map && zc['lat'] is num && zc['lng'] is num
+        ? {'lat': (zc['lat'] as num).toDouble(), 'lng': (zc['lng'] as num).toDouble()}
+        : null;
+    _zoneRadiusKm = _zoneCenter == null ? null : (zoneChip?.data?['radius_km'] as num?)?.toDouble();
   }
 
   /// Etiqueta del conflicto: la que ocupa su tramo del texto o, sin tramo, la de su tipo.
@@ -3805,8 +3919,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             warning: warning);
       case 'zone':
         // Zona a la que quiere ir («al zócalo»): el motor busca ahí aunque el inicio esté lejos
+        // Colonia, alcaldía o CP: el motor manda su centro y radio
         return PromptChip(kind: 'zone', text: text, label: 'Zona · ${sp.name ?? text}', icon: Icons.explore_rounded,
-            value: sp.value, warning: warning);
+            value: sp.value, warning: warning, data: sp.data == null ? null : {'zone': sp.name ?? text, ...sp.data!});
       case 'kids':
         return PromptChip(kind: 'kids', text: text, label: 'Van niños', icon: Icons.child_care_rounded, value: true, warning: warning);
       case 'pace':

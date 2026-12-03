@@ -61,6 +61,9 @@ class ItineraryBlackboardService {
     bool? withKids,
     // Botones de «Cuéntanos tu viaje»: zona a la que quiere ir, categorías a evitar y ritmo de visita
     String? zoneName,
+    // Colonia, alcaldía o CP: centro y radio de la zona (el motor busca ahí)
+    Map<String, double>? zoneCenter,
+    double? zoneRadiusKm,
     List<String>? avoidCategories,
     double? stayFactor,
     // Opciones del Agente Evaluador para el superusuario (el motor las ignora para los demás)
@@ -132,6 +135,8 @@ class ItineraryBlackboardService {
       'defined_fields': ?definedFields,
       'accessibility': ?accessibility,
       'zone_name': ?zoneName,
+      'zone_center': ?zoneCenter,
+      'zone_radius_km': ?zoneRadiusKm,
       'avoid_categories': ?avoidCategories,
       'stay_factor': ?stayFactor,
       'admin_options': ?adminOptions,

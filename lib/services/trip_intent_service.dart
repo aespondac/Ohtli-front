@@ -129,7 +129,10 @@ class IntentSpan {
   final String? name;
   final String? photoUrl;
   final String? category;
-  const IntentSpan(this.start, this.end, this.kind, {this.value, this.poiId, this.name, this.photoUrl, this.category});
+  // Datos extra del tramo (zona: centro y radio de una colonia, alcaldía o CP)
+  final Map<String, dynamic>? data;
+  const IntentSpan(this.start, this.end, this.kind,
+      {this.value, this.poiId, this.name, this.photoUrl, this.category, this.data});
 }
 
 /// Algo que no se puede cumplir tal como se pidió (presupuesto negativo, lugar no encontrado…).
@@ -252,7 +255,8 @@ class TripIntent {
                 poiId: sp['poi_id']?.toString(),
                 name: sp['name']?.toString(),
                 photoUrl: (sp['photo_url']?.toString().isNotEmpty ?? false) ? sp['photo_url'].toString() : null,
-                category: sp['category']?.toString()),
+                category: sp['category']?.toString(),
+                data: sp['data'] is Map ? Map<String, dynamic>.from(sp['data'] as Map) : null),
       ],
       conflicts: [
         for (final c in (j['conflicts'] as List?) ?? const [])
