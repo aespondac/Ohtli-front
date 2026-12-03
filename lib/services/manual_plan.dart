@@ -2,7 +2,7 @@ import '../models/poi_model.dart';
 import '../models/trip_model.dart';
 
 /// Forma de la ruta a partir de lo elegido en el asistente: 'anillo' (ida y vuelta) o, en la
-/// abierta, los extremos que se fijaron ('inicio', 'fin' o 'ambos').
+/// abierta, los extremos que se fijaron ('inicio', 'fin', 'ambos' o, con descripción, 'libre').
 String routeShapeOf(String topology, String openEnds) => topology == 'anillo' ? 'anillo' : openEnds;
 
 /// Paradas con las que arranca un plan hecho a mano: el punto de partida y, según la forma,
@@ -18,7 +18,7 @@ List<TripSection> manualPlanSections({
   required String Function(String tag) newId,
 }) {
   final out = <TripSection>[];
-  final bool fixesStart = routeShape != 'fin';
+  final bool fixesStart = routeShape != 'fin' && routeShape != 'libre';
   final bool fixesEnd = routeShape == 'fin' || routeShape == 'ambos';
   final name = originName.trim();
 
@@ -72,7 +72,7 @@ List<TripSection> manualPlanSections({
 String manualPlanTitle({required String routeShape, String originName = '', String destinationName = ''}) {
   final o = originName.trim();
   final d = destinationName.trim();
-  if (routeShape != 'fin' && o.isNotEmpty) return 'Ruta desde $o';
+  if (routeShape != 'fin' && routeShape != 'libre' && o.isNotEmpty) return 'Ruta desde $o';
   if (d.isNotEmpty) return 'Ruta hacia $d';
   return 'Nuevo viaje';
 }

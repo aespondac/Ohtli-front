@@ -713,8 +713,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     }
 
     final originName = (req['origin_name'] ?? _selectedOriginName).toString();
-    final start = point(req['origin'], originName.isEmpty ? 'Punto de partida' : originName);
     final route = (option['route'] as List?) ?? const [];
+    final topology = (req['topology'] ?? '').toString();
+    // «fin» y «libre» empiezan en la primera parada: el origen de la solicitud no es un punto de paso
+    final openStart = topology == 'fin' || topology == 'libre';
+    Map<String, dynamic>? firstStop;
+    if (openStart && route.isNotEmpty && route.first is Map) {
+      final m = route.first as Map;
+      firstStop = point(m['location'] ?? m, (m['name'] ?? 'Primera parada').toString());
+    }
+    final start = openStart ? firstStop : point(req['origin'], originName.isEmpty ? 'Punto de partida' : originName);
     Map<String, dynamic>? lastStop;
     if (route.isNotEmpty && route.last is Map) {
       final m = route.last as Map;
@@ -722,7 +730,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     }
     final finalLeg = option['final_leg'];
     final toOrigin = finalLeg is Map && finalLeg['to'] == 'origin';
-    final topology = (req['topology'] ?? '').toString();
     Map<String, dynamic>? end;
     if (toOrigin || topology == 'anillo') {
       end = start;
@@ -1066,12 +1073,31 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   }
 
 
+  /// Centro de la búsqueda cuando la persona no dijo dónde empieza: la colonia o alcaldía que
+  /// nombró, si no su casa (dirección guardada) y si no el Centro. Las zonas conocidas («en
+  /// Coyoacán») las ubica el motor por su cuenta.
+  ({Map<String, double>? coords, String name}) get _freeStartCenter {
+    if (_zoneCenter != null) return (coords: _zoneCenter, name: _zoneName ?? 'Zona elegida');
+    for (final a in _userSavedAddresses) {
+      final label = (a['label'] ?? a['customName'] ?? a['name'] ?? '').toString();
+      final lower = label.toLowerCase();
+      if ((lower.contains('casa') || lower.contains('home')) && a['lat'] is num && a['lng'] is num) {
+        return (coords: {'lat': (a['lat'] as num).toDouble(), 'lng': (a['lng'] as num).toDouble()}, name: label);
+      }
+    }
+    return (coords: null, name: 'Ciudad de México');
+  }
+
   /// Lo que el motor necesita de la ruta: origen, forma (anillo, radio, fin o elipse, como en
   /// core/topology.py), destino e intención. Si falta el punto final, avisa y devuelve null.
   ({Map<String, double> origin, String originName, String topology, Map<String, double>? destination, String mood})?
       _engineRoute() {
-    final coords = (!_fixesOrigin ? _destinationCoords : null) ?? _selectedOriginCoords ?? {'lat': 19.4326, 'lng': -99.1332};
-    final bool needsDestination = _selectedTopology == 'radio' && _openEnds != 'inicio';
+    final free = _selectedTopology == 'radio' && _openEnds == 'libre';
+    final coords = (free ? _freeStartCenter.coords : null) ??
+        (!_fixesOrigin ? _destinationCoords : null) ??
+        _selectedOriginCoords ??
+        {'lat': 19.4326, 'lng': -99.1332};
+    final bool needsDestination = _fixesDestination;
     if (needsDestination && _destinationCoords == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -1083,9 +1109,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     }
     final topology = _selectedTopology == 'anillo'
         ? 'anillo'
-        : (_openEnds == 'fin' ? 'fin' : (_openEnds == 'ambos' ? 'elipse' : 'radio'));
+        : (free ? 'libre' : (_openEnds == 'fin' ? 'fin' : (_openEnds == 'ambos' ? 'elipse' : 'radio')));
     final mood = _moodForEngine;
-    final originName = !_fixesOrigin && _destinationName.isNotEmpty
+    final originName = free
+        ? _freeStartCenter.name
+        : !_fixesOrigin && _destinationName.isNotEmpty
         ? _destinationName
         : (_originSearchController.text.trim().isNotEmpty
             ? _originSearchController.text.trim()
@@ -3679,6 +3707,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           _selectedOriginCoords = {'lat': (d['lat'] as num).toDouble(), 'lng': (d['lng'] as num).toDouble()};
           _originSearchController.text = _selectedOriginName;
           _prefilled.add('origin');
+          if (_selectedTopology == 'radio' && _openEnds == 'libre') _openEnds = 'inicio';
+          if (_selectedTopology == 'radio' && _openEnds == 'fin') _openEnds = 'ambos';
         case 'destination':
           _destinationName = d['name'].toString();
           _destinationCoords = {'lat': (d['lat'] as num).toDouble(), 'lng': (d['lng'] as num).toDouble()};
@@ -3729,13 +3759,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           _selectedTopology = 'anillo';
         case 'open_route':
           _selectedTopology = 'radio';
-          if (_destinationCoords == null) _openEnds = 'inicio';
+          if (_destinationCoords == null) _openEnds = _selectedOriginCoords != null ? 'inicio' : 'libre';
       }
     }
     // «Ruta abierta» escrita en el texto (no del menú) también cuenta
     if (_customMoodController.chips.any((c) => c.kind == 'open_route' && !c.pinned)) {
       _selectedTopology = 'radio';
-      if (_destinationCoords == null) _openEnds = 'inicio';
+      if (_destinationCoords == null) _openEnds = _selectedOriginCoords != null ? 'inicio' : 'libre';
     }
     // Evitar, ritmo, niños y ahorro también cuando vienen del texto (no solo de un botón)
     for (final c in _customMoodController.chips.where((c) => !c.pinned)) {
@@ -4120,11 +4150,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         filled.add('companions');
       }
       if (it.roundTrip != null || it.destination != null) filled.add('shape');
+      final hasOrigin = it.origin != null || _selectedOriginCoords != null;
       if (it.roundTrip == true) {
         _selectedTopology = 'anillo';
       } else if (it.destination != null) {
         _selectedTopology = 'radio';
         _openEnds = it.origin != null ? 'ambos' : 'fin';
+      } else if (!hasOrigin) {
+        // No dijo dónde empieza: no se le pregunta; se empieza en la primera parada
+        _selectedTopology = 'radio';
+        _openEnds = 'libre';
       } else if (it.roundTrip == false) {
         _selectedTopology = 'radio';
         _openEnds = 'inicio';
@@ -4180,17 +4215,28 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     return null;
   }
 
-  /// Lo que la descripción no mencionó y hay que preguntar en «Completa tu plan».
+  /// Lo esencial que la descripción no dijo y se pregunta en «Solo nos falta un paso más»: la
+  /// fecha (siempre la define la persona), a quién invita si habló de amigos y un punto que ella
+  /// misma fijó sin ubicarlo (p. ej. «ida y vuelta» sin decir desde dónde). Lo demás (forma, medio,
+  /// presupuesto, horario, punto de partida) queda a libre criterio de los agentes, con lo que la
+  /// persona suele hacer; «Ver todo el detalle» lo muestra para quien quiera fijarlo.
   Set<String> _computeAskFields(TripIntent it) {
     return {
-      if (it.roundTrip == null && it.destination == null) 'shape',
       if ((_fixesOrigin && _selectedOriginCoords == null) || (_fixesDestination && _destinationCoords == null)) 'endpoints',
-      if (!_prefilled.contains('transport_mode')) 'transport_mode',
-      if (!_prefilled.contains('limit')) 'limit',
       if (!_prefilled.contains('travel_date')) 'travel_date',
-      if (!_prefilled.contains('schedule')) 'schedule',
       if (_companions == 'amigos' && _invitedIds.isEmpty) 'friends',
     };
+  }
+
+  /// Lo que la persona dejó libre, para decirle que lo eligen los agentes.
+  List<String> get _freeLabels {
+    final p = _prefilled;
+    return [
+      if (!_fixesOrigin && !p.contains('origin')) 'dónde empiezas',
+      if (!p.contains('transport_mode')) 'cómo te mueves',
+      if (!p.contains('limit')) 'presupuesto',
+      if (!p.contains('schedule')) 'horario',
+    ];
   }
 
   bool get _completeReady =>
@@ -4269,6 +4315,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             ),
           ],
         ),
+        if (!_showAllDetail && _freeLabels.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text('Lo que no mencionaste (${_freeLabels.join(', ')}) lo elegimos según lo que sueles hacer.',
+              style: OhtliUi.body(size: 13)),
+        ],
         for (final w in sections) ...[const SizedBox(height: 28), w],
         const SizedBox(height: 32),
         Align(
@@ -4859,8 +4910,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // ==========================================
   // PASO 1: PUNTO DE PARTIDA Y DIRECCIONES
   // ==========================================
-  bool get _fixesOrigin => !(_selectedTopology == 'radio' && _openEnds == 'fin');
-  bool get _fixesDestination => _selectedTopology == 'radio' && _openEnds != 'inicio';
+  // «libre» (solo con descripción): la persona no dijo dónde empieza ni dónde termina; el recorrido
+  // empieza en la primera parada y termina en la última (libre criterio del agente).
+  bool get _fixesOrigin => !(_selectedTopology == 'radio' && (_openEnds == 'fin' || _openEnds == 'libre'));
+  bool get _fixesDestination => _selectedTopology == 'radio' && (_openEnds == 'fin' || _openEnds == 'ambos');
 
   /// Tipo de ruta (ida y vuelta o abierta) y, en la abierta, qué extremos fija la persona.
   Widget _buildRouteShapeSection() {
@@ -4896,10 +4949,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final o in const [
-                ('inicio', 'Solo el inicio', Icons.trip_origin_rounded),
-                ('fin', 'Solo el final', Icons.flag_rounded),
-                ('ambos', 'Inicio y final', Icons.route_rounded),
+              for (final o in [
+                const ('inicio', 'Solo el inicio', Icons.trip_origin_rounded),
+                const ('fin', 'Solo el final', Icons.flag_rounded),
+                const ('ambos', 'Inicio y final', Icons.route_rounded),
+                // Solo con descripción: sin puntos fijos, los elige el agente
+                if (_intent != null) const ('libre', 'Ninguno', Icons.shuffle_rounded),
               ])
                 OhtliChoiceChip(
                   label: o.$2,
@@ -4918,7 +4973,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 ? 'Empiezas en tu punto de partida y terminas en la última parada.'
                 : (_openEnds == 'fin'
                     ? 'Empiezas en la primera parada y terminas en el punto que elijas.'
-                    : 'Empiezas en tu punto de partida y terminas en el punto que elijas.'),
+                    : (_openEnds == 'libre'
+                        ? 'Empiezas en la primera parada y terminas en la última; Ohtli elige la zona.'
+                        : 'Empiezas en tu punto de partida y terminas en el punto que elijas.')),
             style: OhtliUi.body(size: 12.5),
           ),
         ],

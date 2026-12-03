@@ -39,6 +39,13 @@ void main() {
       expect(ambos.cast<PlaceSection>().map((p) => p.title), ['Zócalo', 'Coyoacán']);
     });
 
+    test('libre (con descripción): sin punto de partida ni de llegada', () {
+      final libre = manualPlanSections(
+          routeShape: 'libre', originName: 'Casa', origin: zocalo, destinationName: 'Coyoacán', destination: coyoacan, newId: id);
+      expect(libre, isEmpty);
+      expect(manualPlanTitle(routeShape: 'libre', originName: 'Casa'), 'Nuevo viaje');
+    });
+
     test('ids distintos y título según la forma', () {
       final s = manualPlanSections(routeShape: 'anillo', originName: 'Zócalo', origin: zocalo, newId: id);
       expect(s.first.id, isNot(s.last.id));
