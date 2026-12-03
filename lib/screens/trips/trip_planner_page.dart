@@ -240,6 +240,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // Detección mientras se escribe (sin Gemini) y conflictos por resolver antes de avanzar
   Timer? _detectTimer;
   int _detectSeq = 0;
+  // Ideas para empezar: se alternan solas cada pocos segundos (se pausan con el puntero encima)
+  Timer? _ideaTimer;
+  int _ideaPage = 0;
+  bool _ideasHovered = false;
   List<_PromptConflict> _liveConflicts = [];
   // Personas de la descripción: destinataria de la sorpresa y acompañantes
   PeopleDetection _people = const PeopleDetection();
@@ -613,6 +617,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   @override
   void initState() {
     super.initState();
+    _ideaTimer = Timer.periodic(const Duration(seconds: 7), (_) {
+      if (!mounted || _ideasHovered || _currentStep != PlannerStep.describe) return;
+      if (_customMoodController.plainText.trim().isNotEmpty) return;
+      setState(() => _ideaPage++);
+    });
     _loadUserSavedAddresses();
     SavedPlaces.ensureStarted();
     SavedPlaces.ids.addListener(_loadSavedPlaces);
@@ -816,6 +825,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     _originSearchController.dispose();
     _destinationSearchController.dispose();
     _detectTimer?.cancel();
+    _ideaTimer?.cancel();
     for (final n in [..._menuFocus.values, ..._menuFirstItem.values]) {
       n.dispose();
     }
@@ -1849,7 +1859,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             child: Center(
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxWidth: _currentStep == PlannerStep.routeTriadCarousel
+                  maxWidth: _currentStep == PlannerStep.routeTriadCarousel || _currentStep == PlannerStep.describe
                       ? double.infinity
                       : (_currentStep == PlannerStep.startingPoint ||
                               (_currentStep == PlannerStep.complete &&
@@ -1863,6 +1873,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                         padding: EdgeInsets.only(top: isMobile ? 8 : 16),
                         child: _buildStepContent(isMobile),
                       )
+                    // «Cuéntanos tu viaje» ocupa toda la pantalla: ideas al centro y la caja abajo
+                    : _currentStep == PlannerStep.describe
+                    ? SizedBox.expand(child: _buildDescribeStep(isMobile))
                     : SingleChildScrollView(
                         physics: const BouncingScrollPhysics(),
                         padding: EdgeInsets.symmetric(
@@ -2061,181 +2074,196 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     final text = _customMoodController.plainText.trim();
     final hasConflicts = _liveConflicts.isNotEmpty || _endpointIssues.isNotEmpty;
     final canSend = text.length >= 3 && !_intentLoading && !hasConflicts;
+    final hPad = isMobile ? 16.0 : 24.0;
+    // En escritorio la caja (y lo que la acompaña) ocupa el 85 % del ancho; en móvil, todo
+    Widget wide(Widget child) =>
+        isMobile ? child : Center(child: FractionallySizedBox(widthFactor: 0.85, child: child));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(height: isMobile ? 8 : 36),
-        // Encabezado centrado
-        Center(
-          child: Container(
-            width: 44,
-            height: 44,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [OhtliColors.stormyTeal, OhtliColors.xoconostle],
+        // Arriba el encabezado; al centro, las ideas que se alternan (o los conflictos al escribir)
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, c) => SingleChildScrollView(
+              physics: const BouncingScrollPhysics(),
+              padding: EdgeInsets.symmetric(horizontal: hPad),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: c.maxHeight),
+                child: IntrinsicHeight(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(height: isMobile ? 12 : 28),
+                      Center(
+                        child: Container(
+                          width: 44,
+                          height: 44,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [OhtliColors.stormyTeal, OhtliColors.xoconostle],
+                            ),
+                          ),
+                          child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 22),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text('Cuéntanos tu viaje', textAlign: TextAlign.center, style: OhtliUi.title(size: isMobile ? 28 : 36)),
+                      const SizedBox(height: 8),
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 560),
+                          child: Text(
+                            'Escríbelo como se lo contarías a alguien: qué quieres ver o comer, cuándo, desde dónde, '
+                            'cómo te mueves, con quién vas y cuánto quieres gastar.',
+                            textAlign: TextAlign.center,
+                            style: OhtliUi.body(size: 14),
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      SizedBox(height: isMobile ? 20 : 24),
+                      AnimatedOpacity(
+                        duration: const Duration(milliseconds: 250),
+                        opacity: text.isEmpty ? 1 : 0,
+                        child: IgnorePointer(
+                          ignoring: text.isNotEmpty,
+                          child: Visibility(visible: text.isEmpty, child: wide(_buildSuggestionCards(isMobile))),
+                        ),
+                      ),
+                      SizedBox(height: isMobile ? 20 : 24),
+                      const Spacer(),
+                      if (hasConflicts) ...[wide(_buildConflictsCard()), const SizedBox(height: 12)],
+                    ],
+                  ),
+                ),
               ),
             ),
-            child: const Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 22),
           ),
         ),
-        const SizedBox(height: 14),
-        Text('Cuéntanos tu viaje', textAlign: TextAlign.center, style: OhtliUi.title(size: isMobile ? 28 : 36)),
-        const SizedBox(height: 8),
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: Text(
-              'Escríbelo como se lo contarías a alguien: qué quieres ver o comer, cuándo, desde dónde, '
-              'cómo te mueves, con quién vas y cuánto quieres gastar.',
-              textAlign: TextAlign.center,
-              style: OhtliUi.body(size: 14),
-            ),
-          ),
-        ),
-        // Ejemplos entre el título y la caja. Se desvanecen al escribir, pero en escritorio su espacio
-        // se conserva: si no, la caja brincaba con la primera letra.
-        SizedBox(height: isMobile ? 20 : 28),
-        AnimatedOpacity(
-          duration: const Duration(milliseconds: 250),
-          opacity: text.isEmpty ? 1 : 0,
-          child: IgnorePointer(
-            ignoring: text.isNotEmpty,
-            child: Visibility(
-              visible: text.isEmpty || !isMobile,
-              maintainSize: !isMobile,
-              maintainAnimation: !isMobile,
-              maintainState: !isMobile,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        // Abajo, como en un chat: aviso de IA, la caja y los controles avanzados
+        Padding(
+          padding: EdgeInsets.fromLTRB(hPad, 4, hPad, isMobile ? 6 : 14),
+          child: wide(Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Aviso de IA (Términos, sección 6), justo arriba de la caja (abajo de la pantalla)
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('IDEAS PARA EMPEZAR', textAlign: TextAlign.center, style: OhtliUi.eyebrow(OhtliColors.subtleText)),
-                  const SizedBox(height: 12),
-                  _buildSuggestionCards(isMobile),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 1),
+                    child: Icon(Icons.info_outline_rounded, size: 14, color: OhtliColors.subtleText),
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text.rich(
+                      TextSpan(
+                        style: OhtliUi.body(size: 11.5),
+                        children: [
+                          const TextSpan(
+                              text: 'La IA de Ohtli puede cometer errores: verifica siempre lo que se llenó y los resultados. '
+                                  'Lo que le escribes es tu responsabilidad. '),
+                          TextSpan(
+                            text: 'Términos',
+                            style: const TextStyle(decoration: TextDecoration.underline, fontWeight: FontWeight.w600),
+                            recognizer: TapGestureRecognizer()..onTap = () => web.window.open('/tyc', '_blank'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ],
               ),
-            ),
-          ),
-        ),
-        SizedBox(height: isMobile ? 20 : 32),
-        // Aviso de IA (Términos, sección 6), justo arriba de la caja (abajo de la pantalla)
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(top: 1),
-              child: Icon(Icons.info_outline_rounded, size: 14, color: OhtliColors.subtleText),
-            ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text.rich(
-                TextSpan(
-                  style: OhtliUi.body(size: 11.5),
+              const SizedBox(height: 10),
+              // La caja: texto con etiquetas y, abajo, los botones para agregar y el de enviar
+              Container(
+                decoration: BoxDecoration(
+                  color: OhtliColors.cardBg,
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(color: OhtliColors.stormyTeal.withValues(alpha: 0.22)),
+                  boxShadow: [
+                    BoxShadow(color: OhtliColors.stormyTeal.withValues(alpha: 0.10), blurRadius: 28, offset: const Offset(0, 10)),
+                    BoxShadow(color: OhtliColors.xoconostle.withValues(alpha: 0.06), blurRadius: 40, offset: const Offset(0, 16)),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const TextSpan(
-                        text: 'La IA de Ohtli puede cometer errores: verifica siempre lo que se llenó y los resultados. '
-                            'Lo que le escribes es tu responsabilidad. '),
-                    TextSpan(
-                      text: 'Términos',
-                      style: const TextStyle(decoration: TextDecoration.underline, fontWeight: FontWeight.w600),
-                      recognizer: TapGestureRecognizer()..onTap = () => web.window.open('/tyc', '_blank'),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(22, 18, 22, 6),
+                      child: TextField(
+                        controller: _customMoodController,
+                        minLines: 3,
+                        maxLines: 9,
+                        maxLength: 1200,
+                        autofocus: true,
+                        style: GoogleFonts.inter(fontSize: 16, color: OhtliColors.onyx, height: 1.9),
+                        cursorColor: OhtliColors.stormyTeal,
+                        decoration: InputDecoration(
+                          hintText: 'Quiero ir al Museo Soumaya el sábado en la tarde, salgo de la Roma en metro, con 400 pesos…',
+                          hintStyle: GoogleFonts.inter(fontSize: 15, color: OhtliColors.subtleText),
+                          border: InputBorder.none,
+                          isDense: true,
+                          counterText: '',
+                        ),
+                        onChanged: (_) => _scheduleDetect(),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 4, 10, 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(child: _buildAddChipsBar()),
+                          const SizedBox(width: 10),
+                          _buildSendButton(canSend),
+                        ],
+                      ),
                     ),
                   ],
                 ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        // La caja: texto con etiquetas y, abajo, los botones para agregar y el de enviar
-        Container(
-          decoration: BoxDecoration(
-            color: OhtliColors.cardBg,
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: OhtliColors.stormyTeal.withValues(alpha: 0.22)),
-            boxShadow: [
-              BoxShadow(color: OhtliColors.stormyTeal.withValues(alpha: 0.10), blurRadius: 28, offset: const Offset(0, 10)),
-              BoxShadow(color: OhtliColors.xoconostle.withValues(alpha: 0.06), blurRadius: 40, offset: const Offset(0, 16)),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 18, 22, 6),
-                child: TextField(
-                  controller: _customMoodController,
-                  minLines: isMobile ? 4 : 3,
-                  maxLines: 9,
-                  maxLength: 1200,
-                  autofocus: true,
-                  style: GoogleFonts.inter(fontSize: 16, color: OhtliColors.onyx, height: 1.9),
-                  cursorColor: OhtliColors.stormyTeal,
-                  decoration: InputDecoration(
-                    hintText: 'Quiero ir al Museo Soumaya el sábado en la tarde, salgo de la Roma en metro, con 400 pesos…',
-                    hintStyle: GoogleFonts.inter(fontSize: 15, color: OhtliColors.subtleText),
-                    border: InputBorder.none,
-                    isDense: true,
-                    counterText: '',
+              _buildAdminOptionsRow(),
+              SizedBox(height: isMobile ? 4 : 8),
+              // Controles avanzados: discretos, al final
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                runSpacing: 2,
+                children: [
+                  TextButton.icon(
+                    onPressed: _intentLoading
+                        ? null
+                        : () => setState(() {
+                              _manualMode = false;
+                              _currentStep = PlannerStep.startingPoint;
+                            }),
+                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    label: const Text('Formulario completo'),
+                    style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
                   ),
-                  onChanged: (_) => _scheduleDetect(),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 10, 10),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(child: _buildAddChipsBar()),
-                    const SizedBox(width: 10),
-                    _buildSendButton(canSend),
-                  ],
-                ),
+                  TextButton.icon(
+                    onPressed: _intentLoading
+                        ? null
+                        : () => setState(() {
+                              _manualMode = true;
+                              _currentStep = PlannerStep.startingPoint;
+                            }),
+                    icon: const Icon(Icons.edit_note_rounded, size: 18),
+                    label: const Text('Plan a mano'),
+                    style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
+                  ),
+                ],
               ),
             ],
-          ),
+          )),
         ),
-        _buildAdminOptionsRow(),
-        if (hasConflicts) ...[
-          const SizedBox(height: 14),
-          _buildConflictsCard(),
-        ],
-        SizedBox(height: isMobile ? 26 : 36),
-        // Controles avanzados: discretos, al final
-        Wrap(
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 4,
-          runSpacing: 2,
-          children: [
-            TextButton.icon(
-              onPressed: _intentLoading
-                  ? null
-                  : () => setState(() {
-                        _manualMode = false;
-                        _currentStep = PlannerStep.startingPoint;
-                      }),
-              icon: const Icon(Icons.tune_rounded, size: 16),
-              label: const Text('Formulario completo'),
-              style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
-            ),
-            TextButton.icon(
-              onPressed: _intentLoading
-                  ? null
-                  : () => setState(() {
-                        _manualMode = true;
-                        _currentStep = PlannerStep.startingPoint;
-                      }),
-              icon: const Icon(Icons.edit_note_rounded, size: 18),
-              label: const Text('Plan a mano'),
-              style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
-            ),
-          ],
-        ),
-        SizedBox(height: isMobile ? 120 : 160), // espacio para la aurora
       ],
     );
   }
@@ -2281,14 +2309,38 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         'Mañana con mis amigos, 4 lugares por el Centro: el Templo Mayor y una cantina tradicional. De 11 a 7, caminando.'),
     (Icons.pedal_bike_rounded, 'Domingo en bici',
         'Un domingo tranquilo en bici por Coyoacán: la Casa Azul, un mercado y un helado. Algo barato.'),
+    (Icons.music_note_rounded, 'Noche de jazz',
+        'El viernes en la noche quiero cenar en la Condesa y luego escuchar jazz en vivo. Voy en metrobús, con 600 pesos.'),
+    (Icons.family_restroom_rounded, 'Con niños',
+        'El domingo con mis hijos al Bosque de Chapultepec: el Papalote y un lugar para comer. Salimos a las 10 en auto.'),
+    (Icons.park_rounded, 'Mañana al aire libre',
+        'Una mañana tranquila en Xochimilco: trajinera, un mercado y comida típica. Sin prisa, con 500 pesos.'),
+    (Icons.restaurant_rounded, 'Ruta de tacos',
+        'Quiero probar tres taquerías en la Roma y la Narvarte el jueves en la noche, caminando y gastando poco.'),
+    (Icons.palette_rounded, 'Arte y café',
+        'El sábado, galerías en la San Rafael y un café de especialidad. Salgo de la ESCOM en metro, de 12 a 6.'),
+    (Icons.cake_rounded, 'Sorpresa de cumpleaños',
+        'Una sorpresa para mi pareja el domingo: desayuno bonito, el Museo Frida Kahlo y un postre. En Uber.'),
+    (Icons.account_balance_rounded, 'Historia en el Centro',
+        'Quiero conocer el Palacio de Bellas Artes, el Palacio Nacional y la Catedral en una tarde, a pie, con una comida a medio camino.'),
+    (Icons.local_mall_rounded, 'Mercados y antojos',
+        'Un recorrido por mercados: La Merced, Sonora y Jamaica, con algo de comer en cada uno. El miércoles en la mañana.'),
+    (Icons.nightlife_rounded, 'Fin de semana en la Juárez',
+        'El sábado en la noche: cena, un bar con terraza y un lugar para bailar en la Juárez. Regreso en taxi, con mil pesos.'),
   ];
 
-  /// Ideas para empezar: tarjetas del mismo alto, tres por fila (una por fila en móvil).
+  /// Ideas para empezar: un grupo que cambia solo cada pocos segundos (tres en escritorio, una en
+  /// móvil). Las tarjetas tienen el mismo alto; con el puntero encima dejan de cambiar.
   Widget _buildSuggestionCards(bool isMobile) {
     const accents = [OhtliColors.stormyTeal, OhtliColors.xoconostle, OhtliColors.cempasuchil];
-    Widget card(int i) {
+    final perPage = isMobile ? 1 : 3;
+    final pages = (_describeIdeas.length / perPage).ceil();
+    final page = _ideaPage % pages;
+    final items = [for (var k = 0; k < perPage; k++) (page * perPage + k) % _describeIdeas.length];
+
+    Widget card(int i, int slot) {
       final (icon, title, body) = _describeIdeas[i];
-      final accent = accents[i % accents.length];
+      final accent = accents[slot % accents.length];
       return Material(
         color: OhtliColors.cardBg.withValues(alpha: 0.85),
         borderRadius: BorderRadius.circular(18),
@@ -2324,7 +2376,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                   ),
                 ]),
                 const SizedBox(height: 8),
-                Text(body, maxLines: 4, overflow: TextOverflow.ellipsis, style: OhtliUi.body(size: 12.5)),
+                Text(body, maxLines: isMobile ? 3 : 4, overflow: TextOverflow.ellipsis, style: OhtliUi.body(size: 12.5)),
               ],
             ),
           ),
@@ -2332,16 +2384,68 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       );
     }
 
-    if (isMobile) {
-      return Column(children: [
-        for (var i = 0; i < _describeIdeas.length; i++) ...[if (i > 0) const SizedBox(height: 10), card(i)],
-      ]);
-    }
-    return IntrinsicHeight(
-      child: Row(
+    final group = isMobile
+        ? Column(key: ValueKey(page), children: [
+            for (var k = 0; k < items.length; k++) ...[if (k > 0) const SizedBox(height: 10), card(items[k], k)],
+          ])
+        : IntrinsicHeight(
+            key: ValueKey(page),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var k = 0; k < items.length; k++) ...[
+                  if (k > 0) const SizedBox(width: 12),
+                  Expanded(child: card(items[k], k)),
+                ],
+              ],
+            ),
+          );
+
+    return MouseRegion(
+      onEnter: (_) => _ideasHovered = true,
+      onExit: (_) => _ideasHovered = false,
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (var i = 0; i < _describeIdeas.length; i++) ...[if (i > 0) const SizedBox(width: 12), Expanded(child: card(i))],
+          Text('IDEAS PARA EMPEZAR', textAlign: TextAlign.center, style: OhtliUi.eyebrow(OhtliColors.subtleText)),
+          const SizedBox(height: 12),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 650),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (child, anim) => FadeTransition(
+              opacity: anim,
+              child: SlideTransition(
+                position: Tween(begin: const Offset(0, 0.08), end: Offset.zero).animate(anim),
+                child: child,
+              ),
+            ),
+            child: group,
+          ),
+          const SizedBox(height: 14),
+          // Puntos: en qué grupo va y permite saltar a otro
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              for (var j = 0; j < pages; j++)
+                GestureDetector(
+                  onTap: () => setState(() => _ideaPage = j),
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 300),
+                      margin: const EdgeInsets.symmetric(horizontal: 4),
+                      width: j == page ? 22 : 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: j == page ? OhtliColors.stormyTeal : OhtliColors.cardBorder,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );
