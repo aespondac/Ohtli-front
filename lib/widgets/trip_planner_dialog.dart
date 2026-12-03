@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:web/web.dart' as web;
 import '../models/poi_model.dart';
+import '../services/app_url.dart';
 import '../screens/trips/trip_screens.dart' deferred as trips;
 
 /// Wrapper de compatibilidad hacia atrás que redirige a la pantalla completa del planificador
@@ -32,4 +34,37 @@ class TripPlannerDialog {
       originName: originName,
     );
   }
+
+  /// «Cuéntanos tu viaje» desde Explorar: la caja que se escribe sola se transforma en la del
+  /// planificador (Hero) mientras el resto se funde, y la URL pasa a /planear sin recargar.
+  /// Al cerrar vuelve a la ruta de antes. También abre el planificador al entrar por /planear.
+  static bool _open = false;
+
+  static Future<void> showFromPrompt(BuildContext context) async {
+    if (_open) return;
+    _open = true;
+    try {
+      await trips.loadLibrary();
+      if (!context.mounted) return;
+      final nav = Navigator.of(context, rootNavigator: true);
+      final before = '${web.window.location.pathname}${web.window.location.search}';
+      final pushedEntry = AppUrl.normalize(web.window.location.pathname) != AppUrl.plannerPath;
+      AppUrl.instance.pendingPlanner = false;
+      AppUrl.instance.overlayPath = AppUrl.plannerPath;
+      AppUrl.instance.show(AppUrl.plannerPath);
+      await nav.push(trips.TripPlannerPage.promptRoute());
+      AppUrl.instance.overlayPath = null;
+      // Si se cerró con su flecha (no con Atrás del navegador), la URL sigue en /planear
+      if (AppUrl.enabled && AppUrl.normalize(web.window.location.pathname) == AppUrl.plannerPath) {
+        if (pushedEntry && !nav.canPop()) {
+          web.window.history.back();
+        } else {
+          AppUrl.instance.show(pushedEntry ? before : AppUrl.homeTabPaths[0]!, replace: true);
+        }
+      }
+    } finally {
+      _open = false;
+    }
+  }
 }
+

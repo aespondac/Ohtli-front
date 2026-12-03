@@ -42,6 +42,7 @@ import '../../widgets/ohtli_service_icon.dart';
 import '../../widgets/osrm_map_widget.dart';
 import '../../widgets/place_search_field.dart';
 import '../../widgets/prompt_chips.dart';
+import '../../widgets/prompt_typewriter.dart' show kPromptHeroTag, promptBoxDecoration, promptHeroShuttle;
 import '../../widgets/ohtli_aurora.dart';
 import '../../widgets/address_picker_widget.dart';
 import '../../utils/friendly_errors.dart';
@@ -135,6 +136,18 @@ class TripPlannerPage extends StatefulWidget {
       ),
     );
   }
+
+  /// Ruta del planificador abierto desde la caja de Explorar: se funde sobre Explorar (sin
+  /// deslizarse) y la caja viaja a su lugar con un Hero.
+  static Route<void> promptRoute() => PageRouteBuilder<void>(
+        transitionDuration: const Duration(milliseconds: 720),
+        reverseTransitionDuration: const Duration(milliseconds: 520),
+        pageBuilder: (_, _, _) => const TripPlannerPage(startAi: true),
+        transitionsBuilder: (_, anim, _, child) => FadeTransition(
+          opacity: CurvedAnimation(parent: anim, curve: const Interval(0.1, 0.9, curve: Curves.easeInOutCubic)),
+          child: child,
+        ),
+      );
 
   @override
   State<TripPlannerPage> createState() => _TripPlannerPageState();
@@ -2191,16 +2204,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               ),
               const SizedBox(height: 10),
               // La caja: texto con etiquetas y, abajo, los botones para agregar y el de enviar
-              Container(
-                decoration: BoxDecoration(
-                  color: OhtliColors.cardBg,
-                  borderRadius: BorderRadius.circular(28),
-                  border: Border.all(color: OhtliColors.stormyTeal.withValues(alpha: 0.22)),
-                  boxShadow: [
-                    BoxShadow(color: OhtliColors.stormyTeal.withValues(alpha: 0.10), blurRadius: 28, offset: const Offset(0, 10)),
-                    BoxShadow(color: OhtliColors.xoconostle.withValues(alpha: 0.06), blurRadius: 40, offset: const Offset(0, 16)),
-                  ],
-                ),
+              Hero(
+                tag: kPromptHeroTag,
+                flightShuttleBuilder: promptHeroShuttle,
+                child: Container(
+                decoration: promptBoxDecoration(),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -2237,6 +2245,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                     ),
                   ],
                 ),
+              ),
               ),
               _buildAdminOptionsRow(),
               SizedBox(height: isMobile ? 4 : 8),

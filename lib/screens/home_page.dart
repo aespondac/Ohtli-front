@@ -20,6 +20,7 @@ import 'friends_page.dart';
 import 'notifications_page.dart';
 import 'places/places_page.dart';
 import '../widgets/trip_planner_dialog.dart';
+import '../services/app_url.dart';
 import 'trips/trip_screens.dart' deferred as trips;
 import '../widgets/deferred_view.dart';
 import '../widgets/ohtli_live_alerts.dart';
@@ -78,11 +79,14 @@ class _HomePageState extends State<HomePage> {
     _currentIndex = widget.initialIndex;
     _syncProfilePic();
     OhtliAlerts.requestedTab.addListener(_onTabRequested);
+    AppUrl.instance.plannerRequests.addListener(_onPlannerRequest);
+    _onPlannerRequest();
   }
 
   @override
   void dispose() {
     OhtliAlerts.requestedTab.removeListener(_onTabRequested);
+    AppUrl.instance.plannerRequests.removeListener(_onPlannerRequest);
     super.dispose();
   }
 
@@ -286,8 +290,16 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _openTripPlanner() {
-    // "Quiero hacerlo por mi cuenta" abre el editor con un borrador en blanco
-    TripPlannerDialog.show(context);
+    // Desde Explorar: la caja se transforma en el planificador y la URL pasa a /planear
+    TripPlannerDialog.showFromPrompt(context);
+  }
+
+  /// Se entró por /planear (o se volvió con Adelante): se abre el planificador sobre Explorar.
+  void _onPlannerRequest() {
+    if (!mounted || !AppUrl.instance.pendingPlanner) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && AppUrl.instance.pendingPlanner) TripPlannerDialog.showFromPrompt(context);
+    });
   }
 
   @override

@@ -20,6 +20,7 @@ import '../../widgets/trip_planner_dialog.dart';
 import '../../widgets/trip_polaroid.dart';
 import '../../models/trip_model.dart';
 import '../../screens/trips/trip_screens.dart' deferred as trips;
+import '../../widgets/prompt_typewriter.dart';
 import '../../widgets/deferred_view.dart';
 import '../../widgets/featured_story_card.dart';
 
@@ -352,10 +353,8 @@ class _ExplorePageState extends State<ExplorePage> {
                         if (_featured.isNotEmpty) _buildPinnedStoriesCarousel(isMobile, isDark),
                         if (_featured.length > 1) _buildPinnedDots(),
                         const SizedBox(height: 12),
-                        ValueListenableBuilder<FeatureAccess>(
-                          valueListenable: OhtliFeatures.instance.access,
-                          builder: (_, _, _) => _buildQuickActions(isMobile, gutter),
-                        ),
+                        // «Cuéntanos tu viaje»: la caja se escribe sola y al tocarla se vuelve el planificador
+                        _buildPromptBox(isMobile, gutter),
                         const SizedBox(height: 40),
                         _buildSectionHeader(
                           gutter: gutter,
@@ -433,6 +432,14 @@ class _ExplorePageState extends State<ExplorePage> {
     );
   }
 
+  Widget _buildPromptBox(bool isMobile, double gutter) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(gutter, 8, gutter, 0),
+      child: PromptTypewriter(compact: isMobile, onTap: widget.onPlanTrip),
+    );
+  }
+
+  // ignore: unused_element
   Widget _buildQuickActions(bool isMobile, double gutter) {
     // Solo colores de la paleta: turquesa y xoconostle alternados.
     final actions = <_QuickAction>[

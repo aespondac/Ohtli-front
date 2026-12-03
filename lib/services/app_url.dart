@@ -68,6 +68,23 @@ class AppUrl {
   /// La recibe MainNavigationController: el navegador fue a [uri] (Atrás/Adelante).
   void Function(Uri uri)? onExternal;
 
+  /// Ruta del planificador. Se abre encima de la pantalla principal (no es una pestaña).
+  static const String plannerPath = '/planear';
+
+  /// Pantalla abierta encima con su propia ruta (el planificador): mientras esté, la app no
+  /// reescribe la URL con la de la pestaña de abajo.
+  String? overlayPath;
+
+  /// Hay que abrir el planificador en cuanto la pantalla principal esté lista (se entró por
+  /// /planear o se volvió a ella con Adelante).
+  bool pendingPlanner = false;
+  final ValueNotifier<int> plannerRequests = ValueNotifier(0);
+
+  void requestPlanner() {
+    pendingPlanner = true;
+    plannerRequests.value++;
+  }
+
   /// Muestra [location] en la barra de direcciones. Con [replace] no agrega una entrada al
   /// historial (redirecciones automáticas, como abrir la app ya con sesión).
   void show(String location, {bool replace = false}) {

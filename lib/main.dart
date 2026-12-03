@@ -645,6 +645,10 @@ class _MainNavigationControllerState extends State<MainNavigationController> {
     final tab = AppUrl.homeTabForPath(path);
     if (tab != null) {
       _pendingHomeIndex = tab;
+    } else if (path == AppUrl.plannerPath) {
+      // El planificador se abre sobre Explorar
+      _pendingHomeIndex = 0;
+      AppUrl.instance.requestPlanner();
     } else if (path == '/cuenta') {
       _pendingAccount = true;
     } else if (path == '/entrar') {
@@ -687,6 +691,8 @@ class _MainNavigationControllerState extends State<MainNavigationController> {
 
   void _syncUrl() {
     if (!AppUrl.enabled || !mounted || !_isAuthInitialized || _ssoTarget != null) return;
+    // El planificador abierto encima lleva su propia ruta (/planear)
+    if (AppUrl.instance.overlayPath != null) return;
     // Con sesión, la portada es solo un paso hacia la pantalla principal (redirección pendiente)
     if (FirebaseAuth.instance.currentUser != null && _currentScreen == OhtliScreen.underConstruction) return;
     final path = _pathForState();
@@ -715,6 +721,10 @@ class _MainNavigationControllerState extends State<MainNavigationController> {
         _publicTripId = kSampleTripId;
         _publicAuthorId = kSampleOwnerId;
         _currentScreen = OhtliScreen.publicViewer;
+      } else if (path == AppUrl.plannerPath && user != null) {
+        _homeInitialIndex = 0;
+        _currentScreen = OhtliScreen.home;
+        AppUrl.instance.requestPlanner();
       } else if (tab != null) {
         if (user != null) {
           _homeInitialIndex = tab;
