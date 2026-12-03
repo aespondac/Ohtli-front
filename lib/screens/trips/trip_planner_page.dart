@@ -701,10 +701,24 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             style: GoogleFonts.inter()),
         backgroundColor: OhtliColors.stormyTeal,
       ));
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => TripViewerPage(tripId: g.tripId!, authorId: g.hostId)),
-      );
+      _openInEditor(g.hostId, g.tripId!);
     }
+  }
+
+  /// Al aceptar un plan se pasa directo a editarlo. Se relee el viaje para que el editor tenga
+  /// todo lo guardado (recomendación, grupo); si no se puede, se abre en el visor.
+  Future<void> _openInEditor(String ownerId, String tripId, {Trip? fallback}) async {
+    final nav = Navigator.of(context);
+    Trip? trip;
+    try {
+      trip = await TripService().getTrip(ownerId, tripId);
+    } catch (_) {}
+    trip ??= fallback;
+    if (!mounted) return;
+    final t = trip;
+    nav.pushReplacement(MaterialPageRoute(
+      builder: (_) => t != null ? TripEditorPage(trip: t) : TripViewerPage(tripId: tripId, authorId: ownerId),
+    ));
   }
 
   int? get _myVote => _group?.votes[FirebaseAuth.instance.currentUser?.uid];
@@ -1507,14 +1521,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
       if (mounted) {
         setState(() => _isSavingTrip = false);
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(
-            builder: (context) => TripViewerPage(
-              tripId: trip.id,
-              authorId: user.uid,
-            ),
-          ),
-        );
+        // Directo a editarlo.
+        await _openInEditor(user.uid, trip.id, fallback: trip);
       }
     } catch (e) {
       if (mounted) {

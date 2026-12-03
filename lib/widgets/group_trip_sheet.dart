@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../screens/trips/trip_screens.dart' deferred as trips;
 import '../services/group_trip_service.dart';
+import '../services/trip_service.dart';
 import '../theme/colors.dart';
 import '../utils/friendly_errors.dart';
 import 'deferred_view.dart';
@@ -192,13 +193,19 @@ void openGroupTripLobby(BuildContext context, String groupId) {
   ));
 }
 
-void openGroupTripTrip(BuildContext context, GroupTrip g) {
+/// El viaje del grupo, directo en el editor (quien aceptó ya es coautor). Si no se puede leer
+/// el viaje, se abre en el visor.
+Future<void> openGroupTripTrip(BuildContext context, GroupTrip g) async {
   final tripId = g.tripId;
   if (tripId == null) return;
-  Navigator.of(context).push(MaterialPageRoute(
+  final nav = Navigator.of(context);
+  final trip = await TripService().getTrip(g.hostId, tripId).catchError((Object _) => null);
+  nav.push(MaterialPageRoute(
     builder: (_) => DeferredView(
       load: trips.loadLibrary,
-      builder: (_) => trips.TripViewerPage(tripId: tripId, authorId: g.hostId),
+      builder: (_) => trip != null
+          ? trips.TripEditorPage(trip: trip)
+          : trips.TripViewerPage(tripId: tripId, authorId: g.hostId),
     ),
   ));
 }

@@ -12,7 +12,6 @@ import '../../widgets/osrm_map_widget.dart';
 import '../../widgets/ohtli_service_icon.dart';
 import '../../widgets/ohtli_ui.dart';
 import 'trip_planner_page.dart';
-import 'trip_viewer_page.dart';
 
 /// Sala del plan con IA en grupo: quién va, en qué va (respuestas, rutas, votación) y el
 /// viaje que salió.
@@ -58,11 +57,7 @@ class _GroupTripPageState extends State<GroupTripPage> {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => TripPlannerPage(groupTripId: g.id)));
   }
 
-  void _openTrip(GroupTrip g) {
-    final tripId = g.tripId;
-    if (tripId == null) return;
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => TripViewerPage(tripId: tripId, authorId: g.hostId)));
-  }
+  void _openTrip(GroupTrip g) => openGroupTripTrip(context, g);
 
   Widget _avatar(String name, String? photo, {double radius = 18}) => CircleAvatar(
         radius: radius,
