@@ -67,6 +67,9 @@ class ItineraryBlackboardService {
     Map<String, dynamic>? adminOptions,
     // Lo que la persona definió (descripción o a mano); lo demás lo eligen los agentes.
     List<String>? definedFields,
+    // Accesibilidad (silla de ruedas): true/false si se eligió; null deja que el motor decida
+    // (texto y perfil del onboarding).
+    bool? accessibility,
   }) async {
     final jobId = 'job_${const Uuid().v4()}';
     final nowUtc = DateTime.now().toUtc();
@@ -127,6 +130,7 @@ class ItineraryBlackboardService {
       'wants_directions': ?wantsDirections,
       'with_kids': ?withKids,
       'defined_fields': ?definedFields,
+      'accessibility': ?accessibility,
       'zone_name': ?zoneName,
       'avoid_categories': ?avoidCategories,
       'stay_factor': ?stayFactor,

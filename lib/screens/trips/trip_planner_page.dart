@@ -158,6 +158,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   String _companions = 'solo';
   // Van niños: chip del paso «¿Con quién vas?» (se combina con solo, amigos o sorpresa).
   bool _withKids = false;
+  // Accesibilidad (silla de ruedas): sale activada si se pidió en el onboarding; la persona puede
+  // apagarla para un viaje. null = no se tocó ni hay dato en el perfil (el motor lee el texto).
+  bool? _accessibility;
+  bool _accessibilityTouched = false;
   List<FriendOption>? _friendOptions;
   bool _friendsLoading = false;
   final Set<String> _invitedIds = {};
@@ -833,6 +837,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           setState(() => _selectedTransportMode =
               plannerModeFromPreferences(OutingPref.transport.read(profile)));
         }
+        // Accesibilidad universal pedida en el onboarding: el chip sale activado
+        if (profile is Map && profile['accessibility_needs'] == 'accesibilidad_universal' && !_accessibilityTouched && mounted) {
+          setState(() => _accessibility = true);
+        }
         // Gasto promedio por salida que estimó en el cuestionario de gustos
         final avgBudget = profile is Map ? profile['avg_budget_mxn'] : null;
         if (avgBudget is num && avgBudget > 0 && !_budgetTouched && mounted) {
@@ -1188,6 +1196,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         adminOptions: isSuperUser() && _adminOptions.isNotEmpty ? Map.of(_adminOptions) : null,
         dismissedPoiIds: _dismissedPlaceIds.toList(),
         withKids: _withKids ? true : null,
+        // Activado o apagado a propósito se manda; sin tocar y sin dato en el perfil, el motor decide
+        accessibility: _accessibilityTouched || _accessibility != null ? _accessibility : null,
         definedFields: _definedFields(),
       );
 
@@ -5110,6 +5120,30 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 _withKids
                     ? 'Sin bares ni cantinas; más parques, museos y helados, de día.'
                     : 'Actívalo si te acompañan niños.',
+                style: OhtliUi.body(size: 12.5),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OhtliChoiceChip(
+                key: const ValueKey('accessibility_chip'),
+                label: 'Silla de ruedas',
+                icon: Icons.accessible_rounded,
+                selected: _accessibility == true,
+                onTap: () => setState(() {
+                  _accessibility = !(_accessibility == true);
+                  _accessibilityTouched = true;
+                }),
+              ),
+              Text(
+                _accessibility == true
+                    ? 'Fuera lo que no es accesible; primero lo confirmado como accesible.'
+                    : 'Actívalo si alguien va en silla de ruedas o con movilidad reducida.',
                 style: OhtliUi.body(size: 12.5),
               ),
             ],
