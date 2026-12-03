@@ -3819,7 +3819,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         serverConflicts.any((c) => c.start != null && c.end != null && c.start! < b && c.end! > a);
     for (final sp in it?.spans ?? const <IntentSpan>[]) {
       if (sp.end > plain.length) continue;
-      final warn = sp.kind == 'place_not_found' || hasConflictAt(sp.start, sp.end);
+      final warn = sp.kind == 'place_not_found' || sp.notFound || hasConflictAt(sp.start, sp.end);
       spans.add((sp.start, sp.end, (t) => _chipForSpan(sp, t, warn), 1));
     }
     conflicts.addAll([
