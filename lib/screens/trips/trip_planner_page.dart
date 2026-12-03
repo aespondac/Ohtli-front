@@ -177,6 +177,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // apagarla para un viaje. null = no se tocó ni hay dato en el perfil (el motor lee el texto).
   bool? _accessibility;
   bool _accessibilityTouched = false;
+  // Lo puso una etiqueta del prompt (para quitarlo si se quita la etiqueta)
+  bool _kidsByChip = false;
+  bool _accessibilityByChip = false;
   List<FriendOption>? _friendOptions;
   bool _friendsLoading = false;
   final Set<String> _invitedIds = {};
@@ -2655,6 +2658,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       ('Con quién', Icons.groups_rounded, [
         (Icons.group_add_rounded, 'Amigos', _addFriendsChip),
         if (!has.contains('surprise')) (Icons.card_giftcard_rounded, 'Sorpresa', _addSurpriseChip),
+        if (!has.contains('kids'))
+          (Icons.child_care_rounded, 'Van niños',
+              () => _placeChip(pinned('kids', 'con niños', 'Van niños', Icons.child_care_rounded), null)),
+        if (!has.contains('accessibility'))
+          (Icons.accessible_rounded, 'Silla de ruedas',
+              () => _placeChip(pinned('accessibility', 'en silla de ruedas', 'Silla de ruedas', Icons.accessible_rounded), null)),
       ]),
       // Solo el administrador: todas las opciones, estrategias y herramientas del Agente Evaluador
       if (isSuperUser())
@@ -3627,6 +3636,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     // Se recalculan desde las etiquetas actuales (si se quitó una, ya no aplica)
     _avoidCategories.clear();
     _stayFactor = null;
+    // Niños y silla de ruedas: si los puso una etiqueta y ya no está, dejan de aplicar
+    final chipKinds = {for (final c in _customMoodController.chips) c.kind};
+    if (_kidsByChip && !chipKinds.contains('kids')) _withKids = false;
+    if (_accessibilityByChip && !chipKinds.contains('accessibility')) _accessibility = null;
+    _kidsByChip = chipKinds.contains('kids');
+    _accessibilityByChip = chipKinds.contains('accessibility');
+    if (_accessibilityByChip) {
+      _accessibility = true;
+      _accessibilityTouched = true;
+    }
     for (final c in _customMoodController.chips.where((c) => c.pinned)) {
       final d = c.data ?? const {};
       switch (c.kind) {
@@ -3934,6 +3953,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             value: sp.value, warning: warning, data: sp.data == null ? null : {'zone': sp.name ?? text, ...sp.data!});
       case 'kids':
         return PromptChip(kind: 'kids', text: text, label: 'Van niños', icon: Icons.child_care_rounded, value: true, warning: warning);
+      case 'accessibility':
+        return PromptChip(kind: 'accessibility', text: text, label: 'Silla de ruedas', icon: Icons.accessible_rounded,
+            value: true, warning: warning);
       case 'pace':
         final f = (v as num?)?.toDouble() ?? 1.0;
         return PromptChip(kind: 'pace', text: text, label: f > 1 ? 'Ritmo relajado' : (f < 1 ? 'Ritmo intenso' : 'Ritmo normal'),
