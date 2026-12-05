@@ -905,7 +905,7 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
         ];
         next = parts.isEmpty ? null : parts.join(' · ');
       case 'price':
-        current = poi.priceDisplay;
+        current = poi.priceLabel ?? '';
         final v = _issue('price').value;
         final n = double.tryParse(v);
         next = n == null ? null : (n == 0 ? 'Gratis' : '~\$${n.toStringAsFixed(0)} por persona');

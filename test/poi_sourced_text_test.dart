@@ -66,10 +66,9 @@ void main() {
     expect(PoiSourcedText.fromMap({'cultural_description': 'Texto.', 'description_source': ''}), isNull);
   });
 
-  test('música en vivo: manda el nivel del Recolector y se dice quién lo afirma', () {
+  test('música en vivo: manda el nivel del Recolector (la fuente es de uso interno)', () {
     final google = Poi.fromMap({...base('jazzatlan Capital', 'bar'), 'musica_en_vivo_nivel': 'si', 'musica_en_vivo_fuente': 'google'}, 'j');
     expect(google.musicaEnVivo, isTrue);
-    expect(google.musicaEnVivoFuente, 'google');
     final sinDato = Poi.fromMap({...base('Bar', 'bar'), 'musica_en_vivo_nivel': 'sin_dato', 'musica_en_vivo': true}, 'b');
     expect(sinDato.musicaEnVivo, isFalse);
     final antes = Poi.fromMap({...base('Bar', 'bar'), 'musica_en_vivo': true}, 'b');

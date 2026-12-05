@@ -174,10 +174,9 @@ class Poi {
   final bool areaVerdeCercana;
   final bool patrimonioHistorico;
   final bool wheelchairAccessible;
-  /// Música en vivo según una fuente (nivel «si» del Recolector o el dato de antes del 4-dic).
+  /// Música en vivo según una fuente (nivel «si» del Recolector o el dato de antes del 4-dic). La
+  /// fuente (`musica_en_vivo_fuente`) es de uso interno: no se muestra.
   final bool musicaEnVivo;
-  /// Quién dice que hay música en vivo (`google`, `osm`, `comunidad`…); vacío si no se sabe.
-  final String musicaEnVivoFuente;
   final bool consumoAlcohol;
   final String actividadEconomica;
   final String tamanoEmpresa;
@@ -234,7 +233,6 @@ class Poi {
     this.patrimonioHistorico = false,
     this.wheelchairAccessible = false,
     this.musicaEnVivo = false,
-    this.musicaEnVivoFuente = '',
     this.consumoAlcohol = false,
     this.actividadEconomica = '',
     this.tamanoEmpresa = '',
@@ -321,7 +319,6 @@ class Poi {
     final poiCat = (data['category'] ?? 'general').toString().toLowerCase();
     final rawPriceLvl = (data['price_level'] as num?)?.toInt() ?? 1;
     final rawPriceMxn = (data['price_mxn_avg'] as num?)?.toDouble();
-    final resolvedPriceLvl = inferPriceLevel(poiName, poiCat, rawPriceLvl, rawPriceMxn);
     final priceSource = (data['price_source'] ?? '').toString();
     final rawStatus = (data['operational_status'] ?? '').toString().trim().toLowerCase();
     // Música en vivo: el nivel del Recolector manda («sin_dato» no es «no»); sin nivel, el booleano
@@ -335,7 +332,9 @@ class Poi {
       category: poiCat,
       subcategories: subcats,
       location: loc,
-      priceLevel: resolvedPriceLvl,
+      // El nivel del motor tal cual: antes se subía o bajaba por palabras del nombre («tacos» → $,
+      // «rooftop» → $$$), una estimación más encima de la de la categoría.
+      priceLevel: rawPriceLvl.clamp(0, 4),
       priceMxnAvg: rawPriceMxn,
       // El rango de Google es un dato del lugar, no una estimación por categoría
       priceIsEstimate: priceSource == 'google_rango' ? false : data['price_is_estimate'] != false,
@@ -369,7 +368,6 @@ class Poi {
       patrimonioHistorico: data['patrimonio_historico'] == true,
       wheelchairAccessible: data['wheelchair_accessible'] == true,
       musicaEnVivo: liveMusic,
-      musicaEnVivoFuente: liveMusic ? (data['musica_en_vivo_fuente'] ?? '').toString() : '',
       consumoAlcohol: data['consumo_alcohol'] == true,
       actividadEconomica: (data['actividad_economica'] ?? '').toString(),
       tamanoEmpresa: (data['tamano_empresa'] ?? '').toString(),
@@ -380,81 +378,6 @@ class Poi {
       hasVector: hasEmbedding || vectorList.isNotEmpty,
       embeddingVector: vectorList,
     );
-  }
-
-  /// Corrige el fallback histórico donde price_level era siempre 1 cuando no había price_mxn_avg.
-  static int inferPriceLevel(String name, String category, int rawLevel, double? priceMxnAvg) {
-    if (rawLevel != 1 || priceMxnAvg != null) {
-      return rawLevel.clamp(0, 4);
-    }
-    final n = name.trim().toLowerCase();
-    final c = category.trim().toLowerCase();
-
-    const paidLookouts = ['mirador 360', 'miralto', 'torre latino', 'cetro'];
-    final isPaidLookout = paidLookouts.any((k) => n.contains(k));
-    if (!isPaidLookout) {
-      if (const {'park', 'garden', 'nature_reserve', 'artwork', 'monument', 'memorial', 'library', 'community_centre', 'viewpoint'}.contains(c)) {
-        return 0;
-      }
-      const freeKeywords = [
-        'parque', 'jardín', 'jardin', 'alameda', 'bosque', 'plaza ', 'plazuela',
-        'glorieta', 'kiosco', 'quiosco', 'camellón', 'monumento', 'escultura',
-        'mural', 'estatua', 'biblioteca', 'zócalo', 'zoológico de chapultepec',
-        'museo soumaya', 'palacio postal', 'casa del lago',
-      ];
-      if (freeKeywords.any((k) => n.contains(k))) return 0;
-    }
-
-    const tier4 = [
-      'pujol', 'quintonil', 'sud 777', 'maximo bistrot', 'máximo bistrot',
-      'contramar', 'entremar', 'rosetta', 'limosneros', 'azulísimo', 'azulisimo',
-      'azul histórico', 'azul condesa', 'miralto', 'bellini', 'balcón del zócalo',
-      'au pied de cochon', 'nobu', 'ling ling', 'suntory', 'hunan',
-      'hacienda de los morales', 'rosanegra', 'chambao', 'sonora prime',
-      'mochomos', 'cuerno', 'ryoshi', 'hotaru', 'handshake', 'limantour',
-      'fifty mils', 'dulce patria', 'guzina oaxaca', 'nicos', 'sartoria',
-      'meroma', 'havre 77', 'la docena', 'lardo',
-    ];
-    if (tier4.any((k) => n.contains(k))) return 4;
-
-    const tier3 = [
-      "fisher's", 'fishers', 'sonora grill', 'puerto madero', 'cambalache',
-      'rincón argentino', 'la buena barra', 'negroni', 'huset', 'páramo',
-      'broka', 'maque', 'peltre', 'ojo de agua', 'ojo de noche',
-      'terraza catedral', 'terraza cha cha', 'supra', 'toledo rooftop',
-      'balmori', 'vigneron', 'cariñito', 'ladyboy', 'soul la roma',
-      'belmondo', 'mog', 'marcello', 'el diez', 'mirador 360', 'petra',
-      'kuili', 'the lamb', 'yu yu', 'departamento', 'patrick miller',
-      'auditorio nacional', 'palacio de bellas artes', 'teatro telcel',
-      'teatro insurgentes', 'acuario inbursa', 'papalote', 'six flags',
-      'pinche gringo', 'cancino', 'ardente', 'olive garden', 'cheesecake factory',
-      'pf chang', 'bistro', 'bistró', 'trattoria', 'osteria', 'rooftop',
-      'terraza', 'steakhouse', 'wine bar', 'speakeasy',
-    ];
-    if (tier3.any((k) => n.contains(k))) return 3;
-    if (const {'nightclub', 'biergarten', 'music_venue', 'theme_park', 'aquarium'}.contains(c)) {
-      return 3;
-    }
-
-    const tier1 = [
-      'tacos', 'taco ', 'taquería', 'taqueria', 'mexitaco', 'taco naco', 'taco santo',
-      'tortas', 'tortería', 'torteria', 'fonda', 'cocina económica', 'cocina central',
-      'comida corrida', 'antojitos', 'quesadillas', 'gorditas', 'tlacoyos', 'tamales',
-      'pozole', 'birria', 'carnitas', 'barbacoa', 'machetes', 'chalupería',
-      'elotes', 'esquites', 'churros', 'nevería', 'helados', 'michoacana',
-      'pulquería', 'pulqueria', 'expendio de pulque', 'duelistas', 'jarocho',
-      'el huequito', 'los especiales', 'los güeros', 'los gueros', 'streetfood',
-      'mcdonald', 'burger king', 'kfc', 'subway', 'el globo', 'mercado',
-    ];
-    if (tier1.any((k) => n.contains(k))) return 1;
-    if (const {'fast_food', 'food_court', 'ice_cream', 'marketplace', 'bakery', 'pastry', 'museum'}.contains(c)) {
-      return 1;
-    }
-
-    if (const {'restaurant', 'bar', 'pub', 'cinema', 'theatre', 'theater', 'cafe', 'coffee', 'books', 'gallery', 'arts_centre', 'art'}.contains(c)) {
-      return 2;
-    }
-    return 1;
   }
 
   static const Set<String> _blockedPoiIds = {
@@ -677,33 +600,56 @@ class Poi {
     return '${r.label} por persona';
   }
 
-  /// Precio corto para tarjetas: el rango ("$200–600") si existe; si no, los signos del nivel.
-  String get priceShort => priceRangeMxn?.label ?? priceSymbols;
+  /// Fuentes cuyo precio es un dato del lugar y quién lo da. Los estimados por categoría
+  /// (`estimado_categoria`) o por el LLM (`estimado_llm`) no se muestran (4-dic-2026).
+  static const Map<String, String> _priceSources = {
+    'google_rango': 'Google',
+    'google_nivel': 'Google',
+    'foursquare_nivel': 'Foursquare',
+    'osm_fee': 'OpenStreetMap',
+    'osm_charge': 'OpenStreetMap',
+    'usuarios': 'la comunidad',
+    'gratuito_categoria': '', // parques, plazas y monumentos: espacio público
+  };
 
-  String get priceRangeEstimate {
+  /// El precio sale de un dato (Google, Foursquare, OpenStreetMap o la comunidad) o el lugar es un
+  /// espacio público. Si no, solo hay una estimación y no se muestra.
+  bool get hasKnownPrice => priceRangeMxn != null || _priceSources.containsKey(priceSource);
+
+  /// Quién da el precio ("Google", "OpenStreetMap"…); vacío sin precio o en un espacio público.
+  String get priceSourceName => priceRangeMxn != null ? 'Google' : (_priceSources[priceSource] ?? '');
+
+  /// Precio para la ficha ("$200–600 por persona", "$150 MXN", "Entrada libre", "$$ (Moderado)");
+  /// null si solo hay una estimación. Un nivel (Google, Foursquare, la comunidad) va sin monto en MXN:
+  /// el monto sería el típico del nivel, no un dato.
+  String? get priceLabel {
+    if (!hasKnownPrice) return null;
     final range = priceRangeLabel;
-    if (range != null) return priceIsEstimate ? '$range, estimado' : range;
-    if (priceMxnAvg != null && priceMxnAvg! > 0 && !priceIsEstimate) {
-      return '\$${priceMxnAvg!.toStringAsFixed(0)} MXN';
+    if (range != null) return range;
+    final mxn = priceMxnAvg;
+    switch (priceSource) {
+      case 'gratuito_categoria':
+        return 'Entrada libre (espacio público)';
+      case 'osm_fee':
+        return (mxn ?? 0) <= 0 ? 'Entrada libre' : 'Con costo de entrada';
+      case 'osm_charge':
+        if (mxn != null) return mxn <= 0 ? 'Entrada libre' : '\$${mxn.toStringAsFixed(0)} MXN';
     }
-    if (priceMxnAvg != null && priceMxnAvg == 0 && !priceIsEstimate) {
-      return 'Entrada libre / Gratis';
+    return priceDisplay;
+  }
+
+  /// Precio corto para tarjetas ("$200–600", "$$", "Gratis"); vacío si solo hay una estimación.
+  String get priceShort {
+    if (!hasKnownPrice) return '';
+    final range = priceRangeMxn;
+    if (range != null) return range.label;
+    final mxn = priceMxnAvg;
+    if (const {'gratuito_categoria', 'osm_fee', 'osm_charge'}.contains(priceSource) && mxn != null) {
+      if (mxn <= 0) return 'Gratis';
+      if (priceSource == 'osm_charge') return '\$${mxn.toStringAsFixed(0)}';
+      if (priceSource == 'osm_fee') return 'Con costo';
     }
-    // Precio estimado por categoría: se muestra el rango del nivel, no una cifra exacta
-    switch (priceLevel) {
-      case 0:
-        return 'Entrada libre / Gratis';
-      case 1:
-        return 'Económico (~ \$50 - \$120 MXN, estimado)';
-      case 2:
-        return 'Moderado (~ \$150 - \$300 MXN, estimado)';
-      case 3:
-        return 'Costoso (~ \$350 - \$600 MXN, estimado)';
-      case 4:
-        return 'Exclusivo (+ \$700 MXN, estimado)';
-      default:
-        return 'Asequible';
-    }
+    return priceSymbols;
   }
 
   /// Si el lugar tiene un horario real (no el típico de su categoría).

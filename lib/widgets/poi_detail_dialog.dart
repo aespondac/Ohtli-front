@@ -772,7 +772,6 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
     // Solo texto con fuente (Wikipedia, SIC, Datos Abiertos CDMX, OSM o el resumen editorial). Sin
     // él no hay sección: antes salía la receta del LLM o «Un rincón fascinante…».
     final about = poi.sourcedDescription;
-    final vibes = poi.vibeTags.map((v) => v.startsWith('#') ? v.substring(1) : v).where((v) => v.trim().isNotEmpty).toList();
     final reviews = poi.reviewsSnippets.where((r) => r.trim().length > 12).take(6).toList();
     return [
       if (poi.isClosedTemporarily || poi.isClosedPermanently) ...[
@@ -792,12 +791,8 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 8, children: highlights),
       ],
-      if (vibes.isNotEmpty) ...[
-        const SizedBox(height: 30),
-        _buildTitle('AMBIENTE', 'Cómo se siente', Icons.mood_rounded, OhtliColors.accent),
-        const SizedBox(height: 12),
-        Wrap(spacing: 8, runSpacing: 8, children: vibes.map(_buildVibeChip).toList()),
-      ],
+      // Sin «Ambiente»: las vibe_tags salen de la categoría (todo bar: nocturno, social, convivencia,
+      // bohemio), no de una fuente. Se quedan para uso interno (búsqueda, Comparador).
       if (reviews.isNotEmpty) ...[
         const SizedBox(height: 30),
         _buildTitle('RESEÑAS', 'Lo que dicen quienes han ido', Icons.format_quote_rounded, OhtliColors.accent),
@@ -941,7 +936,9 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
     }
 
     final facts = [
-      _QuickFact(Icons.payments_rounded, poi.priceIsEstimate ? 'Precio estimado' : 'Precio', poi.priceRangeEstimate.replaceAll(', estimado', ''), OhtliColors.stormyTeal),
+      // Precio solo con dato y diciendo de dónde; los estimados (categoría, LLM) no llevan cifra
+      _QuickFact(Icons.payments_rounded, poi.priceSourceName.isEmpty ? 'Precio' : 'Precio, según ${poi.priceSourceName}',
+          poi.priceLabel ?? 'Sin dato', OhtliColors.stormyTeal, muted: poi.priceLabel == null),
       hours,
       if (cuisine.isNotEmpty) _QuickFact(Icons.restaurant_menu_rounded, 'Cocina', cuisine, OhtliColors.accent),
     ];
@@ -1173,43 +1170,15 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
     );
   }
 
-  // Quién dice que hay música en vivo (Recolector, 4-dic-2026)
-  static const Map<String, String> _musicSources = {
-    'google': 'Google',
-    'osm': 'OpenStreetMap',
-    'descripcion_osm': 'OpenStreetMap',
-    'foursquare': 'Foursquare',
-    'comunidad': 'la comunidad',
-    'resumen_editorial': 'su resumen editorial',
-    'resenas': 'las reseñas',
-  };
-
-  static String _musicLabel(Poi poi) {
-    final by = _musicSources[poi.musicaEnVivoFuente.trim().toLowerCase()];
-    return by == null ? 'Música en vivo' : 'Música en vivo, según $by';
-  }
-
   // Solo características reales del lugar
   List<Widget> _highlightPills(Poi poi) => [
         if (poi.patrimonioHistorico) _buildFriendlyPill(Icons.account_balance_rounded, 'Patrimonio histórico', OhtliColors.accent),
         if (poi.areaVerdeCercana) _buildFriendlyPill(Icons.park_rounded, 'Áreas verdes cerca', const Color(0xFF2E7D32)),
         if (poi.wheelchairAccessible) _buildFriendlyPill(Icons.accessible_rounded, 'Accesible en silla de ruedas', const Color(0xFF1E6FD9)),
         if (poi.coeficienteMovilidad > 0) _buildFriendlyPill(Icons.directions_bike_rounded, 'Cerca de Ecobici y ciclovías', OhtliColors.accent),
-        if (poi.musicaEnVivo) _buildFriendlyPill(Icons.music_note_rounded, _musicLabel(poi), OhtliColors.accent),
+        if (poi.musicaEnVivo) _buildFriendlyPill(Icons.music_note_rounded, 'Música en vivo', OhtliColors.accent),
         if (poi.consumoAlcohol) _buildFriendlyPill(Icons.local_bar_rounded, 'Bebidas y coctelería', const Color(0xFFD81B60)),
       ];
-
-  Widget _buildVibeChip(String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-      decoration: BoxDecoration(
-        color: OhtliColors.innerCardBg,
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: OhtliColors.cardBorder),
-      ),
-      child: Text('#$label', style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.onyx.withValues(alpha: 0.8))),
-    );
-  }
 
   Widget _buildReviewCard(String text) {
     return Container(

@@ -242,6 +242,8 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
   ];
 
   bool _matchesPrice(Poi poi, int priceLevel) {
+    // Solo lugares con precio conocido: el nivel estimado por la categoría no es un dato
+    if (!poi.hasKnownPrice) return false;
     if (priceLevel == 1) {
       return poi.priceLevel <= 1;
     }
