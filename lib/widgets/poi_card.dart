@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../theme/colors.dart';
 import '../theme/cdmx_photos.dart';
 import '../models/poi_model.dart';
+import '../utils/opening_hours.dart';
 import 'poi_detail_dialog.dart';
 import 'poi_status_badge.dart';
 
@@ -56,7 +57,18 @@ class _PoiCardState extends State<PoiCard> {
   String get _subtitleText => _hasArea
       ? widget.poi.coloniaAlcaldiaDisplay
       // Sin horario real no se muestra el típico de la categoría como si fuera el del lugar
-      : (widget.poi.hasOpeningHours ? widget.poi.openingHoursDisplay : 'Horario por confirmar');
+      : _hoursText;
+
+  /// En la tarjeta cabe un renglón: el horario de hoy, no el de toda la semana.
+  String get _hoursText {
+    final poi = widget.poi;
+    if (!poi.hasOpeningHours) return 'Horario por confirmar';
+    final week = parseWeekHours(poi.openingHours);
+    if (week == null) return poi.openingHoursDisplay;
+    if (week.alwaysOpen) return 'Abierto las 24 horas';
+    final today = week.dayLabel(WeekHours.todayIndex);
+    return today == 'Cerrado' ? 'Hoy cerrado' : 'Hoy $today';
+  }
   IconData _subtitleIcon({bool outlined = false}) => _hasArea
       ? (outlined ? Icons.location_on_outlined : Icons.location_on_rounded)
       : Icons.schedule_rounded;

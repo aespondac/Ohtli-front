@@ -15,6 +15,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../theme/colors.dart';
 import '../models/poi_model.dart';
 import '../utils/friendly_errors.dart';
+import '../utils/opening_hours.dart';
 import '../services/saved_places.dart';
 import '../services/feedback_service.dart';
 import 'osrm_map_widget.dart';
@@ -410,7 +411,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
   Future<void> _share() async {
     final poi = widget.poi;
     FeedbackService.shared(poi.poiId, surface: widget.surface);
-    final address = poi.address.trim().isNotEmpty ? poi.address.trim() : poi.coloniaAlcaldiaDisplay;
+    final address = poi.coloniaAlcaldiaDisplay;
     final maps = 'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent('${poi.name} (${poi.location.lat},${poi.location.lng})')}';
     await Clipboard.setData(ClipboardData(text: '${poi.name}\n$address\n$maps'));
     if (!mounted) return;
@@ -900,34 +901,94 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
   }
 
   // Datos clave en tarjetas
+  bool _hoursExpanded = false;
+
   Widget _buildQuickFacts(Poi poi, bool isMobile) {
-    final hasRealHours = poi.hasOpeningHours;
     final cuisine = _cuisineDisplay;
+    final closed = poi.isClosedTemporarily || poi.isClosedPermanently;
+    final week = closed ? null : parseWeekHours(poi.openingHours);
+    final hoursText = closed ? '' : formatOpeningHours(poi.openingHours);
+    // La tabla por día solo hace falta cuando el horario cambia entre días; el texto que no se
+    // pudo interpretar se despliega completo si no cabe en la tarjeta.
+    final canExpand = week != null ? !week.sameEveryDay : hoursText.length > 44;
+
+    final _QuickFact hours;
+    if (closed) {
+      hours = _QuickFact(Icons.schedule_rounded, 'Horario', poi.isClosedPermanently ? 'Cerró definitivamente' : 'Cerrado por ahora', OhtliColors.accent);
+    } else if (week != null) {
+      final status = week.statusNow;
+      final today = week.sameEveryDay
+          ? (week.alwaysOpen ? 'Todos los días' : 'Todos los días · ${week.dayLabel(0)}')
+          : 'Hoy · ${week.dayLabel(WeekHours.todayIndex)}';
+      hours = _QuickFact(
+        Icons.schedule_rounded,
+        'Horario',
+        status.detail.isEmpty ? status.label : '${status.label} · ${status.detail[0].toLowerCase()}${status.detail.substring(1)}',
+        OhtliColors.accent,
+        valueColor: status.open ? _openColor : OhtliColors.warningText,
+        note: today,
+      );
+    } else if (hoursText.isNotEmpty) {
+      hours = _QuickFact(Icons.schedule_rounded, 'Horario', hoursText, OhtliColors.accent);
+    } else {
+      // Sin dato no se muestra el horario típico de la categoría como si fuera el del lugar
+      hours = _QuickFact(Icons.schedule_rounded, 'Horario', 'Por confirmar', OhtliColors.accent, muted: true);
+    }
+
     final facts = [
       _QuickFact(Icons.payments_rounded, poi.priceIsEstimate ? 'Precio estimado' : 'Precio', poi.priceRangeEstimate.replaceAll(', estimado', ''), OhtliColors.stormyTeal),
-      _QuickFact(Icons.schedule_rounded, hasRealHours ? 'Horario' : 'Horario aprox.', poi.openingHoursDisplay, OhtliColors.accent),
+      hours,
       if (cuisine.isNotEmpty) _QuickFact(Icons.restaurant_menu_rounded, 'Cocina', cuisine, OhtliColors.accent),
     ];
     return LayoutBuilder(builder: (context, c) {
       // En teléfono, una columna: en dos, el precio y el horario se cortaban ('Costoso (~ $350 - $6…')
       final cols = c.maxWidth >= 640 ? facts.length : (c.maxWidth >= 440 ? 2 : 1);
-      final w = (c.maxWidth - (cols - 1) * 10) / cols;
-      return Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: facts.map((f) => SizedBox(width: w, child: _buildFactTile(f))).toList(),
+      Widget tile(_QuickFact f) => identical(f, hours) && canExpand
+          ? _buildFactTile(f, expanded: _hoursExpanded, onTap: () => setState(() => _hoursExpanded = !_hoursExpanded))
+          : _buildFactTile(f);
+      // Filas de la misma altura: con Wrap, la tarjeta de dos renglones quedaba más alta que sus vecinas
+      final rows = <Widget>[];
+      for (var i = 0; i < facts.length; i += cols) {
+        final chunk = facts.sublist(i, math.min(i + cols, facts.length));
+        if (rows.isNotEmpty) rows.add(const SizedBox(height: 10));
+        rows.add(IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var j = 0; j < cols; j++) ...[
+                if (j > 0) const SizedBox(width: 10),
+                Expanded(child: j < chunk.length ? tile(chunk[j]) : const SizedBox.shrink()),
+              ],
+            ],
+          ),
+        ));
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ...rows,
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: canExpand && _hoursExpanded
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: week != null ? _buildWeekTable(week) : _buildHoursText(hoursText),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+        ],
       );
     });
   }
 
-  Widget _buildFactTile(_QuickFact f) {
-    return Container(
+  Color get _openColor => OhtliSettings.instance.isDarkMode ? const Color(0xFF7BC67E) : const Color(0xFF2E7D32);
+
+  Widget _buildFactTile(_QuickFact f, {bool expanded = false, VoidCallback? onTap}) {
+    final radius = BorderRadius.circular(18);
+    final content = Padding(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: f.color.withValues(alpha: 0.07),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: f.color.withValues(alpha: 0.18)),
-      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -948,12 +1009,110 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
                 Text(f.value,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700, color: OhtliColors.onyx, height: 1.3)),
+                    style: GoogleFonts.inter(
+                        fontSize: 13.5,
+                        fontWeight: f.muted ? FontWeight.w600 : FontWeight.w700,
+                        color: f.valueColor ?? (f.muted ? OhtliColors.subtleText : OhtliColors.onyx),
+                        height: 1.3)),
+                if (f.note != null) ...[
+                  const SizedBox(height: 2),
+                  Text(f.note!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w500, color: OhtliColors.subtleText, height: 1.3)),
+                ],
               ],
             ),
           ),
+          if (onTap != null) ...[
+            const SizedBox(width: 6),
+            AnimatedRotation(
+              turns: expanded ? 0.5 : 0,
+              duration: const Duration(milliseconds: 200),
+              child: Icon(Icons.expand_more_rounded, size: 20, color: OhtliColors.subtleText),
+            ),
+          ],
         ],
       ),
+    );
+    final decoration = BoxDecoration(
+      color: f.color.withValues(alpha: 0.07),
+      borderRadius: radius,
+      border: Border.all(color: f.color.withValues(alpha: 0.18)),
+    );
+    if (onTap == null) return Container(decoration: decoration, child: content);
+    return Semantics(
+      button: true,
+      expanded: expanded,
+      label: expanded ? 'Ocultar el horario de la semana' : 'Ver el horario de la semana',
+      child: Ink(
+        decoration: decoration,
+        child: InkWell(borderRadius: radius, onTap: onTap, child: content),
+      ),
+    );
+  }
+
+  /// Horario de la semana, un día por renglón, con el de hoy resaltado.
+  Widget _buildWeekTable(WeekHours week) {
+    final today = WeekHours.todayIndex;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      decoration: BoxDecoration(
+        color: OhtliColors.innerCardBg,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: OhtliColors.cardBorder),
+      ),
+      child: Column(
+        children: [
+          for (var d = 0; d < 7; d++)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: d == today ? OhtliColors.accent.withValues(alpha: 0.10) : null,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 124,
+                    child: Text(d == today ? '${WeekHours.dayNames[d]} · hoy' : WeekHours.dayNames[d],
+                        maxLines: 1,
+                        softWrap: false,
+                        style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: d == today ? FontWeight.w800 : FontWeight.w500,
+                            color: d == today ? OhtliColors.onyx : OhtliColors.subtleText)),
+                  ),
+                  Expanded(
+                    child: Text(week.dayLabel(d),
+                        textAlign: TextAlign.right,
+                        style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: d == today ? FontWeight.w800 : FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: week.days[d].isEmpty ? OhtliColors.subtleText : OhtliColors.onyx)),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Horario que no se pudo ordenar por día: el texto completo, un tramo por renglón.
+  Widget _buildHoursText(String text) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: OhtliColors.innerCardBg,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: OhtliColors.cardBorder),
+      ),
+      child: Text(text.split(' · ').join('\n'),
+          style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.onyx, height: 1.6)),
     );
   }
 
@@ -1184,7 +1343,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
 
   Widget _buildAddressCard() {
     final poi = widget.poi;
-    final address = poi.address.trim().isNotEmpty ? poi.address.trim() : poi.coloniaAlcaldiaDisplay;
+    final address = poi.coloniaAlcaldiaDisplay;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -1205,7 +1364,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('DIRECCIÓN', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.9, color: OhtliColors.subtleText)),
+                Text(poi.address.trim().isEmpty ? 'ZONA' : 'DIRECCIÓN', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.9, color: OhtliColors.subtleText)),
                 const SizedBox(height: 2),
                 Text(address,
                     maxLines: 3,
@@ -1541,5 +1700,10 @@ class _QuickFact {
   final String label;
   final String value;
   final Color color;
-  const _QuickFact(this.icon, this.label, this.value, this.color);
+
+  /// Color del valor (abierto / cerrado) y segundo renglón opcional.
+  final Color? valueColor;
+  final String? note;
+  final bool muted;
+  const _QuickFact(this.icon, this.label, this.value, this.color, {this.valueColor, this.note, this.muted = false});
 }

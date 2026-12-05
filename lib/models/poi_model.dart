@@ -500,9 +500,27 @@ class Poi {
 
   String get compactMetadata => '$categoryEmoji $categoryDisplay • $priceSymbols';
 
+  /// Dirección para mostrar. Muchas vienen del DENUE en mayúsculas («2 PONIENTE RIO TIBER 91»):
+  /// se pasan a mayúscula inicial, con las palabras de enlace en minúscula. Las demás no se tocan.
+  String get addressDisplay => tidyAddress(address);
+
+  static const Set<String> _addressSmallWords = {'y', 'e', 'o', 'de', 'del', 'la', 'las', 'los', 'el', 'entre', 'esq.', 'esq', 'a', 'al', 'en', 'casi'};
+
+  static String tidyAddress(String raw) {
+    final text = raw.trim().replaceAll(RegExp(r'\s+'), ' ').replaceAllMapped(RegExp(r',(?=\S)'), (_) => ', ');
+    if (text.isEmpty || text != text.toUpperCase() || !RegExp(r'[A-ZÁÉÍÓÚÑ]{2}').hasMatch(text)) return text;
+    final words = text.toLowerCase().split(' ');
+    for (var i = 0; i < words.length; i++) {
+      final w = words[i];
+      if (w.isEmpty || (i > 0 && _addressSmallWords.contains(w))) continue;
+      words[i] = w[0].toUpperCase() + w.substring(1);
+    }
+    return words.join(' ');
+  }
+
   String get coloniaAlcaldiaDisplay {
     if (address.isNotEmpty) {
-      return address;
+      return addressDisplay;
     }
     if (location.isValid) {
       final lat = location.lat;
