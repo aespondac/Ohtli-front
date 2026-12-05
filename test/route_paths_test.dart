@@ -182,6 +182,27 @@ void main() {
       expect(TransferSection(id: 'x').toMap().containsKey('path'), isFalse);
     });
 
+    test('si el motor falla al volver a trazar, se conserva el trazo por calles guardado', () {
+      const req = LegRequest('t', (lat: 19.0, lng: -99.0), (lat: 19.1, lng: -99.0), 'transit', 'k');
+      final good = TransferSection(
+          id: 't', mode: 'metro', path: encodePath([[19.0, -99.0], [19.05, -99.02], [19.1, -99.0]]), pathKey: 'k');
+      final straight = LegRoute.straight(req.from, req.to);
+      const routed = LegRoute([
+        [19.0, -99.0],
+        [19.1, -99.0],
+      ], parts: 'w0-1');
+      // Le faltan las partes a pie: se vuelve a trazar…
+      expect(staleLegs([p('A', 19.0, -99.0), good, p('B', 19.1, -99.0)]).length, 1);
+      // …pero una recta de respaldo no lo reemplaza; un trazo real sí.
+      expect(keepsSavedPath(good, req, straight), isTrue);
+      expect(keepsSavedPath(good, req, routed), isFalse);
+      // Si el tramo cambió de extremos o ya era una recta, la recta nueva sí se aplica.
+      const moved = LegRequest('t', (lat: 19.0, lng: -99.0), (lat: 19.2, lng: -99.0), 'transit', 'k2');
+      expect(keepsSavedPath(good, moved, straight), isFalse);
+      final wasStraight = TransferSection(id: 't', mode: 'metro', path: good.path, pathKey: 'k', pathEstimated: true);
+      expect(keepsSavedPath(wasStraight, req, straight), isFalse);
+    });
+
     test('recorrido completo: trazo guardado y recta donde falta', () {
       final sections = <TripSection>[
         p('A', 19.0, -98.0),

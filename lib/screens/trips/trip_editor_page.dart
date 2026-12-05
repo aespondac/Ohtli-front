@@ -1147,7 +1147,7 @@ class _TripEditorPageState extends State<TripEditorPage> {
           final t = _sections[i];
           if (t is! TransferSection) continue;
           final hit = results[t.id];
-          if (hit == null || current[t.id] != hit.$1.key) continue;
+          if (hit == null || current[t.id] != hit.$1.key || keepsSavedPath(t, hit.$1, hit.$2)) continue;
           _sections[i] = applyLeg(t, hit.$1, hit.$2);
           changed = true;
         }

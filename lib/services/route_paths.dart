@@ -187,6 +187,12 @@ class LegRoute {
       ], estimated: true);
 }
 
+/// Un trazo nuevo que no mejora el guardado: es la recta de respaldo (el motor falló) y el
+/// tramo ya tenía trazo por calles entre los mismos puntos. Pasa al volver a trazar un tramo en
+/// transporte público solo para saber qué partes son a pie: se conserva el que había.
+bool keepsSavedPath(TransferSection t, LegRequest req, LegRoute route) =>
+    route.estimated && t.path != null && !t.pathEstimated && t.pathKey == req.key;
+
 /// Pone el trazo en el traslado. Si los minutos y km los había calculado Ohtli, se cambian por
 /// los de la ruta; si los escribió la persona, se respetan.
 TransferSection applyLeg(TransferSection t, LegRequest req, LegRoute route) {
@@ -848,7 +854,9 @@ Future<List<TripSection>> traceLegsInMemory(List<TripSection> sections, {LatLng?
   final results = await _routeAll(stale.take(max).toList());
   return [
     for (final s in sections)
-      (s is TransferSection && results[s.id] != null) ? applyLeg(s, results[s.id]!.$1, results[s.id]!.$2) : s,
+      (s is TransferSection && results[s.id] != null && !keepsSavedPath(s, results[s.id]!.$1, results[s.id]!.$2))
+          ? applyLeg(s, results[s.id]!.$1, results[s.id]!.$2)
+          : s,
   ];
 }
 
@@ -870,7 +878,10 @@ Future<List<TripSection>?> traceStaleLegs(String ownerId, String tripId) async {
     final current = {for (final r in staleLegs(sections, start: ends.start, end: ends.end)) r.transferId: r.key};
     return [
       for (final s in sections)
-        (s is TransferSection && results[s.id] != null && current[s.id] == results[s.id]!.$1.key)
+        (s is TransferSection &&
+                results[s.id] != null &&
+                current[s.id] == results[s.id]!.$1.key &&
+                !keepsSavedPath(s, results[s.id]!.$1, results[s.id]!.$2))
             ? applyLeg(s, results[s.id]!.$1, results[s.id]!.$2)
             : s,
     ];
