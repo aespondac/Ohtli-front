@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../services/admin_inbox.dart';
+import '../../services/place_candidates_service.dart';
 import '../../services/poi_suggestion_service.dart';
 import '../../theme/colors.dart';
 import '../../widgets/deferred_view.dart';
@@ -13,6 +14,7 @@ import '../trips/trip_screens.dart' deferred as trips;
 import 'admin_inbox_page.dart';
 import 'explore_featured_page.dart';
 import 'maintenance_page.dart';
+import 'place_candidates_page.dart';
 import 'place_suggestions_page.dart';
 import 'trip_audit_page.dart';
 
@@ -31,6 +33,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
   // Los flujos se crean una vez: el tablero se redibuja cada 30 s y no debe volver a suscribirse
   late final Stream<DocumentSnapshot<Map<String, dynamic>>> _maintenanceStream = _maintenanceDoc.snapshots();
   late final Stream<int> _suggestionsStream = PoiSuggestionService.watchPendingCount();
+  // Viene del motor (no de Firestore del front): se vuelve a pedir al regresar de la página
+  Stream<int> _candidatesStream = PlaceCandidatesService.watchPendingCount();
   late final Map<AdminInboxSection, Stream<int>> _inboxStreams = {
     for (final s in AdminInboxSection.values) s: AdminInbox.watchPending(s),
   };
@@ -258,6 +262,15 @@ class _AdminDashboardState extends State<AdminDashboard> {
         count: _suggestionsStream,
         onTap: () => _open(const PlaceSuggestionsPage()),
       ),
+      _pendingTile(
+        icon: Icons.fact_check_outlined,
+        label: 'Lugares por verificar',
+        count: _candidatesStream,
+        onTap: () async {
+          await Navigator.push(context, MaterialPageRoute(builder: (_) => const PlaceCandidatesPage()));
+          if (mounted) setState(() => _candidatesStream = PlaceCandidatesService.watchPendingCount());
+        },
+      ),
       for (final (section, icon) in const [
         (AdminInboxSection.donations, Icons.volunteer_activism_outlined),
         (AdminInboxSection.reports, Icons.flag_outlined),
@@ -271,7 +284,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
         ),
     ];
     return LayoutBuilder(builder: (context, c) {
-      final cols = c.maxWidth >= 560 ? 4 : 2;
+      final cols = c.maxWidth >= 760 ? tiles.length : c.maxWidth >= 480 ? 3 : 2;
       const gap = 10.0;
       final w = (c.maxWidth - gap * (cols - 1)) / cols;
       return Wrap(spacing: gap, runSpacing: gap, children: [for (final t in tiles) SizedBox(width: w, child: t)]);
