@@ -160,9 +160,9 @@ List<LegRequest> staleLegs(List<TripSection> sections, {LatLng? start, LatLng? e
     if (from == null || to == null) continue;
     final profile = routeProfileFor(t.mode);
     final key = legKey(from, to, profile);
-    // En transporte público trazado antes de guardar qué partes son a pie, se vuelve a trazar
-    // para poder dibujarlas punteadas.
-    final bool missingParts = profile == 'transit' && t.path != null && !t.pathEstimated && t.pathParts == null;
+    // En transporte público trazado antes de guardar qué partes son a pie y en qué va cada una,
+    // se vuelve a trazar para dibujarlas punteadas y del color de su medio.
+    final bool missingParts = profile == 'transit' && t.path != null && !t.pathEstimated && pathPartsIncomplete(t.pathParts);
     if (key != t.pathKey || missingParts) out.add(LegRequest(t.id, from, to, profile, key));
   }
   return out;
@@ -213,21 +213,46 @@ TransferSection applyLeg(TransferSection t, LegRequest req, LegRoute route) {
 // ---------------------------------------------------------------------------
 
 /// Una parte del trazo de un traslado: a pie o a bordo, entre dos puntos del trazo (índices).
-typedef PathPart = ({bool walk, int from, int to});
+/// A bordo, [mode] es el medio en que se va (metro, metrobus, trolebus, bus…): un tramo «en
+/// metro» puede llevar también trolebús o metrobús, y cada uno se pinta de su color.
+typedef PathPart = ({bool walk, int from, int to, String? mode});
 
-String encodePathParts(List<PathPart> parts) => parts.map((p) => '${p.walk ? 'w' : 'r'}${p.from}-${p.to}').join(',');
+/// «w0-30,r30-68:metro,w68-69,r69-99:trolebus,w99-108».
+String encodePathParts(List<PathPart> parts) => parts
+    .map((p) => '${p.walk ? 'w' : 'r'}${p.from}-${p.to}${!p.walk && p.mode != null ? ':${p.mode}' : ''}')
+    .join(',');
 
 /// Lee las partes guardadas; null si no hay o si no cuadran con un trazo de [length] puntos.
 List<PathPart>? decodePathParts(String? raw, int length) {
   if (raw == null || raw.isEmpty || length < 2) return null;
   final out = <PathPart>[];
-  for (final m in RegExp(r'([wr])(\d+)-(\d+)').allMatches(raw)) {
+  for (final m in RegExp(r'([wr])(\d+)-(\d+)(?::([a-z_]+))?').allMatches(raw)) {
     final a = int.parse(m.group(2)!), b = int.parse(m.group(3)!);
     if (b <= a || b >= length || (out.isNotEmpty && out.last.to != a)) return null;
-    out.add((walk: m.group(1) == 'w', from: a, to: b));
+    final walk = m.group(1) == 'w';
+    out.add((walk: walk, from: a, to: b, mode: walk ? null : m.group(4)));
   }
   return out.isEmpty ? null : out;
 }
+
+/// Faltan las partes o alguna parte a bordo no dice en qué medio va (las guardadas antes de
+/// que el motor lo dijera): hay que volver a trazar el tramo.
+bool pathPartsIncomplete(String? raw) => raw == null || RegExp(r'r\d+-\d+(?![\d:])').hasMatch(raw);
+
+/// El medio de una indicación a bordo del motor («Toma el Trolebús Línea 1…»); null si es a pie.
+String? transitModeOfStep(String instruction) {
+  if (!isRideStep(instruction)) return null;
+  final t = instruction.toLowerCase();
+  if (t.contains('metrobús') || t.contains('metrobus')) return 'metrobus';
+  if (t.contains('trolebús') || t.contains('trolebus')) return 'trolebus';
+  if (t.contains('tren ligero')) return 'tren_ligero';
+  if (t.contains('cablebús') || t.contains('cablebus')) return 'cablebus';
+  if (t.contains('suburbano') || t.contains('interurbano')) return 'suburbano';
+  if (t.contains('metro')) return 'metro';
+  return 'bus';
+}
+
+const _kRideModes = {'metro', 'metrobus', 'trolebus', 'tren_ligero', 'cablebus', 'suburbano', 'bus'};
 
 /// Una indicación del motor en transporte público es a bordo si dice qué tomar o dónde bajar;
 /// lo demás («Camina 200 m…», los transbordos a pie) es a pie.
@@ -239,11 +264,11 @@ bool isRideStep(String instruction) {
 /// Parte el trazo de un tramo en transporte público según sus indicaciones ([steps]: a pie o
 /// no y metros, en orden). Las caminatas de las orillas se miden desde cada extremo (van por
 /// calles y miden lo que dicen); lo que queda en medio se reparte en proporción.
-List<PathPart> transitParts(List<List<double>> pts, List<({bool walk, double meters})> steps) {
+List<PathPart> transitParts(List<List<double>> pts, List<({bool walk, double meters, String? mode})> steps) {
   final n = pts.length;
   if (n < 2) return const [];
   final legs = [for (final st in steps) if (st.meters > 0) st];
-  if (legs.isEmpty) return [(walk: false, from: 0, to: n - 1)];
+  if (legs.isEmpty) return [(walk: false, from: 0, to: n - 1, mode: null)];
   final cum = <double>[0];
   for (int i = 1; i < n; i++) {
     cum.add(cum.last + metersBetween(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
@@ -293,28 +318,50 @@ List<PathPart> transitParts(List<List<double>> pts, List<({bool walk, double met
   for (int k = 0; k < legs.length; k++) {
     final to = k == legs.length - 1 ? n - 1 : nearest(ends[k], at);
     if (to <= at) continue;
-    if (out.isNotEmpty && out.last.walk == legs[k].walk) {
-      out[out.length - 1] = (walk: legs[k].walk, from: out.last.from, to: to);
+    final mode = legs[k].walk ? null : legs[k].mode;
+    if (out.isNotEmpty && out.last.walk == legs[k].walk && out.last.mode == mode) {
+      out[out.length - 1] = (walk: legs[k].walk, from: out.last.from, to: to, mode: mode);
     } else {
-      out.add((walk: legs[k].walk, from: at, to: to));
+      out.add((walk: legs[k].walk, from: at, to: to, mode: mode));
     }
     at = to;
   }
   return out;
 }
 
-/// Las partes de un tramo en transporte público a partir de la respuesta del motor.
-String? transitPartsFromEngine(List<List<double>> pts, Object? rawSteps) {
+/// Las partes de un tramo en transporte público a partir de la respuesta del motor. Si el
+/// motor las da ([rawParts]: tipo, índices del trazo y medio), se usan tal cual; si no, se
+/// estiman con sus indicaciones.
+String? transitPartsFromEngine(List<List<double>> pts, Object? rawSteps, {Object? rawParts}) {
   if (pts.length < 2) return null;
-  final steps = <({bool walk, double meters})>[
+  final exact = _engineParts(pts.length, rawParts);
+  if (exact != null) return encodePathParts(exact);
+  final steps = <({bool walk, double meters, String? mode})>[
     for (final st in rawSteps is List ? rawSteps : const [])
       if (st is Map)
         (
           walk: !isRideStep((st['instruction'] ?? '').toString()),
           meters: ((st['distance_m'] ?? st['distance']) as num?)?.toDouble() ?? 0,
+          mode: transitModeOfStep((st['instruction'] ?? '').toString()),
         ),
   ];
+  if (steps.isEmpty) return null;
   return encodePathParts(transitParts(pts, steps));
+}
+
+/// Las partes que da el motor ([{kind: walk|ride, from, to, mode}]), si cuadran con el trazo.
+List<PathPart>? _engineParts(int length, Object? raw) {
+  if (raw is! List || raw.isEmpty) return null;
+  final out = <PathPart>[];
+  for (final p in raw) {
+    if (p is! Map) return null;
+    final a = (p['from'] as num?)?.toInt(), b = (p['to'] as num?)?.toInt();
+    if (a == null || b == null || b <= a || b >= length || (out.isEmpty ? a != 0 : out.last.to != a)) return null;
+    final walk = p['kind'] != 'ride';
+    final mode = p['mode']?.toString();
+    out.add((walk: walk, from: a, to: b, mode: walk ? null : (_kRideModes.contains(mode) ? mode : 'bus')));
+  }
+  return out.last.to == length - 1 ? out : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -557,7 +604,7 @@ List<RouteLegDraw> routePieces(
         out.add(RouteLegDraw(pts, t.mode, estimated: t.pathEstimated, fromId: fromId, toId: toId));
       } else {
         for (final (k, part) in parts.indexed) {
-          out.add(RouteLegDraw(pts.sublist(part.from, part.to + 1), part.walk ? 'walking' : t.mode,
+          out.add(RouteLegDraw(pts.sublist(part.from, part.to + 1), part.walk ? 'walking' : (part.mode ?? t.mode),
               change: k > 0, fromId: fromId, toId: toId));
         }
       }
@@ -757,7 +804,9 @@ Future<LegRoute> routeLeg(LegRequest req) async {
         km: double.parse((((route['distance'] as num?)?.toDouble() ?? 0) / 1000).toStringAsFixed(2)),
         mins: (((route['duration'] as num?)?.toDouble() ?? 0) / 60).round().clamp(1, 1 << 20),
         estimated: estimated,
-        parts: req.profile == 'transit' && !estimated ? transitPartsFromEngine(pts, data['steps'] ?? route['steps']) : null,
+        parts: req.profile == 'transit' && !estimated
+            ? transitPartsFromEngine(pts, data['steps'] ?? route['steps'], rawParts: data['parts'])
+            : null,
       );
     } catch (_) {}
   }

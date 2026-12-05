@@ -263,13 +263,14 @@ void main() {
         [19.4560, -99.1400],
       ];
       final parts = transitParts(pts, [
-        (walk: true, meters: 330),
-        (walk: false, meters: 1900),
-        (walk: true, meters: 330),
-        (walk: true, meters: 0),
+        (walk: true, meters: 330, mode: null),
+        (walk: false, meters: 1900, mode: 'metro'),
+        (walk: true, meters: 330, mode: null),
+        (walk: true, meters: 0, mode: null),
       ]);
-      expect(encodePathParts(parts), 'w0-3,r3-5,w5-8');
-      expect(decodePathParts('w0-3,r3-5,w5-8', 9), parts);
+      expect(encodePathParts(parts), 'w0-3,r3-5:metro,w5-8');
+      expect(decodePathParts('w0-3,r3-5:metro,w5-8', 9), parts);
+      expect(decodePathParts('w0-3,r3-5,w5-8', 9)![1].mode, isNull);
       expect(decodePathParts('w0-3,r3-5,w5-8', 6), isNull);
       expect(decodePathParts('w0-3,r4-5', 9), isNull);
       expect(isRideStep('Toma el Corredor Z1 con dirección X y baja en Luna (4 paradas)'), isTrue);
@@ -281,13 +282,48 @@ void main() {
       expect((TripSection.fromMap(t.toMap()) as TransferSection).pathParts, 'w0-3,r3-5,w5-8');
     });
 
+    test('cada viaje a bordo con su medio: del motor exacto o de sus indicaciones', () {
+      final pts = [for (int i = 0; i < 9; i++) [19.43 + i * 0.002, -99.14]];
+      // El motor da las partes exactas: un tramo «en metro» que sigue en trolebús.
+      final exact = transitPartsFromEngine(pts, const [], rawParts: const [
+        {'kind': 'walk', 'from': 0, 'to': 2},
+        {'kind': 'ride', 'from': 2, 'to': 4, 'mode': 'metro', 'line': 'Metro Línea 5'},
+        {'kind': 'walk', 'from': 4, 'to': 5},
+        {'kind': 'ride', 'from': 5, 'to': 7, 'mode': 'trolebus'},
+        {'kind': 'walk', 'from': 7, 'to': 8},
+      ]);
+      expect(exact, 'w0-2,r2-4:metro,w4-5,r5-7:trolebus,w7-8');
+      // Si no cuadran con el trazo, se estiman con las indicaciones.
+      final steps = [
+        {'instruction': 'Camina 400 m hasta Politécnico (Metro Línea 5)', 'distance_m': 440},
+        {'instruction': 'Toma el Metro Línea 5 con dirección Pantitlán y baja en La Raza (3 estaciones)', 'distance_m': 440},
+        {'instruction': 'Toma el Trolebús Línea 1 con dirección Central del Sur y baja en Bellas Artes', 'distance_m': 440},
+        {'instruction': 'Camina 200 m hasta tu destino', 'distance_m': 440},
+      ];
+      final guessed = transitPartsFromEngine(pts, steps, rawParts: const [
+        {'kind': 'walk', 'from': 0, 'to': 20},
+      ]);
+      expect(guessed, matches(RegExp(r'^w0-\d+,r\d+-\d+:metro,r\d+-\d+:trolebus,w\d+-8$')));
+      expect(transitModeOfStep('Toma el Metrobús Línea 6 con dirección El Rosario'), 'metrobus');
+      expect(transitModeOfStep('Toma el Corredor Z1 con dirección X y baja en Luna'), 'bus');
+      expect(transitModeOfStep('Camina 100 m para transbordar a Corredor Z1'), isNull);
+      // En el mapa, cada viaje se pinta del color de su medio.
+      final a = p('A', pts.first[0], pts.first[1]), b = p('B', pts.last[0], pts.last[1]);
+      final t = TransferSection(id: 'm', mode: 'metro', path: encodePath(pts), pathParts: exact);
+      final pieces = routePieces([a, t, b]);
+      expect(pieces.map((x) => x.mode).toList(), ['walking', 'metro', 'walking', 'trolebus', 'walking']);
+    });
+
     test('un tramo en transporte público sin partes se vuelve a trazar', () {
       final a = p('A', 19.43, -99.14), b = p('B', 19.456, -99.14);
       final key = legKey((lat: 19.43, lng: -99.14), (lat: 19.456, lng: -99.14), 'transit');
       final path = encodePath([[19.43, -99.14], [19.456, -99.14]]);
       List<TripSection> with_(TransferSection t) => [a, t, b];
       expect(staleLegs(with_(TransferSection(id: 'm', mode: 'metro', path: path, pathKey: key))).map((r) => r.transferId), ['m']);
-      expect(staleLegs(with_(TransferSection(id: 'm', mode: 'metro', path: path, pathKey: key, pathParts: 'r0-1'))), isEmpty);
+      expect(staleLegs(with_(TransferSection(id: 'm', mode: 'metro', path: path, pathKey: key, pathParts: 'r0-1:metro'))), isEmpty);
+      // Partes guardadas sin el medio de cada viaje: también se vuelve a trazar.
+      expect(staleLegs(with_(TransferSection(id: 'm', mode: 'metro', path: path, pathKey: key, pathParts: 'r0-1'))).length, 1);
+      expect(staleLegs(with_(TransferSection(id: 'm', mode: 'metro', path: path, pathKey: key, pathParts: 'w0-1'))), isEmpty);
       // Una recta de respaldo no se vuelve a pedir por esto.
       expect(staleLegs(with_(TransferSection(id: 'm', mode: 'metro', path: path, pathKey: key, pathEstimated: true))), isEmpty);
       // Aplicar la ruta guarda las partes; sin partes (a pie) las borra.
