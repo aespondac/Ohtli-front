@@ -1,8 +1,8 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../services/contribution_titles.dart';
+import '../services/engine_poi_lookup.dart';
 import '../services/place_feedback_service.dart';
 import 'place_report_page.dart';
 import '../models/poi_model.dart';
@@ -10,10 +10,14 @@ import '../theme/colors.dart';
 import '../utils/friendly_errors.dart';
 import 'ohtli_ui.dart';
 
-/// Si el lugar del catálogo ya tiene foto.
+/// Si el lugar del catálogo ya tiene foto. Se pregunta al motor: la réplica `pois` de la app no
+/// tiene los lugares de DENUE, SIC ni mercados ni las fotos de Commons, y daba "sin foto" (la
+/// donación se hacía sola) a lugares que sí la tienen. La réplica solo si el motor no responde.
 Future<bool> placeHasCatalogPhoto(String poiId) async {
   try {
-    final d = (await FirebaseFirestore.instance.collection('pois').doc(poiId).get()).data() ?? const {};
+    final engine = await EnginePoiLookup.rawByIds([poiId]);
+    final d = engine != null ? (engine[poiId] ?? const {}) : await EnginePoiLookup.replicaDoc(poiId);
+    if (d == null) return true; // si no se sabe, se pregunta
     final url = (d['photo_url'] ?? d['image_url'] ?? d['photo'] ?? '').toString();
     if (url.isNotEmpty) return true;
     final photos = d['photos'];

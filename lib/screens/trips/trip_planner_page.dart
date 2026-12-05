@@ -6,9 +6,7 @@ import '../../widgets/discard_reason_sheet.dart';
 import '../../services/user_private_data.dart';
 import '../../services/saved_places.dart';
 import 'dart:async';
-import 'dart:convert';
 import 'package:uuid/uuid.dart';
-import 'package:http/http.dart' as http;
 import 'package:web/web.dart' as web;
 import 'dart:ui' show lerpDouble;
 import 'package:flutter/gestures.dart';
@@ -54,7 +52,7 @@ import '../places/places_page.dart';
 import 'trip_viewer_page.dart';
 import 'trip_editor_page.dart';
 import 'group_trip_page.dart';
-import '../../services/app_check_headers.dart';
+import '../../services/engine_poi_lookup.dart';
 
 /// Valor para «Como venga» en las opciones de administrador (quita la opción).
 class _AdminReset {
@@ -1405,34 +1403,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   }
 
   // Fichas completas de lugares para que la descripción del itinerario sea exactamente la misma
-  // que muestra el detalle del lugar.
+  // que muestra el detalle del lugar. Solo guarda fichas del motor: antes, si el motor fallaba o
+  // no traía un id, se guardaba la de la réplica `pois` de la app (sin horario, precio ni cierre
+  // al día) y el detalle ya no volvía a pedir la vigente.
   final Map<String, Poi> _poiCache = {};
   final Set<String> _poiRequested = {};
-  static const String _apiUrl = String.fromEnvironment('yollotlApiUrl', defaultValue: 'https://api.ohtli.quest');
 
   String _stopPoiId(Map<String, dynamic> stop) => (stop['poi_id'] ?? stop['id'] ?? '').toString();
 
-  /// Fichas desde el motor (/v1/pois?ids=), con las reseñas, el precio y el horario al día. La base
-  /// de Firestore de la app solo tiene los lugares de OSM (sin DENUE, SIC ni mercados) y no recibe
-  /// lo que agrega el refresco del catálogo, así que queda como respaldo.
-  Future<Map<String, Poi>> _fetchPoisFromEngine(List<String> ids) async {
-    final out = <String, Poi>{};
-    if (ids.isEmpty) return out;
-    try {
-      final uri = Uri.parse('$_apiUrl/v1/pois').replace(queryParameters: {'ids': ids.take(200).join(',')});
-      final response = await http.get(uri, headers: await appCheckHeaders()).timeout(const Duration(seconds: 60));
-      if (response.statusCode != 200) throw Exception('HTTP ${response.statusCode}');
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-      for (final item in ((decoded as Map)['pois'] as List? ?? const [])) {
-        final poi = Poi.fromMap(Map<String, dynamic>.from(item as Map));
-        if (poi.poiId.isNotEmpty) out[poi.poiId] = poi;
-      }
-    } catch (e) {
-      debugPrint('[TripPlanner] No se pudieron traer lugares del motor: $e');
-    }
-    return out;
-  }
-
+  /// Precarga las fichas del motor (/v1/pois?ids=), con las reseñas, el precio y el horario al
+  /// día. Si el motor no responde, la descripción sale de la parada y el detalle lo reintenta.
   void _prefetchStopPois(List<dynamic> stops) {
     final ids = <String>[];
     for (final s in stops) {
@@ -1441,31 +1421,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       if (id.isNotEmpty && _poiRequested.add(id)) ids.add(id);
     }
     if (ids.isEmpty) return;
-    _fetchPoisFromEngine(ids).then((found) {
-      if (!mounted) return;
-      if (found.isNotEmpty) setState(() => _poiCache.addAll(found));
-      final rest = ids.where((id) => !found.containsKey(id)).toList();
-      if (rest.isNotEmpty) _prefetchFromFirestore(rest);
+    EnginePoiLookup.byIds(ids).then((found) {
+      if (!mounted || found == null || found.isEmpty) return;
+      setState(() => _poiCache.addAll(found));
     });
-  }
-
-  void _prefetchFromFirestore(List<String> ids) {
-    final FirebaseFirestore db;
-    try {
-      db = FirebaseFirestore.instance;
-    } catch (e) {
-      debugPrint('[TripPlanner] Firestore no disponible: $e');
-      return;
-    }
-    for (final id in ids) {
-      db.collection('pois').doc(id).get().then((doc) {
-        if (!mounted || !doc.exists || doc.data() == null) return;
-        setState(() => _poiCache[id] = Poi.fromFirestore(doc));
-      }).catchError((e) {
-        _poiRequested.remove(id);
-        debugPrint('[TripPlanner] No se pudo precargar POI $id: $e');
-      });
-    }
   }
 
   Poi _poiFromStop(Map<String, dynamic> stop) {
@@ -1531,19 +1490,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     Poi? fullPoi = _poiCache[poiId];
 
     if (fullPoi == null && poiId.isNotEmpty) {
-      fullPoi = (await _fetchPoisFromEngine([poiId]))[poiId];
-      if (fullPoi != null) _poiCache[poiId] = fullPoi;
-    }
-    if (fullPoi == null && poiId.isNotEmpty) {
-      try {
-        final doc = await FirebaseFirestore.instance.collection('pois').doc(poiId).get();
-        if (doc.exists && doc.data() != null) {
-          fullPoi = Poi.fromFirestore(doc);
-          _poiCache[poiId] = fullPoi;
-        }
-      } catch (e) {
-        debugPrint('[TripPlanner] Error al consultar POI de Firestore: $e');
-      }
+      // La del motor; la de la réplica (solo si el motor no responde) sirve para esta vez y no se
+      // guarda: la próxima vez se vuelve a pedir la vigente.
+      final found = await EnginePoiLookup.current(poiId);
+      fullPoi = found.poi;
+      if (fullPoi != null && found.fromEngine) _poiCache[poiId] = fullPoi;
     }
 
     fullPoi ??= _poiFromStop(stop);

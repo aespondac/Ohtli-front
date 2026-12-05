@@ -1,9 +1,9 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../config/admin.dart';
 import '../../services/contribution_titles.dart';
+import '../../services/engine_poi_lookup.dart';
 import '../../services/place_feedback_service.dart';
 import '../../services/poi_suggestion_service.dart';
 import '../../theme/colors.dart';
@@ -362,11 +362,12 @@ class _FeedbackCard extends StatelessWidget {
           Text('De ${f.byName}$when', style: OhtliUi.body(size: 12.5)),
           const SizedBox(height: 12),
           if (f.isPhoto)
-            // La foto actual del lugar junto a la donada, para comparar
-            FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-              future: FirebaseFirestore.instance.collection('pois').doc(f.poiId).get(),
+            // La foto actual del lugar (la del motor, donde se aplica la aprobación) junto a la
+            // donada, para comparar
+            FutureBuilder<Map<String, dynamic>?>(
+              future: EnginePoiLookup.currentRaw(f.poiId),
               builder: (context, snap) {
-                final d = snap.data?.data() ?? const {};
+                final d = snap.data ?? const {};
                 final current = (d['photo_url'] ?? d['image_url'] ?? d['photo'] ?? '').toString();
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
