@@ -19,7 +19,13 @@ void main() {
   });
 
   test('sin nada que la distinga, el texto general', () {
-    expect(itineraryJobMessage({'origin_name': 'Ciudad de México'}, failed: false), '¡Listo! Tienes 3 rutas con IA para elegir.');
+    expect(itineraryJobMessage({'origin_name': 'Ciudad de México'}, failed: false), '¡Listo! Tus rutas con IA están listas para elegir.');
+  });
+
+  test('con una sola alternativa no dice «1 rutas»', () {
+    final job = {'origin_name': 'Coyoacán', 'result': {'options': [1]}};
+    expect(itineraryJobMessage(job, failed: false), '¡Listo! Tu ruta con IA desde Coyoacán está lista.');
+    expect(itineraryJobMessage({'result': {'options': [1, 2]}}, failed: false), '¡Listo! Tienes 2 rutas con IA para elegir.');
   });
 
   test('avisos repetidos se agrupan en uno', () {

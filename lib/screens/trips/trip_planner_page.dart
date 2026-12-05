@@ -45,6 +45,7 @@ import '../../widgets/prompt_typewriter.dart' show kPromptHeroTag, promptBoxDeco
 import '../../widgets/ohtli_aurora.dart';
 import '../../widgets/address_picker_widget.dart';
 import '../../utils/friendly_errors.dart';
+import '../../utils/itinerary_result.dart';
 import '../../widgets/poi_detail_dialog.dart';
 import '../../widgets/photo_credit.dart';
 import '../construction_page.dart'; // RouteBackgroundPainter
@@ -251,6 +252,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   final List<RequiredPlace> _requiredPlaces = [];
   final Set<String> _dismissedPlaceIds = {};
   List<String> _placesNotFound = [];
+  // Lugares nombrados de forma dudosa («arte popular», un error grande): se pregunta «¿Te refieres
+  // a X?» en el mismo paso final. Sí lo vuelve obligatorio (sigue así si se lee otra vez el texto);
+  // no lo descarta. La respuesta vive en _confirmedPlaceIds y _dismissedPlaceIds.
+  List<PlaceToConfirm> _placesToConfirm = [];
+  final Set<String> _confirmedPlaceIds = {};
   TimeOfDay? _startTime;
   TimeOfDay? _endTime;
   // Campos que pide «Completa tu plan»: se fijan al leer la descripción para que no
@@ -372,6 +378,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // Solicitud con que se generaron las opciones (origen, destino, forma de la ruta): de ahí
   // salen el inicio y el fin que se marcan en el mapa de cada opción.
   Map<String, dynamic>? _routeRequest;
+  // Por qué el motor entrega menos de tres alternativas (filtro final del Orquestador); null si
+  // no quitó ninguna. Se muestra bajo el encabezado del carrusel.
+  String? _optionsNote;
   bool _isSavingTrip = false;
 
   // Carrusel cinematográfico de multirutas
@@ -695,7 +704,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     try {
       final d = (await FirebaseFirestore.instance.collection('itinerary_jobs').doc(jobId).get()).data();
       final req = d?['request'];
-      if (req is Map && mounted) setState(() => _routeRequest = Map<String, dynamic>.from(req));
+      final note = optionsNoteOf(d?['result']);
+      if (!mounted) return;
+      setState(() {
+        if (req is Map) _routeRequest = Map<String, dynamic>.from(req);
+        _optionsNote = note;
+      });
     } catch (_) {}
   }
 
@@ -1359,6 +1373,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               setState(() {
                 _jobError = null;
                 _generatedOptions = rawOptions.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+                _optionsNote = optionsNoteOf(res);
                 if (data['request'] is Map) _routeRequest = Map<String, dynamic>.from(data['request'] as Map);
                 _currentStep = PlannerStep.routeTriadCarousel;
                 _activeCarouselIndex = _generatedOptions.length > 2 ? 1 : 0;
@@ -4122,6 +4137,17 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         ..clear()
         ..addAll(it.places.where((p) => !_dismissedPlaceIds.contains(p.poiId)));
       _placesNotFound = it.placesNotFound;
+      final named = {for (final p in it.places) p.poiId};
+      _placesToConfirm = [
+        for (final pc in it.placesToConfirm)
+          if (!pc.ids.any(named.contains)) pc,
+      ];
+      for (final pc in _placesToConfirm) {
+        final yes = _confirmAnswer(pc);
+        if (yes != null && yes.isNotEmpty && !_requiredPlaces.any((p) => p.poiId == yes)) {
+          _requiredPlaces.add(pc.candidates.firstWhere((c) => c.poiId == yes));
+        }
+      }
     });
     final pinnedKinds = {for (final c in _customMoodController.chips) if (c.pinned) c.kind};
     final origin = pinnedKinds.contains('origin') ? null : await _resolveEndpoint(it.origin, _originSearchController);
@@ -4176,6 +4202,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   /// persona suele hacer; «Ver todo el detalle» lo muestra para quien quiera fijarlo.
   Set<String> _computeAskFields(TripIntent it) {
     return {
+      if (_placesToConfirm.isNotEmpty) 'confirm_places',
       if ((_fixesOrigin && _selectedOriginCoords == null) || (_fixesDestination && _destinationCoords == null)) 'endpoints',
       if (!_prefilled.contains('travel_date')) 'travel_date',
       if (_companions == 'amigos' && _invitedIds.isEmpty) 'friends',
@@ -4193,7 +4220,84 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     ];
   }
 
+  /// Respuesta a «¿Te refieres a X?»: el poi_id elegido, '' si dijo que no, null si falta.
+  String? _confirmAnswer(PlaceToConfirm pc) {
+    for (final c in pc.candidates) {
+      // Si después lo quitó de los obligatorios (etiqueta con ×), cuenta como «no».
+      if (_confirmedPlaceIds.contains(c.poiId) && !_dismissedPlaceIds.contains(c.poiId)) return c.poiId;
+    }
+    return pc.ids.every(_dismissedPlaceIds.contains) ? '' : null;
+  }
+
+  /// [choice] null = «No»: ninguno de los candidatos es el lugar que quiso decir.
+  void _answerPlaceToConfirm(PlaceToConfirm pc, RequiredPlace? choice) {
+    setState(() {
+      _confirmedPlaceIds.removeAll(pc.ids);
+      _requiredPlaces.removeWhere((p) => pc.ids.contains(p.poiId));
+      if (choice == null) {
+        _dismissedPlaceIds.addAll(pc.ids);
+      } else {
+        _dismissedPlaceIds.removeAll(pc.ids);
+        _confirmedPlaceIds.add(choice.poiId);
+        _requiredPlaces.add(choice);
+      }
+    });
+  }
+
+  Widget _buildPlacesToConfirm() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (i, pc) in _placesToConfirm.indexed) ...[
+          if (i > 0) const SizedBox(height: 10),
+          OhtliSurface(
+            key: ValueKey('confirm_place_$i'),
+            radius: 18,
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            child: Builder(builder: (context) {
+              final answer = _confirmAnswer(pc);
+              final one = pc.candidates.length == 1;
+              final question = one
+                  ? (pc.question ?? '¿Te refieres a ${pc.candidates.first.name}?')
+                  : '¿A cuál de estos lugares te refieres?';
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (pc.mention.trim().isNotEmpty)
+                    Text('Escribiste «${pc.mention.trim()}».', style: OhtliUi.body(size: 13)),
+                  const SizedBox(height: 2),
+                  Text(question,
+                      style: GoogleFonts.outfit(fontSize: 17, fontWeight: FontWeight.w700, color: OhtliColors.onyx, height: 1.25)),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final c in pc.candidates.take(3))
+                        OhtliChoiceChip(
+                          label: one ? 'Sí, ese' : c.name,
+                          icon: Icons.place_outlined,
+                          selected: answer == c.poiId,
+                          onTap: () => _answerPlaceToConfirm(pc, c),
+                        ),
+                      OhtliChoiceChip(
+                        label: one ? 'No' : 'Ninguno',
+                        selected: answer == '',
+                        onTap: () => _answerPlaceToConfirm(pc, null),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            }),
+          ),
+        ],
+      ],
+    );
+  }
+
   bool get _completeReady =>
+      _placesToConfirm.every((pc) => _confirmAnswer(pc) != null) &&
       !_needsDate &&
       !(_fixesOrigin && _selectedOriginCoords == null) &&
       !(_fixesDestination && _destinationCoords == null) &&
@@ -4210,6 +4314,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         ? {..._askFields, 'shape', 'endpoints', 'transport_mode', 'limit', 'travel_date', 'schedule'}
         : _askFields;
     final sections = <Widget>[
+      if (ask.contains('confirm_places') && _placesToConfirm.isNotEmpty)
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          label(_placesToConfirm.length == 1 ? 'CONFIRMA UN LUGAR' : 'CONFIRMA ESTOS LUGARES'),
+          _buildPlacesToConfirm(),
+        ]),
       if (ask.contains('shape')) _buildRouteShapeSection(),
       if (ask.contains('shape') || ask.contains('endpoints')) _buildEndpointsSection(isMobile),
       if (ask.contains('transport_mode')) _buildTransportSection(),
@@ -6509,10 +6618,20 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Elige tu ruta',
+                      _generatedOptions.length == 1 ? 'Tu ruta' : 'Elige tu ruta',
                       maxLines: 1,
                       style: GoogleFonts.outfit(fontSize: 26, fontWeight: FontWeight.w800, color: OhtliColors.onyx, height: 1.05, letterSpacing: -0.5),
                     ),
+                    if (_optionsNote != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        _optionsNote!,
+                        key: const ValueKey('options_note'),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.inter(fontSize: 12.5, height: 1.4, color: OhtliColors.subtleText),
+                      ),
+                    ],
                     if (_activeJobId != null && !_isAiGroup) ...[
                       const SizedBox(height: 10),
                       // Una salida clara pero secundaria: píldora con borde, no un enlace subrayado.
@@ -7485,6 +7604,22 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                             ]),
                             OhtliColors.accent,
                           ),
+                          // El motor la acomodó con el horario común de su tipo de lugar: no hay
+                          // horario registrado (time_window_source del Generador). Al aire libre
+                          // (plaza, calle, monumento sin puerta) no hace falta.
+                          if (stop['time_window_source'] == 'tipico')
+                            Tooltip(
+                              message: 'No tenemos el horario registrado de este lugar: lo acomodamos con el horario común de su tipo. Confírmalo antes de ir.',
+                              child: chip(
+                                Row(key: const ValueKey('hours_unconfirmed'), mainAxisSize: MainAxisSize.min, children: [
+                                  Icon(Icons.help_outline_rounded, size: 12, color: textSecondary),
+                                  const SizedBox(width: 4),
+                                  Text('Horario por confirmar',
+                                      style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w700, color: textSecondary)),
+                                ]),
+                                textSecondary,
+                              ),
+                            ),
                         ],
                       ),
                       const SizedBox(height: 8),

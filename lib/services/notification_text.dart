@@ -35,8 +35,12 @@ String itineraryJobMessage(Map<String, dynamic> job, {required bool failed}) {
   if (failed) {
     return label == null ? 'No pudimos terminar tus rutas con IA. Intenta de nuevo.' : 'No pudimos terminar tus rutas $label. Intenta de nuevo.';
   }
-  final options = ((job['result'] as Map?)?['options'] as List?)?.length ?? 3;
-  return '¡Listo! Tienes $options rutas con IA${label == null ? '' : ' $label'} para elegir.';
+  final where = label == null ? '' : ' $label';
+  // Sin el resultado a la mano no se inventa cuántas son.
+  final options = ((job['result'] as Map?)?['options'] as List?)?.length;
+  if (options == null || options == 0) return '¡Listo! Tus rutas con IA$where están listas para elegir.';
+  if (options == 1) return '¡Listo! Tu ruta con IA$where está lista.';
+  return '¡Listo! Tienes $options rutas con IA$where para elegir.';
 }
 
 /// Varios avisos iguales de rutas seguidos se muestran como uno solo.

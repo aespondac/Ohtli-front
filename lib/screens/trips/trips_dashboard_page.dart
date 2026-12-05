@@ -14,6 +14,7 @@ import '../../services/group_trip_service.dart';
 import '../../widgets/ohtli_service_icon.dart';
 import '../../theme/colors.dart';
 import '../../utils/friendly_errors.dart';
+import '../../utils/itinerary_result.dart';
 import '../../models/trip_model.dart';
 import '../../services/trip_service.dart';
 import '../../widgets/trip_card.dart';
@@ -936,9 +937,11 @@ class _TripsDashboardPageState extends State<TripsDashboardPage> {
     final data = doc.data() as Map<String, dynamic>;
     final req = data['request'] as Map<String, dynamic>? ?? {};
     final originName = (data['origin_name'] ?? req['origin_name'] ?? req['mood_text'] ?? 'Ciudad de México').toString();
-    final budget = (req['budget'] as num?)?.toDouble() ?? 500.0;
+    // Solo el presupuesto que la persona puso: sin él no se muestra una cifra.
+    final budget = (req['budget'] as num?)?.toDouble();
     final res = data['result'] as Map<String, dynamic>? ?? {};
     final options = (res['options'] as List<dynamic>?)?.map((e) => Map<String, dynamic>.from(e as Map)).toList() ?? [];
+    final optionsNote = optionsNoteOf(res);
     final isNew = _newJobIds.contains(doc.id);
 
     // Primera foto de cada ruta
@@ -1011,7 +1014,15 @@ class _TripsDashboardPageState extends State<TripsDashboardPage> {
                       child: SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         child: Row(children: [
-                          OhtliMetaPill(icon: Icons.payments_outlined, label: '\$${budget.toStringAsFixed(0)} MXN por persona'),
+                          // Menos de tres: cuántas y, al pasar el cursor, por qué (nota del motor).
+                          if (optionsNote != null) ...[
+                            Tooltip(
+                              message: optionsNote,
+                              child: OhtliMetaPill(key: const ValueKey('options_count'), icon: Icons.info_outline_rounded, label: optionsCountLabel(options.length)),
+                            ),
+                            if (budget != null) const SizedBox(width: 6),
+                          ],
+                          if (budget != null) OhtliMetaPill(icon: Icons.payments_outlined, label: '\$${budget.toStringAsFixed(0)} MXN por persona'),
                         ]),
                       ),
                     ),

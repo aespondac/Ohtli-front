@@ -119,6 +119,43 @@ class RequiredPlace {
   const RequiredPlace(this.poiId, this.name, {this.category, this.priceMxn});
 }
 
+/// Lugar nombrado de forma dudosa («arte popular», un error de escritura grande, varios lugares
+/// igual de probables): no es obligatorio hasta que la persona lo confirme en la vista.
+class PlaceToConfirm {
+  /// Lo que escribió la persona.
+  final String mention;
+
+  /// «¿Te refieres a X?» con el primer candidato (lo redacta el motor).
+  final String? question;
+
+  /// parte_del_nombre, escritura o varios.
+  final String? reason;
+  final int? start;
+  final int? end;
+
+  /// Candidatos del catálogo, del más parecido al menos.
+  final List<RequiredPlace> candidates;
+  const PlaceToConfirm(this.mention, this.candidates, {this.question, this.reason, this.start, this.end});
+
+  Set<String> get ids => {for (final c in candidates) c.poiId};
+
+  static PlaceToConfirm? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final candidates = [
+      for (final c in (j['candidatos'] as List?) ?? const [])
+        if (c is Map && c['poi_id'] != null)
+          RequiredPlace(c['poi_id'].toString(), (c['nombre'] ?? '').toString(), category: c['categoria']?.toString()),
+    ];
+    if (candidates.isEmpty) return null;
+    final q = j['pregunta']?.toString().trim();
+    return PlaceToConfirm((j['mencion'] ?? '').toString(), candidates,
+        question: q == null || q.isEmpty ? null : q,
+        reason: j['motivo']?.toString(),
+        start: (j['start'] as num?)?.toInt(),
+        end: (j['end'] as num?)?.toInt());
+  }
+}
+
 /// Dónde está un dato en el texto (para volverlo etiqueta).
 class IntentSpan {
   final int start;
@@ -161,6 +198,9 @@ class TripIntent {
   final String? companions;
   final List<RequiredPlace> places;
   final List<String> placesNotFound;
+
+  /// Lugares nombrados de forma dudosa: la vista pregunta «¿Te refieres a X?» antes de calcular.
+  final List<PlaceToConfirm> placesToConfirm;
   final List<String> missing;
   final List<IntentSpan> spans;
   final List<IntentConflict> conflicts;
@@ -180,6 +220,7 @@ class TripIntent {
     this.companions,
     this.places = const [],
     this.placesNotFound = const [],
+    this.placesToConfirm = const [],
     this.missing = const [],
     this.spans = const [],
     this.conflicts = const [],
@@ -207,6 +248,7 @@ class TripIntent {
       companions: off('companions') ? null : companions,
       places: places,
       placesNotFound: placesNotFound,
+      placesToConfirm: placesToConfirm,
       missing: {
         ...missing,
         if (off('origin')) 'origin',
@@ -248,6 +290,10 @@ class TripIntent {
                 category: p['category']?.toString(), priceMxn: (p['price_mxn'] as num?)?.toDouble()),
       ],
       placesNotFound: [for (final s in (j['places_not_found'] as List?) ?? const []) s.toString()],
+      placesToConfirm: [
+        for (final x in (j['por_confirmar'] as List?) ?? const [])
+          ?PlaceToConfirm.fromJson(x),
+      ],
       missing: [for (final s in (j['missing'] as List?) ?? const []) s.toString()],
       spans: [
         for (final sp in (j['spans'] as List?) ?? const [])
