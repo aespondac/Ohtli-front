@@ -14,3 +14,36 @@ String? optionsNoteOf(Object? result) {
 
 /// «1 alternativa», «2 alternativas».
 String optionsCountLabel(int n) => n == 1 ? '1 alternativa' : '$n alternativas';
+
+/// Precio de una parada solo si es dato (Google, Foursquare, OSM, comunidad): null si el motor lo
+/// estimó por categoría o con el LLM (price_is_estimate distinto de false) o si no viene.
+double? stopKnownPrice(Map stop) {
+  if (stop['price_is_estimate'] != false) return null;
+  final p = stop['price_mxn'];
+  return p is num ? p.toDouble() : null;
+}
+
+/// Costo de una alternativa con solo lo que es dato: entradas con precio conocido más traslados,
+/// y cuántas paradas no tienen precio con dato (decisión del usuario, 5-dic: solo precios con dato).
+({double known, int unknown}) optionKnownCost(Map option) {
+  var known = (option['total_transport_cost_mxn'] as num?)?.toDouble() ?? 0.0;
+  var unknown = 0;
+  for (final s in (option['route'] as List?) ?? const []) {
+    if (s is! Map) continue;
+    final p = stopKnownPrice(s);
+    if (p == null) {
+      unknown++;
+    } else {
+      known += p;
+    }
+  }
+  return (known: known, unknown: unknown);
+}
+
+/// «$180 MXN», «Gratis», «Desde $180 MXN» (hay paradas sin precio con dato: es lo mínimo) o
+/// null si no hay ningún precio con dato.
+String? optionCostLabel(({double known, int unknown}) c) {
+  final amount = '\$${c.known.toStringAsFixed(0)} MXN';
+  if (c.unknown == 0) return c.known > 0 ? amount : 'Gratis';
+  return c.known > 0 ? 'Desde $amount' : null;
+}

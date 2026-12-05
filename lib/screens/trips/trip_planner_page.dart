@@ -818,14 +818,18 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   int? get _myVote => _group?.votes[FirebaseAuth.instance.currentUser?.uid];
 
   /// Texto del botón de una ruta: elegir (solo) o votar (grupo).
-  String _chooseLabel(Map<String, dynamic> option, double cost, {bool compact = false}) {
+  String _chooseLabel(Map<String, dynamic> option, {bool compact = false}) {
     if (widget.groupTripId != null) {
       final voted = _myVote != null && _myVote == _generatedOptions.indexOf(option);
       if (voted) return compact ? 'Tu voto' : 'Votaste por esta ruta';
       return compact ? 'Votar' : 'Votar por esta ruta';
     }
     if (_isSavingTrip) return compact ? 'Creando…' : 'Creando viaje…';
-    return compact ? 'Elegir · \$${cost.toStringAsFixed(0)}' : 'Elegir esta ruta · \$${cost.toStringAsFixed(0)} MXN';
+    // La cifra solo si todas las paradas tienen precio con dato (si no, no es el total).
+    final c = optionKnownCost(option);
+    if (c.unknown > 0) return compact ? 'Elegir' : 'Elegir esta ruta';
+    final amount = c.known > 0 ? '\$${c.known.toStringAsFixed(0)}' : 'Gratis';
+    return compact ? 'Elegir · $amount' : 'Elegir esta ruta · $amount${c.known > 0 ? ' MXN' : ''}';
   }
 
   Future<void> _voteForOption(Map<String, dynamic> option) async {
@@ -4635,7 +4639,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       if (r is! Map) continue;
       final name = (r['name'] ?? r['mention'] ?? 'Un lugar que pediste').toString();
       if (r['status'] == 'over_budget') {
-        final price = (r['price_mxn'] as num?)?.toStringAsFixed(0);
+        final price = r['price_is_estimate'] == false ? (r['price_mxn'] as num?)?.toStringAsFixed(0) : null;
         notes.add(price != null
             ? '$name cuesta \$$price y no cabe en tu presupuesto.'
             : '$name no cabe en tu presupuesto.');
@@ -6749,11 +6753,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     );
   }
 
-  ({String title, String summary, double cost, String timeStr, String coverUrl, List<dynamic> stops}) _routeCardData(Map<String, dynamic> option, int index) {
+  ({String title, String summary, String? costLabel, String timeStr, String coverUrl, List<dynamic> stops}) _routeCardData(Map<String, dynamic> option, int index) {
     final title = (option['editorial_headline'] ?? option['theme'] ?? 'Ruta ${index + 1}').toString();
     final pitch = (option['pitch'] ?? '').toString().trim();
     final summary = pitch.isNotEmpty ? pitch : (option['narrative_summary'] ?? '').toString();
-    final cost = (option['total_cost_mxn'] as num?)?.toDouble() ?? 250.0;
+    // Solo precios con dato (antes, sin total, se mostraban $250 inventados)
+    final costLabel = optionCostLabel(optionKnownCost(option));
     final timeMins = _computeOptionTotalDuration(option);
     final List<dynamic> stops = option['route'] ?? [];
 
@@ -6764,7 +6769,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     final int hours = timeMins ~/ 60;
     final int minutes = timeMins % 60;
     final String timeStr = hours > 0 ? '$hours h $minutes min' : '$minutes min';
-    return (title: title, summary: summary, cost: cost, timeStr: timeStr, coverUrl: coverUrl, stops: stops);
+    return (title: title, summary: summary, costLabel: costLabel, timeStr: timeStr, coverUrl: coverUrl, stops: stops);
   }
 
   // Portada sin spinner: fondo oscuro estable + aparición suave (evita destellos al cambiar de vista)
@@ -6850,7 +6855,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     );
   }
 
-  Widget _buildChooseRouteButton(Map<String, dynamic> option, double cost, bool isMobile, {bool compact = false}) {
+  Widget _buildChooseRouteButton(Map<String, dynamic> option, bool isMobile, {bool compact = false}) {
     const fg = Colors.white;
     return ElevatedButton.icon(
       onPressed: _isSavingTrip ? null : () => _chooseRouteAndCreateTrip(option),
@@ -6863,7 +6868,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               color: fg,
               size: compact ? 17 : 19),
       label: Text(
-        _chooseLabel(option, cost, compact: compact),
+        _chooseLabel(option, compact: compact),
         style: GoogleFonts.outfit(fontSize: compact ? 13.5 : (isMobile ? 14 : 15), fontWeight: FontWeight.w800, color: fg),
       ),
       style: ElevatedButton.styleFrom(
@@ -6955,7 +6960,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                         runSpacing: 6,
                         children: [
                           _buildMetaPill(Icons.schedule_rounded, data.timeStr),
-                          _buildMetaPill(Icons.payments_outlined, '\$${data.cost.toStringAsFixed(0)} MXN'),
+                          if (data.costLabel != null) _buildMetaPill(Icons.payments_outlined, data.costLabel!),
                           _buildMetaPill(Icons.place_rounded, '${data.stops.length} paradas'),
                         ],
                       ),
@@ -6979,7 +6984,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                       const SizedBox(height: 16),
                       Row(
                         children: [
-                          _buildChooseRouteButton(option, data.cost, isMobile),
+                          _buildChooseRouteButton(option, isMobile),
                           const Spacer(),
                           if (isFocused && isMobile)
                             const Icon(Icons.keyboard_arrow_up_rounded, color: Colors.white60, size: 22)
@@ -7140,7 +7145,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                                       runSpacing: 6,
                                       children: [
                                         _buildMetaPill(Icons.schedule_rounded, data.timeStr),
-                                        _buildMetaPill(Icons.payments_outlined, '\$${data.cost.toStringAsFixed(0)} MXN'),
+                                        if (data.costLabel != null) _buildMetaPill(Icons.payments_outlined, data.costLabel!),
                                         _buildMetaPill(Icons.place_rounded, '${data.stops.length} paradas'),
                                       ],
                                     ),
@@ -7154,14 +7159,14 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                                     // En móvil el botón va debajo del título para no comprimirlo
                                     if (isMobile) ...[
                                       const SizedBox(height: 12),
-                                      _buildChooseRouteButton(option, data.cost, isMobile),
+                                      _buildChooseRouteButton(option, isMobile),
                                     ],
                                   ],
                                 ),
                               ),
                               if (!isMobile) ...[
                                 const SizedBox(width: 12),
-                                _buildChooseRouteButton(option, data.cost, isMobile),
+                                _buildChooseRouteButton(option, isMobile),
                               ],
                             ],
                           ),
@@ -7344,7 +7349,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   }) {
     final isDark = OhtliSettings.instance.isDarkMode;
     final summary = (option['narrative_summary'] ?? '').toString();
-    final cost = (option['total_cost_mxn'] as num?)?.toDouble() ?? 250.0;
+    // Solo precios con dato: entradas con precio conocido + traslados, y cuántas paradas no lo tienen
+    final knownCost = optionKnownCost(option);
     final List<dynamic> rawStops = option['route'] ?? [];
     _prefetchStopPois(rawStops);
 
@@ -7476,8 +7482,14 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
     final stats = [
       statTile(Icons.schedule_rounded, fmtMins(timeMins), 'Duración total', OhtliColors.stormyTeal),
-      statTile(Icons.payments_outlined, '\$${(cost + transportCost).toStringAsFixed(0)}',
-          transportCost > 0 ? 'Costo (incl. \$${transportCost.toStringAsFixed(0)} traslados)' : 'Costo (MXN)',
+      statTile(
+          Icons.payments_outlined,
+          knownCost.unknown > 0 && knownCost.known <= 0
+              ? 'Sin dato'
+              : '${knownCost.unknown > 0 ? 'Desde ' : ''}\$${knownCost.known.toStringAsFixed(0)}',
+          knownCost.unknown > 0
+              ? (knownCost.unknown == 1 ? '1 parada sin precio con dato' : '${knownCost.unknown} paradas sin precio con dato')
+              : (transportCost > 0 ? 'Costo (incl. \$${transportCost.toStringAsFixed(0)} traslados)' : 'Costo (MXN)'),
           OhtliColors.accent),
       statTile(Icons.place_rounded, '${rawStops.length} paradas', '${fmtMins(totalStayMins)} en sitio', OhtliColors.accent),
       onFoot
@@ -7492,7 +7504,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       final arrival = stop['arrival_time']?.toString();
       final departure = stop['departure_time']?.toString();
       final stayMins = (stop['stay_duration_mins'] as num?)?.toInt() ?? 60;
-      final stopPrice = (stop['price_mxn'] as num?)?.toDouble() ?? 0.0;
+      // Precio solo con dato; el estimado del motor es interno (decisión del usuario, 5-dic)
+      final stopPrice = stopKnownPrice(stop);
       final photo = _resolveStopPhoto(stop);
       final category = (stop['category'] ?? stop['type'] ?? 'cultural').toString();
       final catIcon = _getStopCategoryIcon(category);
@@ -7500,7 +7513,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       final address = (stop['address'] ?? stop['alcaldia'] ?? 'Ciudad de México').toString();
       // Sin calificación en el catálogo no se muestra ninguna (antes se rellenaba con 4.8)
       final rating = (stop['rating'] as num?)?.toDouble();
-      final priceIsEstimate = stop['price_is_estimate'] != false;
       // Lo que escribió el Recomendador para esta parada; si no hay, la descripción del lugar.
       final nar = _stopNarration(option, stop);
       final narText = [nar['highlight'] ?? '', nar['story'] ?? ''].where((t) => t.isNotEmpty).join(' — ');
@@ -7644,13 +7656,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            stopPrice > 0
-                                ? (priceIsEstimate ? '~\$${stopPrice.toStringAsFixed(0)} MXN (estimado)' : '\$${stopPrice.toStringAsFixed(0)} MXN')
-                                : (priceIsEstimate ? 'Gratis (estimado)' : 'Gratis'),
+                            stopPrice == null
+                                ? 'Precio sin dato'
+                                : (stopPrice > 0 ? '\$${stopPrice.toStringAsFixed(0)} MXN' : 'Gratis'),
                             style: GoogleFonts.inter(
                               fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                              color: stopPrice > 0 ? textPrimary : const Color(0xFF3F8F5B),
+                              fontWeight: stopPrice == null ? FontWeight.w500 : FontWeight.w700,
+                              color: stopPrice == null ? textSecondary : (stopPrice > 0 ? textPrimary : const Color(0xFF3F8F5B)),
                             ),
                           ),
                         ],
@@ -7954,7 +7966,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                     ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                     : const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
                 label: Text(
-                  _chooseLabel(option, cost),
+                  _chooseLabel(option),
                   style: GoogleFonts.outfit(fontSize: 16, fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: 0.3),
                 ),
                 style: ElevatedButton.styleFrom(

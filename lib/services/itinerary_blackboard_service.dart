@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../models/trip_model.dart';
 import 'feedback_service.dart';
 import 'option_trip.dart';
+import '../utils/itinerary_result.dart';
 import 'route_paths.dart';
 import 'trip_transfers.dart';
 import 'trip_service.dart';
@@ -453,7 +454,8 @@ class ItineraryBlackboardService {
           mainPhotoUrl: photo.toString(),
           mainPhotoCredit: photoCredit.isEmpty ? null : photoCredit,
           secondaryPhotoUrls: [],
-          cost: (stop['price_mxn'] as num?)?.toDouble() ?? 0.0,
+          // Solo un precio con dato; el estimado del motor no pasa al viaje (decisión del usuario, 5-dic)
+          cost: stopKnownPrice(stop) ?? 0.0,
           currency: 'MXN',
           lat: lat,
           lng: lng,
