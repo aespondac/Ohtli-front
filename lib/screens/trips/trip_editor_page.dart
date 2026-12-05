@@ -1909,7 +1909,8 @@ class _TripEditorPageState extends State<TripEditorPage> {
       sectionId,
       (p) => p.copyWith(
         title: poi.name,
-        description: p.description.trim().isEmpty ? poi.cleanNarrative : null,
+        // Solo texto con fuente, con su cita (nunca la receta del LLM)
+        description: p.description.trim().isEmpty ? (poi.sourcedDescription?.forTrip ?? '') : null,
         // Solo la foto propia del lugar (imageUrl cae en una de referencia de otro lugar).
         mainPhotoUrl: p.mainPhotoUrl.isEmpty && poi.hasOwnPhoto ? poi.photoUrl : null,
         cost: p.cost <= 0 ? (poi.priceMxnAvg ?? (poi.priceLevel * 60.0)) : null,
@@ -5463,7 +5464,7 @@ class _TripEditorPageState extends State<TripEditorPage> {
       cand = ProposalCandidate(
         id: id,
         title: poi.name,
-        description: poi.cleanNarrative,
+        description: poi.sourcedDescription?.forTrip ?? '',
         // Solo la foto del lugar (imageUrl cae en una de referencia de otro lugar).
         photoUrl: poi.hasOwnPhoto ? poi.photoUrl : '',
         lat: poi.location.isValid ? poi.location.lat : null,

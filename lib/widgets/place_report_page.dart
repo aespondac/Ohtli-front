@@ -929,7 +929,7 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
       case 'photo':
         next = d.donated ? 'Foto nueva en revisión' : (d.options.isEmpty ? null : 'Foto en revisión');
       case 'description':
-        current = poi.description;
+        current = poi.sourcedText;
         next = d.text.text.trim().isEmpty ? (d.options.isEmpty ? null : 'Descripción en revisión') : d.text.text.trim();
       default:
         next = d.text.text.trim().isEmpty ? null : d.text.text.trim();

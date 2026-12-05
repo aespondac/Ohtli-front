@@ -604,8 +604,9 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
               return poi.name.toLowerCase().contains(_searchQuery) ||
                   poi.poiId.toLowerCase().contains(_searchQuery) ||
                   poi.categoryDisplay.toLowerCase().contains(_searchQuery) ||
-                  poi.description.toLowerCase().contains(_searchQuery) ||
-                  poi.cleanNarrative.toLowerCase().contains(_searchQuery) ||
+                  // Solo el texto con fuente: la receta del LLM hacía «coincidir» lugares por lo
+                  // que el modelo supuso de ellos («jazz», «música en vivo»)
+                  poi.sourcedText.toLowerCase().contains(_searchQuery) ||
                   poi.coloniaAlcaldiaDisplay.toLowerCase().contains(_searchQuery) ||
                   poi.vibeTags.any((v) => v.toLowerCase().contains(_searchQuery));
             }

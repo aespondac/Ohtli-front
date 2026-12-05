@@ -1465,8 +1465,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       'location': {'lat': lat, 'lng': lng},
       'price_level': stop['price_level'] ?? 1,
       'price_mxn_avg': (stop['price_mxn'] as num?)?.toDouble() ?? 0.0,
-      'description': stop['description'] ?? stop['semantic_description'] ?? '',
+      'description': stop['description'] ?? '',
       'editorial_summary': stop['editorial_summary'] ?? '',
+      // Descripción con fuente y su cita (el motor la pasa en cada parada desde el 4-dic)
+      'cultural_description': stop['cultural_description'] ?? '',
+      'description_source': stop['description_source'] ?? '',
+      'description_source_url': stop['description_source_url'] ?? '',
+      'description_license': stop['description_license'] ?? '',
       'semantic_description': stop['semantic_description'] ?? '',
       // Solo la foto del lugar: con la de referencia, la ficha la mostraba como propia.
       'photo_url': _ownStopPhoto(stop),
@@ -1498,9 +1503,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     return const {};
   }
 
-  String _stopDetailDescription(Map<String, dynamic> stop) {
+  /// Texto del lugar con su fuente (null si no hay: entonces la parada no lleva descripción).
+  PoiSourcedText? _stopSourcedDescription(Map<String, dynamic> stop) {
     final cached = _poiCache[_stopPoiId(stop)];
-    return (cached ?? _poiFromStop(stop)).cleanNarrative;
+    return (cached ?? _poiFromStop(stop)).sourcedDescription;
   }
 
   void _openStopPoiModal(Map<String, dynamic> stop) async {
@@ -7516,7 +7522,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       // Lo que escribió el Recomendador para esta parada; si no hay, la descripción del lugar.
       final nar = _stopNarration(option, stop);
       final narText = [nar['highlight'] ?? '', nar['story'] ?? ''].where((t) => t.isNotEmpty).join(' — ');
-      final desc = narText.isNotEmpty ? narText : _stopDetailDescription(stop);
+      final about = narText.isNotEmpty ? null : _stopSourcedDescription(stop);
+      final desc = narText.isNotEmpty ? narText : (about?.text ?? '');
       final photoSize = isMobile ? 92.0 : 128.0;
       Widget wrapInfo(Widget c) => isMobile ? c : Expanded(child: c);
 
@@ -7668,14 +7675,23 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                         ],
                       ),
                       const SizedBox(height: 8),
-                      // Descripción idéntica a la del detalle del lugar
-                      Text(
-                        desc,
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(fontSize: 12.5, color: textSecondary, height: 1.5),
-                      ),
-                      const SizedBox(height: 8),
+                      // Descripción idéntica a la del detalle del lugar, con su fuente; sin texto con
+                      // fuente no hay descripción
+                      if (desc.isNotEmpty) ...[
+                        Text(
+                          desc,
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(fontSize: 12.5, color: textSecondary, height: 1.5),
+                        ),
+                        if (about != null && about.sourceName.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(about.attribution,
+                                style: GoogleFonts.inter(fontSize: 11, color: textSecondary.withOpacity(0.8))),
+                          ),
+                        const SizedBox(height: 8),
+                      ],
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

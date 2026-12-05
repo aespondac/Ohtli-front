@@ -59,6 +59,84 @@ class PoiPriceRange {
   }
 }
 
+/// Texto del lugar que sale de una fuente que se puede citar. Es lo único que la app muestra como
+/// descripción del lugar: nunca la receta OEP que redactó el LLM (`semantic_description` y, casi
+/// siempre, `description`) ni frases de relleno. Sin fuente, no hay descripción.
+class PoiSourcedText {
+  final String text;
+
+  /// Clave del motor (`wikipedia_es`, `sic`, `datos_abiertos_cdmx`, `osm`). Vacía para el resumen
+  /// editorial (Google, Foursquare o la comunidad), cuyo origen el motor todavía no guarda.
+  final String source;
+  final String url;
+  final String license;
+
+  const PoiSourcedText({required this.text, this.source = '', this.url = '', this.license = ''});
+
+  static final RegExp _recipe = RegExp(r'\[EJE\s*\d|Reseña Inmersiva', caseSensitive: false);
+
+  /// La receta OEP («[EJE 1 - VOCACIÓN…]: …») no es texto con fuente aunque llegue en otro campo.
+  static bool looksLikeRecipe(String text) => _recipe.hasMatch(text);
+
+  /// Primero la descripción con fuente citada (`cultural_description`) y luego el resumen editorial;
+  /// null si no hay ninguna.
+  static PoiSourcedText? fromMap(Map<String, dynamic> data) {
+    final cultural = (data['cultural_description'] ?? '').toString().trim();
+    final source = (data['description_source'] ?? '').toString().trim();
+    if (cultural.isNotEmpty && source.isNotEmpty && !looksLikeRecipe(cultural)) {
+      return PoiSourcedText(
+        text: cultural,
+        source: source,
+        url: (data['description_source_url'] ?? '').toString().trim(),
+        license: (data['description_license'] ?? '').toString().trim(),
+      );
+    }
+    final editorial = editorialText(data['editorial_summary']);
+    if (editorial.isNotEmpty && !looksLikeRecipe(editorial)) return PoiSourcedText(text: editorial);
+    return null;
+  }
+
+  /// El resumen editorial puede venir como el objeto de Google (`{"overview": "…"}`).
+  static String editorialText(dynamic raw) {
+    if (raw is Map) raw = raw['overview'] ?? raw['text'];
+    return (raw ?? '').toString().trim();
+  }
+
+  /// Nombre de la fuente para la cita; vacío en el resumen editorial.
+  String get sourceName {
+    switch (source) {
+      case 'wikipedia_es':
+      case 'wikipedia':
+        return 'Wikipedia';
+      case 'sic':
+        return 'Sistema de Información Cultural (Secretaría de Cultura)';
+      case 'datos_abiertos_cdmx':
+        return 'Datos Abiertos de la Ciudad de México';
+      case 'osm':
+        return 'colaboradores de OpenStreetMap';
+      default:
+        return '';
+    }
+  }
+
+  /// "Fuente: Wikipedia · CC BY-SA 4.0"; "Resumen editorial" si el origen no quedó registrado.
+  String get attribution {
+    final name = sourceName;
+    if (name.isEmpty) return 'Resumen editorial';
+    // Las licencias que piden atribución (CC BY-SA, ODbL) van en la cita; «Datos abiertos de…» ya
+    // está dicho en el nombre de la fuente.
+    final showLicense = license.isNotEmpty && !license.toLowerCase().startsWith('datos abiertos');
+    return 'Fuente: $name${showLicense ? ' · $license' : ''}';
+  }
+
+  /// Texto con su cita para copiarlo a una parada del viaje (el Markdown del editor solo tiene
+  /// negritas y cursivas: el enlace va como texto).
+  String get forTrip {
+    if (sourceName.isEmpty) return text;
+    return '$text\n\n*$attribution${url.isNotEmpty ? ' · $url' : ''}*';
+  }
+}
+
 class Poi {
   final String poiId;
   final String name;
@@ -77,9 +155,16 @@ class Poi {
   /// Estado del lugar: `operational` (por omisión) o `closed_temporarily`.
   /// Los cerrados definitivamente ya no llegan desde `/v1/pois`.
   final String operationalStatus;
+  /// Campo `description` del catálogo: casi siempre la receta OEP del LLM. No se muestra.
   final String description;
   final String editorialSummary;
+  /// Receta OEP que redactó el LLM (para el embedding y Labs). No se muestra al usuario.
   final String semanticDescription;
+  /// Descripción con fuente citada (Wikipedia, SIC, Datos Abiertos CDMX, OSM) y su cita.
+  final String culturalDescription;
+  final String descriptionSource;
+  final String descriptionSourceUrl;
+  final String descriptionLicense;
   final Map<String, String> oepAxes;
   final List<String> vibeTags;
   final List<String> reviewsSnippets;
@@ -89,7 +174,10 @@ class Poi {
   final bool areaVerdeCercana;
   final bool patrimonioHistorico;
   final bool wheelchairAccessible;
+  /// Música en vivo según una fuente (nivel «si» del Recolector o el dato de antes del 4-dic).
   final bool musicaEnVivo;
+  /// Quién dice que hay música en vivo (`google`, `osm`, `comunidad`…); vacío si no se sabe.
+  final String musicaEnVivoFuente;
   final bool consumoAlcohol;
   final String actividadEconomica;
   final String tamanoEmpresa;
@@ -126,6 +214,10 @@ class Poi {
     this.description = '',
     this.editorialSummary = '',
     this.semanticDescription = '',
+    this.culturalDescription = '',
+    this.descriptionSource = '',
+    this.descriptionSourceUrl = '',
+    this.descriptionLicense = '',
     this.oepAxes = const {},
     this.vibeTags = const [],
     this.reviewsSnippets = const [],
@@ -142,6 +234,7 @@ class Poi {
     this.patrimonioHistorico = false,
     this.wheelchairAccessible = false,
     this.musicaEnVivo = false,
+    this.musicaEnVivoFuente = '',
     this.consumoAlcohol = false,
     this.actividadEconomica = '',
     this.tamanoEmpresa = '',
@@ -231,6 +324,10 @@ class Poi {
     final resolvedPriceLvl = inferPriceLevel(poiName, poiCat, rawPriceLvl, rawPriceMxn);
     final priceSource = (data['price_source'] ?? '').toString();
     final rawStatus = (data['operational_status'] ?? '').toString().trim().toLowerCase();
+    // Música en vivo: el nivel del Recolector manda («sin_dato» no es «no»); sin nivel, el booleano
+    // de antes (SIAPEM o la comunidad).
+    final musicLevel = (data['musica_en_vivo_nivel'] ?? '').toString().trim().toLowerCase();
+    final liveMusic = musicLevel.isNotEmpty ? musicLevel == 'si' : data['musica_en_vivo'] == true;
 
     return Poi(
       poiId: (data['poi_id'] ?? fallbackId ?? '').toString(),
@@ -247,8 +344,12 @@ class Poi {
       // Un reporte aprobado de «Cerró definitivamente» cuenta igual que el estado de Google
       operationalStatus: data['permanently_closed'] == true ? 'closed_permanently' : (rawStatus.isEmpty ? 'operational' : rawStatus),
       description: (data['description'] ?? '').toString(),
-      editorialSummary: (data['editorial_summary'] ?? '').toString(),
+      editorialSummary: PoiSourcedText.editorialText(data['editorial_summary']),
       semanticDescription: (data['semantic_description'] ?? '').toString(),
+      culturalDescription: (data['cultural_description'] ?? '').toString(),
+      descriptionSource: (data['description_source'] ?? '').toString(),
+      descriptionSourceUrl: (data['description_source_url'] ?? '').toString(),
+      descriptionLicense: (data['description_license'] ?? '').toString(),
       oepAxes: axes,
       vibeTags: vibes,
       reviewsSnippets: reviews,
@@ -267,7 +368,8 @@ class Poi {
       areaVerdeCercana: data['area_verde_cercana'] == true,
       patrimonioHistorico: data['patrimonio_historico'] == true,
       wheelchairAccessible: data['wheelchair_accessible'] == true,
-      musicaEnVivo: data['musica_en_vivo'] == true,
+      musicaEnVivo: liveMusic,
+      musicaEnVivoFuente: liveMusic ? (data['musica_en_vivo_fuente'] ?? '').toString() : '',
       consumoAlcohol: data['consumo_alcohol'] == true,
       actividadEconomica: (data['actividad_economica'] ?? '').toString(),
       tamanoEmpresa: (data['tamano_empresa'] ?? '').toString(),
@@ -550,82 +652,19 @@ class Poi {
     return 'Ciudad de México';
   }
 
-  /// Clean narrative for visitor reading without internal technical labels
-  String get cleanNarrative {
-    String text = semanticDescription.isNotEmpty ? semanticDescription : description;
-    if (text.isEmpty && editorialSummary.isNotEmpty) {
-      text = editorialSummary;
-    }
+  /// Descripción del lugar con su fuente, o null si no hay texto con fuente (entonces no se
+  /// muestra ninguna: antes caía en la receta del LLM o en «Un rincón fascinante de la Ciudad de
+  /// México…»).
+  PoiSourcedText? get sourcedDescription => PoiSourcedText.fromMap({
+        'cultural_description': culturalDescription,
+        'description_source': descriptionSource,
+        'description_source_url': descriptionSourceUrl,
+        'description_license': descriptionLicense,
+        'editorial_summary': editorialSummary,
+      });
 
-    if (text.isEmpty) {
-      return 'Un rincón fascinante de la Ciudad de México para descubrir su historia, arquitectura y vida cotidiana.';
-    }
-
-    // 1. Extraer reseña inmersiva legacy si existe el marcador
-    if (text.contains('Reseña Inmersiva (OEP AI):')) {
-      final parts = text.split('Reseña Inmersiva (OEP AI):');
-      if (parts.length > 1 && parts[1].trim().isNotEmpty) {
-        text = parts[1].trim();
-      }
-    } else if (text.contains('Reseña Inmersiva:')) {
-      final parts = text.split('Reseña Inmersiva:');
-      if (parts.length > 1 && parts[1].trim().isNotEmpty) {
-        text = parts[1].trim();
-      }
-    }
-
-    // 2. Formato por 4 Ejes Ontológicos (EJE 1: Vocación, EJE 2: Atmósfera, EJE 3: Dinámica, EJE 4: Entorno)
-    final axisRegex = RegExp(r'\[EJE\s*\d+[^\]]*\]:\s*', caseSensitive: false);
-    if (axisRegex.hasMatch(text)) {
-      final rawSegments = text.split(axisRegex);
-      final cleanSegments = rawSegments
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toList();
-
-      if (cleanSegments.length >= 4) {
-        // Párrafo 1: Vocación + Atmósfera (Identidad y vibra)
-        final p1 = '${cleanSegments[0]} ${cleanSegments[1]}';
-        // Párrafo 2: Dinámica social + Micro-entorno (Experiencia de visita y barrio)
-        final p2 = '${cleanSegments[2]} ${cleanSegments[3]}';
-        return '$p1\n\n$p2';
-      } else if (cleanSegments.isNotEmpty) {
-        return cleanSegments.join('\n\n');
-      }
-    }
-
-    // 3. Limpieza de líneas técnicas de metadatos o prefijos de base de datos
-    final lines = text.split('\n');
-    final cleanLines = <String>[];
-    for (final line in lines) {
-      final lower = line.trim().toLowerCase();
-      if (lower.isEmpty) continue;
-      if (lower.startsWith('lugar:') ||
-          lower.startsWith('categoría:') ||
-          lower.startsWith('categoria:') ||
-          lower.startsWith('costo:') ||
-          lower.startsWith('vibras') ||
-          lower.startsWith('contexto urbano') ||
-          lower.startsWith('formalidad') ||
-          lower.startsWith('seguridad') ||
-          lower.startsWith('siapem') ||
-          lower.startsWith('fgj') ||
-          lower.startsWith('[eje') ||
-          lower.startsWith('eje 1:') ||
-          lower.startsWith('eje 2:') ||
-          lower.startsWith('eje 3:') ||
-          lower.startsWith('eje 4:')) {
-        continue;
-      }
-      cleanLines.add(line.trim());
-    }
-
-    final result = cleanLines.join('\n\n').trim();
-    if (result.isEmpty) {
-      return 'Un rincón fascinante de la Ciudad de México para descubrir su historia, arquitectura y vida cotidiana.';
-    }
-    return result;
-  }
+  /// Solo el texto de [sourcedDescription]; vacío si no hay.
+  String get sourcedText => sourcedDescription?.text ?? '';
 
   /// Cerrado por ahora (según Google): conviene avisarlo en la tarjeta y en el detalle.
   bool get isClosedTemporarily => operationalStatus == 'closed_temporarily';

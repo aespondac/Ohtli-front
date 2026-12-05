@@ -41,7 +41,7 @@ List<TripSection> manualPlanSections({
       start = PlaceSection(
         id: newId('start'),
         title: poi.name,
-        description: poi.cleanNarrative,
+        description: poi.sourcedDescription?.forTrip ?? '',
         rating: 0,
         // Solo la foto propia: imageUrl cae en una de referencia de otro lugar.
         mainPhotoUrl: poi.photoUrl,

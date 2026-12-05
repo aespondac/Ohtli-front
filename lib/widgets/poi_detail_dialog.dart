@@ -769,6 +769,9 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
     final poi = widget.poi;
     final bool isLabsUrl = kIsWeb && web.window.location.hostname.contains('labs');
     final highlights = _highlightPills(poi);
+    // Solo texto con fuente (Wikipedia, SIC, Datos Abiertos CDMX, OSM o el resumen editorial). Sin
+    // él no hay sección: antes salía la receta del LLM o «Un rincón fascinante…».
+    final about = poi.sourcedDescription;
     final vibes = poi.vibeTags.map((v) => v.startsWith('#') ? v.substring(1) : v).where((v) => v.trim().isNotEmpty).toList();
     final reviews = poi.reviewsSnippets.where((r) => r.trim().length > 12).take(6).toList();
     return [
@@ -777,10 +780,12 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
         const SizedBox(height: 14),
       ],
       _buildQuickFacts(poi, isMobile),
-      const SizedBox(height: 30),
-      _buildTitle('SOBRE ESTE LUGAR', 'La historia en corto', Icons.auto_stories_rounded, OhtliColors.stormyTeal),
-      const SizedBox(height: 12),
-      _buildNarrative(poi),
+      if (about != null) ...[
+        const SizedBox(height: 30),
+        _buildTitle('SOBRE ESTE LUGAR', 'La historia en corto', Icons.auto_stories_rounded, OhtliColors.stormyTeal),
+        const SizedBox(height: 12),
+        _buildNarrative(about),
+      ],
       if (highlights.isNotEmpty) ...[
         const SizedBox(height: 30),
         _buildTitle('ANTES DE IR', 'Lo que debes saber', Icons.tips_and_updates_rounded, OhtliColors.accent),
@@ -1116,9 +1121,9 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
     );
   }
 
-  // Descripción con "Leer más" cuando es larga
-  Widget _buildNarrative(Poi poi) {
-    final text = poi.cleanNarrative;
+  // Descripción con su fuente y "Leer más" cuando es larga
+  Widget _buildNarrative(PoiSourcedText about) {
+    final text = about.text;
     final isLong = text.length > 360;
     final style = GoogleFonts.inter(fontSize: 15, height: 1.65, color: OhtliColors.onyx.withValues(alpha: 0.86));
     return Column(
@@ -1142,8 +1147,46 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
             label: Text(_isNarrativeExpanded ? 'Leer menos' : 'Leer más', style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700)),
             style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 6), foregroundColor: OhtliColors.stormyTeal),
           ),
+        const SizedBox(height: 6),
+        _buildSourceLine(about),
       ],
     );
+  }
+
+  // Cita de la descripción: fuente, licencia y enlace (CC BY-SA y ODbL piden atribución)
+  Widget _buildSourceLine(PoiSourcedText about) {
+    final style = GoogleFonts.inter(fontSize: 12, color: OhtliColors.subtleText, height: 1.4);
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      runSpacing: 2,
+      children: [
+        Icon(Icons.menu_book_rounded, size: 14, color: OhtliColors.subtleText),
+        Text(about.attribution, style: style),
+        if (about.url.isNotEmpty && kIsWeb)
+          InkWell(
+            onTap: () => web.window.open(about.url, '_blank'),
+            child: Text('Ver la fuente',
+                style: style.copyWith(color: OhtliColors.stormyTeal, fontWeight: FontWeight.w700, decoration: TextDecoration.underline)),
+          ),
+      ],
+    );
+  }
+
+  // Quién dice que hay música en vivo (Recolector, 4-dic-2026)
+  static const Map<String, String> _musicSources = {
+    'google': 'Google',
+    'osm': 'OpenStreetMap',
+    'descripcion_osm': 'OpenStreetMap',
+    'foursquare': 'Foursquare',
+    'comunidad': 'la comunidad',
+    'resumen_editorial': 'su resumen editorial',
+    'resenas': 'las reseñas',
+  };
+
+  static String _musicLabel(Poi poi) {
+    final by = _musicSources[poi.musicaEnVivoFuente.trim().toLowerCase()];
+    return by == null ? 'Música en vivo' : 'Música en vivo, según $by';
   }
 
   // Solo características reales del lugar
@@ -1152,7 +1195,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
         if (poi.areaVerdeCercana) _buildFriendlyPill(Icons.park_rounded, 'Áreas verdes cerca', const Color(0xFF2E7D32)),
         if (poi.wheelchairAccessible) _buildFriendlyPill(Icons.accessible_rounded, 'Accesible en silla de ruedas', const Color(0xFF1E6FD9)),
         if (poi.coeficienteMovilidad > 0) _buildFriendlyPill(Icons.directions_bike_rounded, 'Cerca de Ecobici y ciclovías', OhtliColors.accent),
-        if (poi.musicaEnVivo) _buildFriendlyPill(Icons.music_note_rounded, 'Música en vivo', OhtliColors.accent),
+        if (poi.musicaEnVivo) _buildFriendlyPill(Icons.music_note_rounded, _musicLabel(poi), OhtliColors.accent),
         if (poi.consumoAlcohol) _buildFriendlyPill(Icons.local_bar_rounded, 'Bebidas y coctelería', const Color(0xFFD81B60)),
       ];
 
