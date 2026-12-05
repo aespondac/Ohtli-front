@@ -611,6 +611,10 @@ class TransferSection extends TripSection {
   /// El trazo es una línea recta de respaldo (sin ruteo por calles).
   final bool pathEstimated;
 
+  /// En transporte público, qué partes del trazo se hacen a pie y cuáles a bordo, por índices de
+  /// sus puntos: "w0-7,r7-11,w11-26" (w = a pie, r = a bordo). Ver route_paths.dart.
+  final String? pathParts;
+
   TransferSection({
     required super.id,
     this.mode = 'walking',
@@ -624,6 +628,7 @@ class TransferSection extends TripSection {
     this.path,
     this.pathKey,
     this.pathEstimated = false,
+    this.pathParts,
   }) : super(type: 'transfer');
 
   TransferSection copyWith({
@@ -641,6 +646,8 @@ class TransferSection extends TripSection {
     String? path,
     String? pathKey,
     bool? pathEstimated,
+    String? pathParts,
+    bool clearPathParts = false,
     bool clearPath = false,
   }) {
     return TransferSection(
@@ -656,6 +663,7 @@ class TransferSection extends TripSection {
       path: clearPath ? null : (path ?? this.path),
       pathKey: clearPath ? null : (pathKey ?? this.pathKey),
       pathEstimated: clearPath ? false : (pathEstimated ?? this.pathEstimated),
+      pathParts: clearPath || clearPathParts ? null : (pathParts ?? this.pathParts),
     );
   }
 
@@ -673,6 +681,7 @@ class TransferSection extends TripSection {
       path: (data['path'] as String?)?.isEmpty == true ? null : data['path'] as String?,
       pathKey: (data['pathKey'] as String?)?.isEmpty == true ? null : data['pathKey'] as String?,
       pathEstimated: data['pathEstimated'] == true,
+      pathParts: (data['pathParts'] as String?)?.isEmpty == true ? null : data['pathParts'] as String?,
     );
   }
 
@@ -692,6 +701,7 @@ class TransferSection extends TripSection {
       if (path != null) 'path': path,
       if (pathKey != null) 'pathKey': pathKey,
       if (pathEstimated) 'pathEstimated': true,
+      if (pathParts != null) 'pathParts': pathParts,
     };
   }
 }

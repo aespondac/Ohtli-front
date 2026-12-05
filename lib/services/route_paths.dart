@@ -160,7 +160,10 @@ List<LegRequest> staleLegs(List<TripSection> sections, {LatLng? start, LatLng? e
     if (from == null || to == null) continue;
     final profile = routeProfileFor(t.mode);
     final key = legKey(from, to, profile);
-    if (key != t.pathKey) out.add(LegRequest(t.id, from, to, profile, key));
+    // En transporte público trazado antes de guardar qué partes son a pie, se vuelve a trazar
+    // para poder dibujarlas punteadas.
+    final bool missingParts = profile == 'transit' && t.path != null && !t.pathEstimated && t.pathParts == null;
+    if (key != t.pathKey || missingParts) out.add(LegRequest(t.id, from, to, profile, key));
   }
   return out;
 }
@@ -173,7 +176,10 @@ class LegRoute {
 
   /// Línea recta de respaldo (sin ruteo por calles).
   final bool estimated;
-  const LegRoute(this.points, {this.km, this.mins, this.estimated = false});
+
+  /// En transporte público, las partes a pie y a bordo (ver [encodePathParts]).
+  final String? parts;
+  const LegRoute(this.points, {this.km, this.mins, this.estimated = false, this.parts});
 
   factory LegRoute.straight(LatLng a, LatLng b) => LegRoute([
         [a.lat, a.lng],
@@ -189,9 +195,120 @@ TransferSection applyLeg(TransferSection t, LegRequest req, LegRoute route) {
     path: encodePath(route.points),
     pathKey: req.key,
     pathEstimated: route.estimated,
+    pathParts: route.parts,
+    clearPathParts: route.parts == null,
     durationMins: useRoute ? route.mins : null,
     distanceKm: useRoute ? route.km : null,
   );
+}
+
+// ---------------------------------------------------------------------------
+// Partes a pie y a bordo de un tramo en transporte público
+// ---------------------------------------------------------------------------
+
+/// Una parte del trazo de un traslado: a pie o a bordo, entre dos puntos del trazo (índices).
+typedef PathPart = ({bool walk, int from, int to});
+
+String encodePathParts(List<PathPart> parts) => parts.map((p) => '${p.walk ? 'w' : 'r'}${p.from}-${p.to}').join(',');
+
+/// Lee las partes guardadas; null si no hay o si no cuadran con un trazo de [length] puntos.
+List<PathPart>? decodePathParts(String? raw, int length) {
+  if (raw == null || raw.isEmpty || length < 2) return null;
+  final out = <PathPart>[];
+  for (final m in RegExp(r'([wr])(\d+)-(\d+)').allMatches(raw)) {
+    final a = int.parse(m.group(2)!), b = int.parse(m.group(3)!);
+    if (b <= a || b >= length || (out.isNotEmpty && out.last.to != a)) return null;
+    out.add((walk: m.group(1) == 'w', from: a, to: b));
+  }
+  return out.isEmpty ? null : out;
+}
+
+/// Una indicación del motor en transporte público es a bordo si dice qué tomar o dónde bajar;
+/// lo demás («Camina 200 m…», los transbordos a pie) es a pie.
+bool isRideStep(String instruction) {
+  final t = instruction.trim().toLowerCase();
+  return t.startsWith('toma') || t.startsWith('aborda') || t.startsWith('sube') || t.contains(' baja en ');
+}
+
+/// Parte el trazo de un tramo en transporte público según sus indicaciones ([steps]: a pie o
+/// no y metros, en orden). Las caminatas de las orillas se miden desde cada extremo (van por
+/// calles y miden lo que dicen); lo que queda en medio se reparte en proporción.
+List<PathPart> transitParts(List<List<double>> pts, List<({bool walk, double meters})> steps) {
+  final n = pts.length;
+  if (n < 2) return const [];
+  final legs = [for (final st in steps) if (st.meters > 0) st];
+  if (legs.isEmpty) return [(walk: false, from: 0, to: n - 1)];
+  final cum = <double>[0];
+  for (int i = 1; i < n; i++) {
+    cum.add(cum.last + metersBetween(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]));
+  }
+  final total = cum.last;
+  int lead = 0;
+  while (lead < legs.length && legs[lead].walk) {
+    lead++;
+  }
+  int tail = legs.length;
+  while (tail > lead && legs[tail - 1].walk) {
+    tail--;
+  }
+  // Distancia desde el inicio en la que termina cada pedazo.
+  final ends = List<double>.filled(legs.length, total);
+  double acc = 0;
+  for (int k = 0; k < lead; k++) {
+    acc += legs[k].meters;
+    ends[k] = math.min(acc, total);
+  }
+  double back = 0;
+  for (int k = legs.length - 1; k >= tail; k--) {
+    ends[k] = math.max(0, total - back);
+    back += legs[k].meters;
+  }
+  final double s0 = lead > 0 ? ends[lead - 1] : 0;
+  final double e0 = math.max(s0, total - back);
+  final double middle = [for (int k = lead; k < tail; k++) legs[k].meters].fold(0.0, (a, b) => a + b);
+  double run = 0;
+  for (int k = lead; k < tail; k++) {
+    run += legs[k].meters;
+    ends[k] = middle > 0 ? s0 + (e0 - s0) * run / middle : e0;
+  }
+  ends[legs.length - 1] = total;
+
+  int nearest(double d, int from) {
+    int best = from;
+    for (int i = from; i < n; i++) {
+      if ((cum[i] - d).abs() < (cum[best] - d).abs()) best = i;
+      if (cum[i] > d) break;
+    }
+    return best;
+  }
+
+  final out = <PathPart>[];
+  int at = 0;
+  for (int k = 0; k < legs.length; k++) {
+    final to = k == legs.length - 1 ? n - 1 : nearest(ends[k], at);
+    if (to <= at) continue;
+    if (out.isNotEmpty && out.last.walk == legs[k].walk) {
+      out[out.length - 1] = (walk: legs[k].walk, from: out.last.from, to: to);
+    } else {
+      out.add((walk: legs[k].walk, from: at, to: to));
+    }
+    at = to;
+  }
+  return out;
+}
+
+/// Las partes de un tramo en transporte público a partir de la respuesta del motor.
+String? transitPartsFromEngine(List<List<double>> pts, Object? rawSteps) {
+  if (pts.length < 2) return null;
+  final steps = <({bool walk, double meters})>[
+    for (final st in rawSteps is List ? rawSteps : const [])
+      if (st is Map)
+        (
+          walk: !isRideStep((st['instruction'] ?? '').toString()),
+          meters: ((st['distance_m'] ?? st['distance']) as num?)?.toDouble() ?? 0,
+        ),
+  ];
+  return encodePathParts(transitParts(pts, steps));
 }
 
 // ---------------------------------------------------------------------------
@@ -344,40 +461,249 @@ List<List<double>>? fullRoute(List<TripSection> sections) {
   return out.length >= 2 ? out : null;
 }
 
-/// Un tramo del recorrido para dibujarlo con el color de su medio.
+/// Un pedazo del recorrido para dibujarlo: a pie va punteado y en un vehículo, como línea del
+/// color de su medio.
 class RouteLegDraw {
   final List<List<double>> points;
   final String mode;
+
   /// Línea recta: no hay trazo guardado (o el guardado es de respaldo).
   final bool estimated;
-  const RouteLegDraw(this.points, this.mode, {this.estimated = false});
+
+  /// Aquí se sube o se baja de un vehículo a media ruta (dentro de un traslado): se marca.
+  final bool change;
+
+  /// Paradas que une el traslado al que pertenece (null = el inicio o el fin del recorrido).
+  final String? fromId;
+  final String? toId;
+
+  const RouteLegDraw(this.points, this.mode, {this.estimated = false, this.change = false, this.fromId, this.toId});
 }
 
-/// Lo mismo que [fullRoute], pero tramo por tramo y con su medio, para pintar cada uno de su
-/// color y marcar los transbordos. Donde dos paradas no tienen traslado entre ellas va una recta
-/// estimada ('other'). Null en los mismos casos que [fullRoute].
-List<RouteLegDraw>? fullRouteLegs(List<TripSection> sections) {
-  if (fullRoute(sections) == null) return null;
+/// Distancia (m) a partir de la cual el trazo no toca la parada (el motor lo ajusta a la calle
+/// más cercana) y se une con un pedazo a pie.
+const double kRouteConnectorMeters = 12;
+
+/// Más lejos que esto, el hueco no es el ajuste a la calle: se une con una recta estimada.
+const double _kConnectorWalkMeters = 250;
+
+double _gap(LatLng a, List<double> b) => metersBetween(a.lat, a.lng, b[0], b[1]);
+
+/// El recorrido en pedazos para dibujarlo, de la salida a la llegada y por cada rama: el trazo
+/// guardado de cada traslado partido en lo que va a pie y lo que va a bordo, o una recta donde
+/// no hay trazo. El trazo se une con la parada, el inicio y el fin cuando no los toca, para que
+/// la ruta empiece y acabe justo en sus marcas. [start] y [end] son el inicio y el fin del
+/// recorrido; [coordsOf], la ubicación de cada parada (por defecto, su lat/lng).
+List<RouteLegDraw> routePieces(
+  List<TripSection> sections, {
+  LatLng? start,
+  LatLng? end,
+  LatLng? Function(PlaceSection p)? coordsOf,
+}) {
+  LatLng? at(PlaceSection p) => coordsOf != null ? coordsOf(p) : _coords(p);
+  final layout = branchLayout(sections);
+  final places = {for (final s in sections) if (s is PlaceSection) s.id: s};
+  final firstPlace = sections.indexWhere((s) => s is PlaceSection);
+  final lastPlace = sections.lastIndexWhere((s) => s is PlaceSection);
+
+  // Traslados de cada par de paradas («a>b»), de la salida («>b») y de la llegada («a>»).
+  final legs = <String, List<TransferSection>>{};
+  for (int i = 0; i < sections.length; i++) {
+    final t = sections[i];
+    if (t is! TransferSection) continue;
+    final (prev, next) = transferEnds(sections, i);
+    final from = firstPlace >= 0 && i < firstPlace ? '' : prev?.id ?? '';
+    final to = i > lastPlace ? '' : next?.id ?? '';
+    legs.putIfAbsent('$from>$to', () => []).add(t);
+  }
+
   final out = <RouteLegDraw>[];
-  PlaceSection? last;
-  bool legDrawn = false;
-  for (final s in sections) {
-    if (s is TransferSection) {
-      if (s.path != null) {
-        final pts = decodePath(s.path!);
-        if (pts.length >= 2) out.add(RouteLegDraw(pts, s.mode, estimated: s.pathEstimated));
-        legDrawn = true;
+  void straight(LatLng a, LatLng b, String mode, String? fromId, String? toId) {
+    if (metersBetween(a.lat, a.lng, b.lat, b.lng) < 1) return;
+    out.add(RouteLegDraw([
+      [a.lat, a.lng],
+      [b.lat, b.lng],
+    ], mode, estimated: true, fromId: fromId, toId: toId));
+  }
+
+  void connect(LatLng a, List<double> b, String? fromId, String? toId) {
+    final d = _gap(a, b);
+    if (d < kRouteConnectorMeters) return;
+    out.add(RouteLegDraw([
+      [a.lat, a.lng],
+      b,
+    ], d > _kConnectorWalkMeters ? 'other' : 'walking', estimated: d > _kConnectorWalkMeters, fromId: fromId, toId: toId));
+  }
+
+  /// Los traslados [ts] de [a] a [b], uno tras otro.
+  void chain(List<TransferSection> ts, LatLng a, LatLng b, String? fromId, String? toId) {
+    List<double>? cursor;
+    for (final t in ts) {
+      final pts = t.path == null ? const <List<double>>[] : decodePath(t.path!);
+      if (pts.length < 2) continue;
+      if (cursor == null) {
+        connect(a, pts.first, fromId, toId);
+      } else if (metersBetween(cursor[0], cursor[1], pts.first[0], pts.first[1]) >= kRouteConnectorMeters) {
+        out.add(RouteLegDraw([cursor, pts.first], 'walking', fromId: fromId, toId: toId));
       }
-    } else if (s is PlaceSection) {
-      final c = _coords(s);
-      if (c == null) continue;
-      if (last != null && !legDrawn) {
-        out.add(RouteLegDraw([[last.lat!, last.lng!], [c.lat, c.lng]], 'other', estimated: true));
+      final parts = t.pathEstimated ? null : decodePathParts(t.pathParts, pts.length);
+      if (parts == null) {
+        out.add(RouteLegDraw(pts, t.mode, estimated: t.pathEstimated, fromId: fromId, toId: toId));
+      } else {
+        for (final (k, part) in parts.indexed) {
+          out.add(RouteLegDraw(pts.sublist(part.from, part.to + 1), part.walk ? 'walking' : t.mode,
+              change: k > 0, fromId: fromId, toId: toId));
+        }
       }
-      last = s;
-      legDrawn = false;
+      cursor = pts.last;
+    }
+    if (cursor == null) {
+      // Sin trazo: recta del medio del traslado (o de ninguno si no hay traslado).
+      straight(a, b, ts.isEmpty ? 'other' : ts.first.mode, fromId, toId);
+    } else {
+      final d = _gap(b, cursor);
+      if (d >= kRouteConnectorMeters) {
+        out.add(RouteLegDraw([cursor, [b.lat, b.lng]], d > _kConnectorWalkMeters ? 'other' : 'walking',
+            estimated: d > _kConnectorWalkMeters, fromId: fromId, toId: toId));
+      }
     }
   }
+
+  // La parada con ubicación desde la que se llega a [id] (si no tiene, la anterior que sí).
+  String? anchor(String? id) {
+    var cur = id;
+    for (int guard = 0; cur != null && guard < 500; guard++) {
+      final p = places[cur];
+      if (p != null && at(p) != null) return cur;
+      final f = layout.from[cur];
+      cur = (f == null || f.isEmpty) ? null : f.first;
+    }
+    return null;
+  }
+
+  List<double>? firstPoint(List<TransferSection> ts) {
+    for (final t in ts) {
+      final pts = t.path == null ? const <List<double>>[] : decodePath(t.path!);
+      if (pts.isNotEmpty) return pts.first;
+    }
+    return null;
+  }
+
+  List<double>? lastPoint(List<TransferSection> ts) {
+    for (final t in ts.reversed) {
+      final pts = t.path == null ? const <List<double>>[] : decodePath(t.path!);
+      if (pts.isNotEmpty) return pts.last;
+    }
+    return null;
+  }
+
+  // La salida: del inicio del recorrido a la primera parada con ubicación.
+  final withCoords = [for (final s in sections) if (s is PlaceSection && at(s) != null) s];
+  if (withCoords.isNotEmpty) {
+    final first = withCoords.first;
+    final here = at(first)!;
+    final ts = [for (final e in legs.entries) if (e.key.startsWith('>')) ...e.value];
+    final fp = firstPoint(ts);
+    final from = start ?? legEnds(ts.firstOrNull?.pathKey)?.$1 ?? (fp == null ? null : (lat: fp[0], lng: fp[1]));
+    if (from != null) {
+      if (ts.isNotEmpty) {
+        chain(ts, from, here, null, first.id);
+      } else if (metersBetween(from.lat, from.lng, here.lat, here.lng) >= kSameEndpointMeters) {
+        straight(from, here, 'other', null, first.id);
+      }
+    }
+  }
+
+  // De parada en parada, por cada rama.
+  for (final s in withCoords) {
+    final here = at(s)!;
+    for (final f in layout.from[s.id] ?? const <String>[]) {
+      final a = anchor(f);
+      if (a == null || a == s.id) continue;
+      chain(legs['$f>${s.id}'] ?? const <TransferSection>[], at(places[a]!)!, here, a, s.id);
+    }
+  }
+
+  // La llegada: de donde termina el recorrido (o cada rama) al fin.
+  bool returned = false;
+  for (final e in legs.entries) {
+    if (!e.key.endsWith('>') || e.key == '>') continue;
+    final a = anchor(e.key.substring(0, e.key.length - 1));
+    if (a == null) continue;
+    final lp = lastPoint(e.value);
+    final b = end ?? legEnds(e.value.last.pathKey)?.$2 ?? (lp == null ? null : (lat: lp[0], lng: lp[1]));
+    if (b == null) continue;
+    chain(e.value, at(places[a]!)!, b, a, null);
+    returned = true;
+  }
+  if (!returned && end != null && withCoords.isNotEmpty && !hasBranches(sections)) {
+    final last = withCoords.last;
+    final here = at(last)!;
+    if (metersBetween(here.lat, here.lng, end.lat, end.lng) >= kSameEndpointMeters) {
+      straight(here, end, 'other', last.id, null);
+    }
+  }
+  return out;
+}
+
+/// Los pedazos de una propuesta del motor (antes de aceptarla): su trazo partido en cada
+/// parada, cada tramo con el medio que dice el motor (`transport_mode` de la parada a la que
+/// llega y el del tramo final) y unido al inicio, a las paradas y al fin. Null si no trae trazo.
+List<RouteLegDraw>? optionPieces(Map option, {LatLng? start, LatLng? end}) {
+  final geometry = optionGeometry(option);
+  if (geometry.length < 2) return null;
+  LatLng? pt(Object? raw) {
+    if (raw is! Map) return null;
+    final loc = raw['location'] is Map ? raw['location'] as Map : raw;
+    final lat = loc['lat'] ?? loc['latitude'], lng = loc['lng'] ?? loc['longitude'];
+    return lat is num && lng is num ? (lat: lat.toDouble(), lng: lng.toDouble()) : null;
+  }
+
+  final route = [for (final r in (option['route'] as List?) ?? const []) if (r is Map && pt(r) != null) r];
+  final stops = [for (final r in route) pt(r)!];
+  final legs = splitRouteAtStops(geometry, stops);
+  if (legs.length != stops.length + 1) return null;
+  final finalLeg = option['final_leg'];
+  String modeOf(Object? raw) => normalizeLegMode(raw?.toString());
+  final out = <RouteLegDraw>[];
+  for (int k = 0; k < legs.length; k++) {
+    final pts = legs[k];
+    final mode = k < route.length ? modeOf(route[k]['transport_mode']) : modeOf(finalLeg is Map ? finalLeg['transport_mode'] : null);
+    final LatLng? a = k == 0 ? start : stops[k - 1];
+    final LatLng? b = k < stops.length ? stops[k] : end;
+    final fromId = k == 0 ? null : 'stop$k';
+    final toId = k < stops.length ? 'stop${k + 1}' : null;
+    if (pts.length < 2) continue;
+    // Si el tramo casi no se mueve (sale de la primera parada o ya está en el fin), solo se une.
+    final len = metersBetween(pts.first[0], pts.first[1], pts.last[0], pts.last[1]);
+    if (a != null && _gap(a, pts.first) >= kRouteConnectorMeters) {
+      out.add(RouteLegDraw([[a.lat, a.lng], pts.first], 'walking', fromId: fromId, toId: toId));
+    }
+    if (len >= 1 || pts.length > 2) out.add(RouteLegDraw(pts, mode, fromId: fromId, toId: toId));
+    if (b != null && _gap(b, pts.last) >= kRouteConnectorMeters) {
+      out.add(RouteLegDraw([pts.last, [b.lat, b.lng]], 'walking', fromId: fromId, toId: toId));
+    }
+  }
+  return out.isEmpty ? null : out;
+}
+
+/// Medio de un tramo del motor como medio de traslado (walking, bike, transit → metro…).
+String normalizeLegMode(String? raw) {
+  final r = (raw ?? '').toLowerCase();
+  if (r.isEmpty || r.contains('walk') || r.contains('foot') || r.contains('pie')) return 'walking';
+  if (r.contains('bik') || r.contains('bici') || r.contains('cycl')) return 'bike';
+  if (r.contains('taxi')) return 'taxi';
+  if (r == 'car' || r.contains('driv') || r.contains('auto')) return 'car';
+  if (r.contains('metrob')) return 'metrobus';
+  if (r.contains('bus') || r.contains('cami')) return 'bus';
+  return 'metro';
+}
+
+/// Lo mismo que [routePieces] sin inicio ni fin aparte; null si ningún traslado tiene trazo
+/// (US-33: el mapa se dibuja como antes).
+List<RouteLegDraw>? fullRouteLegs(List<TripSection> sections) {
+  if (fullRoute(sections) == null) return null;
+  final out = routePieces(sections);
   return out.isEmpty ? null : out;
 }
 
@@ -403,6 +729,8 @@ Future<LegRoute> routeLeg(LegRequest req) async {
               'origin': {'lat': req.from.lat, 'lng': req.from.lng},
               'destination': {'lat': req.to.lat, 'lng': req.to.lng},
               'profile': req.profile,
+              // En transporte público, las indicaciones dicen qué partes son a pie.
+              if (req.profile == 'transit') 'steps': true,
             }),
           )
           .timeout(const Duration(seconds: 12));
@@ -423,6 +751,7 @@ Future<LegRoute> routeLeg(LegRequest req) async {
         km: double.parse((((route['distance'] as num?)?.toDouble() ?? 0) / 1000).toStringAsFixed(2)),
         mins: (((route['duration'] as num?)?.toDouble() ?? 0) / 60).round().clamp(1, 1 << 20),
         estimated: estimated,
+        parts: req.profile == 'transit' && !estimated ? transitPartsFromEngine(pts, data['steps'] ?? route['steps']) : null,
       );
     } catch (_) {}
   }

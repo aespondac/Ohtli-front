@@ -3592,8 +3592,15 @@ class _TripViewerPageState extends State<TripViewerPage> {
     setState(() {
       _sections = [
         for (final s in _sections)
-          (s is TransferSection && byId[s.id]?.path != null && byId[s.id]!.pathKey != s.pathKey)
-              ? s.copyWith(path: byId[s.id]!.path, pathKey: byId[s.id]!.pathKey, pathEstimated: byId[s.id]!.pathEstimated)
+          (s is TransferSection &&
+                  byId[s.id]?.path != null &&
+                  (byId[s.id]!.pathKey != s.pathKey || byId[s.id]!.pathParts != s.pathParts))
+              ? s.copyWith(
+                  path: byId[s.id]!.path,
+                  pathKey: byId[s.id]!.pathKey,
+                  pathEstimated: byId[s.id]!.pathEstimated,
+                  pathParts: byId[s.id]!.pathParts,
+                  clearPathParts: byId[s.id]!.pathParts == null)
               : s,
       ];
     });
@@ -5893,28 +5900,13 @@ class _TripViewerPageState extends State<TripViewerPage> {
     final next = _nextStop;
     final withCoords = places.where((p) => _coordsOf(p) != null).toList();
     final missing = places.length - withCoords.length;
-    // Con ramas: cada parada del color de su rama y una línea por rama (el tramo toma el color
-    // de la rama a la que llega o, rumbo al reencuentro, de la que sale).
+    // Con ramas: cada parada del color de su rama; el trazo, del color de su medio.
     final bv = BranchView.of(_sections);
     Color? laneColor(String id) {
       final b = bv.branchOf(id);
       return b == null ? null : branchColor(bv.indexOf(b.id));
     }
     final ends = _routeEnds;
-
-    List<MiniMapSegment>? segments;
-    // Con ramas o con trazo por calles guardado: un tramo por cada par de paradas que se unen.
-    final bool hasPaths = _sections.any((s) => s is TransferSection && s.path != null);
-    if (bv.active || hasPaths) {
-      final pos = {for (int k = 0; k < withCoords.length; k++) withCoords[k].id: k};
-      segments = [
-        for (final p in withCoords)
-          for (final f in bv.layout.from[p.id] ?? const <String>[])
-            if (pos[f] != null)
-              MiniMapSegment(pos[f]!, pos[p.id]!,
-                  color: bv.active ? (laneColor(p.id) ?? laneColor(f)) : null, path: pathBetween(_sections, f, p.id)),
-      ];
-    }
     return Material(
       color: isDark ? const Color(0xFF1E1E22) : const Color(0xFFF1F4F3),
       borderRadius: BorderRadius.circular(16),
@@ -5928,10 +5920,9 @@ class _TripViewerPageState extends State<TripViewerPage> {
               Positioned.fill(
                 child: TripMiniMap(
                   isDark: isDark,
-                  segments: segments,
+                  pieces: _routePieces(ends),
                   startPoint: ends.start?.toPoint(),
                   endPoint: ends.end?.toPoint(),
-                  outerPaths: outerLegPaths(_sections),
                   stops: [
                     for (final p in withCoords)
                       MiniMapStop(
@@ -6073,6 +6064,16 @@ class _TripViewerPageState extends State<TripViewerPage> {
     );
   }
 
+  /// El recorrido en pedazos para los mapas: a pie, en cada medio y unido a las paradas, al
+  /// inicio y al fin (ver routePieces).
+  List<RouteLegDraw> _routePieces(RouteEndpoints ends) {
+    LatLng? ll(RouteEndpoint? e) => e == null ? null : (lat: e.lat, lng: e.lng);
+    return routePieces(_sections, start: ll(ends.start), end: ll(ends.end), coordsOf: (p) {
+      final c = _coordsOf(p);
+      return c == null ? null : (lat: c.$1, lng: c.$2);
+    });
+  }
+
   /// Ruta completa en un modal: el mapa interactivo con todas las paradas.
   void _showRouteModal(bool isDark) {
     final places = _sections.whereType<PlaceSection>().toList();
@@ -6132,8 +6133,8 @@ class _TripViewerPageState extends State<TripViewerPage> {
                 endPoint: ends.end?.toPoint(),
                 // El trazo por calles guardado de cada tramo (o recto donde falta).
                 routeGeometry: fullRoute(_sections),
-                // Cada tramo con el color de su medio y los transbordos marcados (US-33).
-                routeLegs: fullRouteLegs(_sections),
+                // Cada tramo con el color de su medio, a pie con puntos y los transbordos marcados (US-33).
+                routeLegs: _routePieces(ends),
                 height: math.min(620, size.height * 0.68),
                 isDark: isDark,
               ),

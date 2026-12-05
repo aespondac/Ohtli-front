@@ -3732,12 +3732,12 @@ class _TripEditorPageState extends State<TripEditorPage> {
                   isDark: isDark,
                   startPoint: ends.start?.toPoint(),
                   endPoint: ends.end?.toPoint(),
-                  outerPaths: outerLegPaths(_sections),
-                  // Entre paradas seguidas, el trazo por calles guardado (recto donde falta).
-                  segments: [
-                    for (int k = 0; k + 1 < places.length; k++)
-                      MiniMapSegment(k, k + 1, path: pathBetween(_sections, places[k].id, places[k + 1].id)),
-                  ],
+                  // El trazo guardado de cada tramo: a pie con puntos y en cada medio de su color.
+                  pieces: routePieces(
+                    _sections,
+                    start: ends.start == null ? null : (lat: ends.start!.lat, lng: ends.start!.lng),
+                    end: ends.end == null ? null : (lat: ends.end!.lat, lng: ends.end!.lng),
+                  ),
                   stops: [
                     for (final p in places)
                       MiniMapStop(

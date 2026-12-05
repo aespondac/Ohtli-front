@@ -14,13 +14,14 @@ import 'package:google_fonts/google_fonts.dart';
 import '../services/route_paths.dart';
 import '../services/trip_transfers.dart';
 import '../theme/colors.dart';
+import 'route_style.dart';
 
 /// Visor cartográfico de rutas de Ohtli.
 ///
 /// Combina la cartografía oficial de Google Maps (usando `mapsApiKey`) con el trazado
 /// peatonal calle por calle y tiempos calculados en backend mediante OSRM / OpenStreetMap.
 /// Si no hay `mapsApiKey` disponible en el entorno actual, utiliza automáticamente el
-/// respaldo raster directo de OpenStreetMap (`tile.openstreetmap.org`).
+/// respaldo dibujado por Ohtli sobre el lienzo gris de Esri (ver route_style.dart).
 class OsrmMapWidget extends StatefulWidget {
   final List<dynamic>? stops;
   final Map<String, dynamic>? origin;
@@ -142,7 +143,8 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
         oldWidget.origin != widget.origin ||
         oldWidget.destination != widget.destination ||
         oldWidget.routeCoordinates != widget.routeCoordinates ||
-        oldWidget.routeGeometry != widget.routeGeometry;
+        oldWidget.routeGeometry != widget.routeGeometry ||
+        oldWidget.routeLegs != widget.routeLegs;
     final themeChanged = oldWidget.isDark != widget.isDark;
 
     if (dataChanged) {
@@ -229,35 +231,47 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
               return;
             }
 
+            // Mapa limpio: sin íconos de comercios, hospitales, escuelas ni estaciones; calles en
+            // blanco sobre un fondo cálido (claro) o grafito (oscuro) y nombres discretos.
             const darkStyles = [
-              { elementType: "geometry", stylers: [{ color: "#1a1b20" }] },
-              { elementType: "labels.text.fill", stylers: [{ color: "#9095a0" }] },
-              { elementType: "labels.text.stroke", stylers: [{ color: "#141418" }] },
-              { featureType: "administrative", elementType: "geometry", stylers: [{ color: "#2c2e36" }] },
-              { featureType: "poi", elementType: "geometry", stylers: [{ color: "#22232a" }] },
-              { featureType: "poi.park", elementType: "geometry", stylers: [{ color: "#1b2b26" }] },
-              { featureType: "poi.business", stylers: [{ visibility: "off" }] },
-              { featureType: "road", elementType: "geometry", stylers: [{ color: "#2c2e38" }] },
-              { featureType: "road.arterial", elementType: "geometry", stylers: [{ color: "#353846" }] },
-              { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#414658" }] },
-              { featureType: "transit", elementType: "geometry", stylers: [{ color: "#252730" }] },
-              { featureType: "water", elementType: "geometry", stylers: [{ color: "#13292d" }] },
-              { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#4e7c84" }] }
+              { elementType: "geometry", stylers: [{ color: "#1b1c21" }] },
+              { elementType: "labels.icon", stylers: [{ visibility: "off" }] },
+              { elementType: "labels.text.fill", stylers: [{ color: "#7c818c" }] },
+              { elementType: "labels.text.stroke", stylers: [{ color: "#1b1c21" }] },
+              { featureType: "administrative", elementType: "geometry", stylers: [{ visibility: "off" }] },
+              { featureType: "administrative.neighborhood", elementType: "labels.text.fill", stylers: [{ color: "#62666f" }] },
+              { featureType: "poi", stylers: [{ visibility: "off" }] },
+              { featureType: "poi.park", elementType: "geometry", stylers: [{ visibility: "on" }, { color: "#1f2a26" }] },
+              { featureType: "road", elementType: "geometry", stylers: [{ color: "#2b2d35" }] },
+              { featureType: "road", elementType: "labels.text.fill", stylers: [{ color: "#6b707a" }] },
+              { featureType: "road.arterial", elementType: "geometry", stylers: [{ color: "#33363f" }] },
+              { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#3b3f4a" }] },
+              { featureType: "road.local", elementType: "labels", stylers: [{ visibility: "off" }] },
+              { featureType: "transit", stylers: [{ visibility: "off" }] },
+              { featureType: "water", elementType: "geometry", stylers: [{ color: "#16282c" }] },
+              { featureType: "water", elementType: "labels", stylers: [{ visibility: "off" }] }
             ];
 
             const lightStyles = [
-              { featureType: "all", elementType: "geometry", stylers: [{ saturation: -12 }] },
-              { featureType: "poi.business", elementType: "all", stylers: [{ visibility: "off" }] },
-              { featureType: "landscape", elementType: "geometry", stylers: [{ color: "#F0EEE9" }] },
-              { featureType: "poi.park", elementType: "geometry", stylers: [{ color: "#dce8df" }] },
+              { elementType: "geometry", stylers: [{ color: "#F2EFE9" }] },
+              { elementType: "labels.icon", stylers: [{ visibility: "off" }] },
+              { elementType: "labels.text.fill", stylers: [{ color: "#8A8780" }] },
+              { elementType: "labels.text.stroke", stylers: [{ color: "#F7F5F0" }, { weight: 3 }] },
+              { featureType: "administrative", elementType: "geometry", stylers: [{ visibility: "off" }] },
+              { featureType: "administrative.neighborhood", elementType: "labels.text.fill", stylers: [{ color: "#A6A299" }] },
+              { featureType: "poi", stylers: [{ visibility: "off" }] },
+              { featureType: "poi.park", elementType: "geometry", stylers: [{ visibility: "on" }, { color: "#E2EBDF" }] },
               { featureType: "road", elementType: "geometry", stylers: [{ color: "#FFFFFF" }] },
-              { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#D8D4CB" }] },
-              { featureType: "water", elementType: "geometry", stylers: [{ color: "#2C666E" }] },
-              { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#FFFFFF" }] }
+              { featureType: "road", elementType: "labels.text.fill", stylers: [{ color: "#9A968E" }] },
+              { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#E9E4DA" }] },
+              { featureType: "road.local", elementType: "labels", stylers: [{ visibility: "off" }] },
+              { featureType: "transit", stylers: [{ visibility: "off" }] },
+              { featureType: "water", elementType: "geometry", stylers: [{ color: "#C9DEDD" }] },
+              { featureType: "water", elementType: "labels", stylers: [{ visibility: "off" }] }
             ];
 
             const styles = cfg.isDark ? darkStyles : lightStyles;
-            const bgColor = cfg.isDark ? "#141418" : "#F0EEE9";
+            const bgColor = cfg.isDark ? "#1b1c21" : "#F2EFE9";
 
             let state = window.ohtliRouteMaps[containerId];
             if (!state || state.el !== el) {
@@ -287,9 +301,10 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
             let hasBounds = false;
 
             if (cfg.legs && cfg.legs.length > 0) {
-              // Un color por medio; a pie y las rectas sin trazo van punteadas. Donde cambia el
-              // medio de un tramo al siguiente se marca el transbordo.
-              cfg.legs.forEach((leg, i) => {
+              // A pie, puntos; en un vehículo, línea continua del color de su medio; sin trazo por
+              // calles, guiones. Donde se sube o se baja de un vehículo a media ruta, un círculo.
+              const halo = cfg.isDark ? "#0E0F12" : "#FFFFFF";
+              cfg.legs.forEach((leg) => {
                 const pts = leg.points.map(pt => {
                   const ll = { lat: pt[0], lng: pt[1] };
                   bounds.extend(ll);
@@ -297,30 +312,32 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
                   return ll;
                 });
                 if (pts.length < 2) return;
-                const casing = new google.maps.Polyline({
-                  path: pts, geodesic: true,
-                  strokeColor: cfg.isDark ? "#0A090C" : "#FFFFFF",
-                  strokeOpacity: leg.dashed ? 0.55 : 0.78, strokeWeight: 7.5, zIndex: 1
-                });
-                casing.setMap(map);
-                state.polylines.push(casing);
-                const line = leg.dashed
-                  ? new google.maps.Polyline({
-                      path: pts, geodesic: true, strokeOpacity: 0, zIndex: 2,
-                      icons: [{ icon: { path: "M 0,-1 0,1", strokeOpacity: 1, strokeColor: leg.color, strokeWeight: 4, scale: 2.5 }, offset: "0", repeat: "11px" }]
-                    })
-                  : new google.maps.Polyline({
-                      path: pts, geodesic: true, strokeColor: leg.color, strokeOpacity: 0.96, strokeWeight: 5, zIndex: 2,
-                      icons: [{ icon: { path: google.maps.SymbolPath.FORWARD_OPEN_ARROW, scale: 2, strokeColor: "#FFFFFF", strokeWeight: 1.6 }, offset: "30px", repeat: "120px" }]
-                    });
+                let line;
+                if (leg.stroke === "dotted") {
+                  line = new google.maps.Polyline({
+                    path: pts, strokeOpacity: 0, zIndex: 3,
+                    icons: [{ icon: { path: google.maps.SymbolPath.CIRCLE, scale: 2.6, fillColor: leg.color, fillOpacity: 1, strokeColor: halo, strokeOpacity: 1, strokeWeight: 1.3 }, offset: "0", repeat: "10px" }]
+                  });
+                } else if (leg.stroke === "dashed") {
+                  line = new google.maps.Polyline({
+                    path: pts, strokeOpacity: 0, zIndex: 2,
+                    icons: [{ icon: { path: "M 0,-1 0,1", strokeOpacity: 0.85, strokeColor: leg.color, strokeWeight: 3, scale: 3 }, offset: "0", repeat: "13px" }]
+                  });
+                } else {
+                  const casing = new google.maps.Polyline({
+                    path: pts, strokeColor: halo, strokeOpacity: cfg.isDark ? 0.8 : 0.95, strokeWeight: 9, zIndex: 1
+                  });
+                  casing.setMap(map);
+                  state.polylines.push(casing);
+                  line = new google.maps.Polyline({ path: pts, strokeColor: leg.color, strokeOpacity: 1, strokeWeight: 5.5, zIndex: 2 });
+                }
                 line.setMap(map);
                 state.polylines.push(line);
-                const prev = i > 0 ? cfg.legs[i - 1] : null;
-                if (prev && prev.mode !== leg.mode) {
+                if (leg.change) {
                   const marker = new google.maps.Marker({
-                    position: pts[0], map: map, zIndex: 4,
-                    title: "Transbordo: " + prev.label + " → " + leg.label,
-                    icon: { path: google.maps.SymbolPath.CIRCLE, scale: 5.5, fillColor: "#FFFFFF", fillOpacity: 1, strokeColor: "#1F2A2A", strokeWeight: 2.5 }
+                    position: pts[0], map: map, zIndex: 4, clickable: false,
+                    title: leg.mode === "walking" ? "Bajas aquí" : "Subes aquí: " + leg.label,
+                    icon: { path: google.maps.SymbolPath.CIRCLE, scale: 4.2, fillColor: "#FFFFFF", fillOpacity: 1, strokeColor: "#1F2A2A", strokeWeight: 2 }
                   });
                   state.markers.push(marker);
                 }
@@ -333,49 +350,35 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
                 return ll;
               });
 
-              const casing = new google.maps.Polyline({
-                path: latLngPath,
-                geodesic: true,
-                strokeColor: cfg.isDark ? "#0A090C" : "#FFFFFF",
-                strokeOpacity: 0.78,
-                strokeWeight: 7.5,
-                zIndex: 1
-              });
-              casing.setMap(map);
-              state.polylines.push(casing);
+              if (cfg.routeStroke !== "dotted") {
+                const casing = new google.maps.Polyline({
+                  path: latLngPath,
+                  strokeColor: cfg.isDark ? "#0E0F12" : "#FFFFFF",
+                  strokeOpacity: cfg.isDark ? 0.8 : 0.95,
+                  strokeWeight: 9,
+                  zIndex: 1
+                });
+                casing.setMap(map);
+                state.polylines.push(casing);
+              }
 
-              const routeLine = new google.maps.Polyline({
-                path: latLngPath,
-                geodesic: true,
-                strokeColor: "#2C666E",
-                strokeOpacity: 0.96,
-                strokeWeight: 4.5,
-                zIndex: 2,
-                icons: [{
-                  icon: {
-                    path: google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
-                    scale: 2.4,
-                    strokeColor: "#F59E0B",
-                    fillColor: "#F59E0B",
-                    fillOpacity: 1
-                  },
-                  offset: "24px",
-                  repeat: "95px"
-                }]
-              });
+              const routeLine = cfg.routeStroke === "dotted"
+                ? new google.maps.Polyline({
+                    path: latLngPath, strokeOpacity: 0, zIndex: 3,
+                    icons: [{ icon: { path: google.maps.SymbolPath.CIRCLE, scale: 2.6, fillColor: cfg.routeColor, fillOpacity: 1, strokeColor: cfg.isDark ? "#0E0F12" : "#FFFFFF", strokeOpacity: 1, strokeWeight: 1.3 }, offset: "0", repeat: "10px" }]
+                  })
+                : new google.maps.Polyline({ path: latLngPath, strokeColor: cfg.routeColor, strokeOpacity: 1, strokeWeight: 5.5, zIndex: 2 });
               routeLine.setMap(map);
               state.polylines.push(routeLine);
             }
 
             if (cfg.stops && cfg.stops.length > 0) {
-              const total = cfg.stops.length;
               cfg.stops.forEach((s, idx) => {
                 const pos = { lat: s.lat, lng: s.lng };
                 bounds.extend(pos);
                 hasBounds = true;
 
-                const isLast = (idx === total - 1 && total > 1);
-                const fillColor = isLast ? "#E26D5C" : "#2C666E";
+                const fillColor = "#2C666E";
 
                 const marker = new google.maps.Marker({
                   position: pos,
@@ -385,12 +388,12 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
                   label: {
                     text: String(s.index),
                     color: "#FFFFFF",
-                    fontWeight: "bold",
-                    fontSize: "12px"
+                    fontWeight: "800",
+                    fontSize: "11px"
                   },
                   icon: {
                     path: google.maps.SymbolPath.CIRCLE,
-                    scale: 13,
+                    scale: 11,
                     fillColor: fillColor,
                     fillOpacity: 1,
                     strokeColor: "#FFFFFF",
@@ -422,16 +425,23 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
                 const fill = e.kind === "end" ? "#6C3953" : "#2C666E";
                 const letter = e.kind === "both" ? "" : (e.kind === "start" ? "I" : "F");
                 const title = (e.kind === "both" ? "Inicio y fin" : (e.kind === "start" ? "Inicio" : "Fin")) + ": " + e.name;
+                // El punto exacto: ahí empieza o acaba el trazo.
+                const dot = new google.maps.Marker({
+                  position: pos, map: map, zIndex: 6, clickable: false,
+                  icon: { path: google.maps.SymbolPath.CIRCLE, scale: 4.5, fillColor: fill, fillOpacity: 1, strokeColor: "#FFFFFF", strokeWeight: 2 }
+                });
+                state.markers.push(dot);
                 const marker = new google.maps.Marker({
                   position: pos,
                   map: map,
                   title: title,
-                  zIndex: 5,
+                  zIndex: 7,
                   label: letter ? { text: letter, color: fill, fontWeight: "900", fontSize: "9px" } : null,
+                  // La punta del pin (va inclinado) está en (25, 52) de sus 28 × 52.
                   icon: {
                     url: pinUrl(fill),
                     scaledSize: new google.maps.Size(28, 52),
-                    anchor: new google.maps.Point(27, 52),
+                    anchor: new google.maps.Point(25, 52),
                     labelOrigin: new google.maps.Point(14, 15)
                   }
                 });
@@ -448,7 +458,7 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
                 map.setCenter({ lat: cfg.stops[0].lat, lng: cfg.stops[0].lng });
                 map.setZoom(15);
               } else {
-                map.fitBounds(bounds, { top: 36, right: 28, bottom: 36, left: 28 });
+                map.fitBounds(bounds, { top: 64, right: 36, bottom: 28, left: 36 });
               }
             }
           };
@@ -459,7 +469,8 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
     }
   }
 
-  /// Los tramos para el mapa de Google: puntos, color, punteado (a pie o recta) y nombre del medio.
+  /// Los pedazos para el mapa de Google: puntos, color, trazo (puntos a pie, línea o guiones),
+  /// si ahí se sube o se baja de un vehículo y el nombre del medio.
   List<Map<String, dynamic>>? _legsConfig() {
     final legs = widget.routeLegs;
     if (legs == null || legs.isEmpty) return null;
@@ -467,65 +478,67 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
       for (final l in legs)
         {
           'points': l.points,
-          'color': colorHex(transferModeColor(l.mode)),
-          'dashed': l.mode == 'walking' || l.estimated,
+          'color': colorHex(routeColorOf(l.mode, isDark: widget.isDark)),
+          'stroke': routeStrokeOf(l).name,
+          'change': l.change,
           'mode': l.mode,
           'label': transferModeOf(l.mode).label,
         }
     ];
   }
 
-  /// Medios distintos del recorrido, en orden de aparición (para la leyenda).
-  List<String> get _legendModes {
-    final seen = <String>[];
-    for (final l in widget.routeLegs ?? const <RouteLegDraw>[]) {
-      if (!seen.contains(l.mode)) seen.add(l.mode);
-    }
-    return seen;
-  }
+  /// Medio del trazo cuando llega de un solo color (sin [OsrmMapWidget.routeLegs]).
+  String get _singleMode => switch (widget.googleTravelMode) {
+        'walking' => 'walking',
+        'bicycling' => 'bike',
+        'driving' => 'car',
+        _ => 'metro',
+      };
 
-  Widget _buildLegend() {
+  /// Medios distintos del recorrido, en orden de aparición (para la leyenda).
+  List<String> get _legendModes => routeLegendModes(widget.routeLegs ?? const <RouteLegDraw>[]);
+
+  bool get _hasChanges => (widget.routeLegs ?? const <RouteLegDraw>[]).any((l) => l.change);
+
+  /// Leyenda: cómo se ve cada medio en el mapa y, si hay, dónde se sube o se baja.
+  Widget _buildLegend({required bool inline}) {
     final fg = widget.isDark ? Colors.white70 : OhtliColors.onyx;
+    final legs = widget.routeLegs ?? const <RouteLegDraw>[];
+    Widget item(Widget swatch, String text) => Row(mainAxisSize: MainAxisSize.min, children: [
+          swatch,
+          const SizedBox(width: 6),
+          Text(text, style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: fg)),
+        ]);
+    final items = [
+      for (final m in _legendModes)
+        item(
+          RouteSwatch(mode: m, isDark: widget.isDark, estimated: m == 'other' || legs.where((l) => l.mode == m).every((l) => l.estimated)),
+          m == 'other' ? 'Sin trazo' : transferModeOf(m).label,
+        ),
+      if (_hasChanges)
+        item(
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              border: Border.all(color: const Color(0xFF1F2A2A), width: 2),
+            ),
+          ),
+          'Subes o bajas',
+        ),
+    ];
+    final wrap = Wrap(spacing: 14, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: items);
+    if (inline) return wrap;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(12, 7, 12, 7),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       decoration: BoxDecoration(
         color: widget.isDark ? const Color(0xFF1A1B20) : Colors.white,
         border: Border(top: BorderSide(color: widget.isDark ? Colors.white12 : OhtliColors.cardBorder)),
       ),
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          for (final m in _legendModes)
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              Container(
-                width: 18,
-                height: 4,
-                decoration: BoxDecoration(color: transferModeColor(m), borderRadius: BorderRadius.circular(2)),
-              ),
-              const SizedBox(width: 5),
-              Icon(transferModeOf(m).icon, size: 13, color: transferModeColor(m)),
-              const SizedBox(width: 3),
-              Text(m == 'other' ? 'Sin trazo' : transferModeOf(m).label,
-                  style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: fg)),
-            ]),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            Container(
-              width: 10,
-              height: 10,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                border: Border.all(color: const Color(0xFF1F2A2A), width: 2),
-              ),
-            ),
-            const SizedBox(width: 5),
-            Text('Transbordo', style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: fg)),
-          ]),
-        ],
-      ),
+      child: wrap,
     );
   }
 
@@ -549,6 +562,8 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
           .toList(),
       'path': _parsedPath,
       'legs': _legsConfig(),
+      'routeColor': colorHex(routeColorOf(_singleMode, isDark: widget.isDark)),
+      'routeStroke': _singleMode == 'walking' ? 'dotted' : 'solid',
       'endpoints': _endpoints,
     };
 
@@ -647,7 +662,7 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
     if (_parsedPath.isEmpty) {
       final start = _endpoints.where((e) => e['kind'] != 'end').firstOrNull;
       final end = _endpoints.where((e) => e['kind'] != 'start').firstOrNull;
-      final pts = [if (start != null) start, ..._parsedStops, if (end != null) end];
+      final pts = [?start, ..._parsedStops, ?end];
       if (pts.length >= 2) {
         for (final p in pts) {
           _parsedPath.add([p['lat'] as double, p['lng'] as double]);
@@ -729,7 +744,7 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
 
   void _zoomIn() {
     setState(() {
-      _zoom = math.min(_zoom + 1.0, 18.0);
+      _zoom = math.min(_zoom + 1.0, kCleanBasemapMaxZoom.toDouble());
     });
   }
 
@@ -755,7 +770,7 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
     // Con inicio y fin marcados, el recorrido va de uno al otro pasando por todas las paradas
     final start = _endpoints.where((e) => e['kind'] != 'end').firstOrNull;
     final end = _endpoints.where((e) => e['kind'] != 'start').firstOrNull;
-    final points = [if (start != null) start, ..._parsedStops, if (end != null) end];
+    final points = [?start, ..._parsedStops, ?end];
     final origin = '${points.first['lat']},${points.first['lng']}';
     final destination = '${points.last['lat']},${points.last['lng']}';
     final waypoints = points.length > 2
@@ -830,7 +845,8 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
             Expanded(
               child: HtmlElementView(viewType: _viewType),
             ),
-            if (_legendModes.isNotEmpty) _buildLegend(),
+            // En el mapa compacto (sin barra), la leyenda va sola debajo.
+            if (_legendModes.isNotEmpty && widget.compact) _buildLegend(inline: false),
 
             // Barra inferior compacta con controles fuera del PlatformView para garantizar clics
             if (!widget.compact)
@@ -847,23 +863,26 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
               ),
               child: Row(
                 children: [
-                  Icon(
-                    widget.modeIcon,
-                    color: OhtliColors.stormyTeal,
-                    size: 16,
-                  ),
-                  const SizedBox(width: 6),
                   Expanded(
-                    child: Text(
-                      widget.title ?? '${widget.modeLabel} · Ruta OSRM · ${_parsedStops.length} paradas',
-                      style: GoogleFonts.inter(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: widget.isDark ? Colors.white70 : OhtliColors.onyx,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                    child: _legendModes.isNotEmpty
+                        ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: _buildLegend(inline: true))
+                        : Row(children: [
+                            RouteSwatch(mode: _singleMode, isDark: widget.isDark),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                widget.title ??
+                                    '${widget.modeLabel}${_parsedStops.isEmpty ? '' : ' · ${_parsedStops.length} ${_parsedStops.length == 1 ? 'parada' : 'paradas'}'}',
+                                style: GoogleFonts.inter(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: widget.isDark ? Colors.white70 : OhtliColors.onyx,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ]),
                   ),
                   const SizedBox(width: 8),
                   Tooltip(
@@ -947,7 +966,7 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
     );
   }
 
-  /// Respaldo nativo directo sobre OpenStreetMap (tile.openstreetmap.org) si no hay API key
+  /// Respaldo sobre el lienzo gris de Esri (con datos de OpenStreetMap) si no hay API key
   Widget _buildOsmFallbackContainer() {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -979,28 +998,8 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
             final tileViewX = (tx * 256.0) - centerX + (viewWidth / 2.0) + _panOffset.dx;
             final tileViewY = (ty * 256.0) - centerY + (viewHeight / 2.0) + _panOffset.dy;
 
-            final tileUrl = 'https://tile.openstreetmap.org/$intZoom/$tx/$ty.png';
-
-            Widget tileImage = Image.network(
-              tileUrl,
-              fit: BoxFit.cover,
-              filterQuality: FilterQuality.medium,
-              errorBuilder: (_, _, _) => Container(
-                color: widget.isDark ? const Color(0xFF1E1E24) : const Color(0xFFE9ECEF),
-              ),
-            );
-
-            if (widget.isDark) {
-              tileImage = ColorFiltered(
-                colorFilter: const ColorFilter.matrix(<double>[
-                  -0.75, 0, 0, 0, 225,
-                  0, -0.75, 0, 0, 225,
-                  0, 0, -0.75, 0, 230,
-                  0, 0, 0, 1, 0,
-                ]),
-                child: tileImage,
-              );
-            }
+            final Widget tileImage = cleanBasemapTile(intZoom, tx, ty,
+                dark: widget.isDark, fallback: widget.isDark ? const Color(0xFF1B1C21) : const Color(0xFFF2EFE9));
 
             tileWidgets.add(
               Positioned(
@@ -1023,10 +1022,20 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
           });
         }
 
-        final pathOffsets = <Offset>[];
-        for (final pt in _parsedPath) {
-          pathOffsets.add(_geoToPixel(pt[0], pt[1], viewSize));
-        }
+        // Lo mismo que en Google: a pie, puntos; en un vehículo, línea del color de su medio.
+        final legs = widget.routeLegs;
+        final routeLines = <RouteLine>[
+          if (legs != null && legs.isNotEmpty)
+            for (final l in legs)
+              if (l.points.length >= 2)
+                RouteLine([for (final pt in l.points) _geoToPixel(pt[0], pt[1], viewSize)],
+                    routeColorOf(l.mode, isDark: widget.isDark), routeStrokeOf(l),
+                    change: l.change)
+          else if (_parsedPath.length >= 2)
+            RouteLine([for (final pt in _parsedPath) _geoToPixel(pt[0], pt[1], viewSize)],
+                routeColorOf(_singleMode, isDark: widget.isDark),
+                _singleMode == 'walking' ? RouteStroke.dotted : RouteStroke.solid),
+        ];
 
         return Container(
           width: viewWidth,
@@ -1060,23 +1069,30 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
                     child: Stack(
                       children: [
                         ...tileWidgets,
-                        if (pathOffsets.length >= 2)
-                          Positioned.fill(
-                            child: CustomPaint(
-                              painter: _OsmRoutePainter(
-                                points: pathOffsets,
-                                isDark: widget.isDark,
-                              ),
+                        Positioned.fill(
+                          child: CustomPaint(
+                            painter: _OsmRoutePainter(
+                              lines: routeLines,
+                              isDark: widget.isDark,
+                              ends: [
+                                for (final e in _endpoints)
+                                  (
+                                    _geoToPixel(e['lat'] as double, e['lng'] as double, viewSize),
+                                    e['kind'] == 'end' ? OhtliColors.xoconostle : OhtliColors.stormyTeal,
+                                  ),
+                              ],
                             ),
                           ),
+                        ),
                         for (final e in _endpoints)
                           Builder(builder: (_) {
                             final pt = _geoToPixel(e['lat'] as double, e['lng'] as double, viewSize);
                             final kind = e['kind'] as String;
                             final title = kind == 'both' ? 'Inicio y fin' : (kind == 'start' ? 'Inicio' : 'Fin');
+                            // La punta del pin queda justo sobre el punto.
                             return Positioned(
-                              left: pt.dx - _EndpointPin.width + 1,
-                              top: pt.dy - _EndpointPin.height,
+                              left: pt.dx - _EndpointPin.width * kPinTip.dx,
+                              top: pt.dy - _EndpointPin.height * kPinTip.dy,
                               child: Tooltip(
                                 message: '$title: ${e['name']}',
                                 child: _EndpointPin(kind: kind),
@@ -1087,13 +1103,9 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
                           final idx = entry.key;
                           final s = entry.value;
                           final Offset pt = s['offset'] as Offset;
-                          final bool isLast = idx == stopOffsets.length - 1;
-                          final bool isFirst = idx == 0;
                           final bool isHovered = _hoveredStopIndex == idx;
-
-                          final Color pinColor = isLast
-                              ? const Color(0xFFE26D5C)
-                              : (isFirst ? const Color(0xFF2C666E) : OhtliColors.accent);
+                          // Todas las paradas iguales: el inicio y el fin los marcan sus pines.
+                          const Color pinColor = OhtliColors.stormyTeal;
 
                           return Positioned(
                             left: pt.dx - 16,
@@ -1168,34 +1180,22 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
                         ),
                       ],
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          widget.modeIcon,
-                          color: OhtliColors.stormyTeal,
-                          size: 14,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          widget.title ?? '${widget.modeLabel} · OpenStreetMap & OSRM',
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: widget.isDark ? Colors.white : OhtliColors.onyx,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '· ${_parsedStops.length} paradas',
-                          style: GoogleFonts.inter(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w500,
-                            color: widget.isDark ? Colors.white60 : OhtliColors.subtleText,
-                          ),
-                        ),
-                      ],
-                    ),
+                    // Leyenda de medios (como en el mapa de Google) o el medio de la ruta.
+                    child: _legendModes.isNotEmpty
+                        ? _buildLegend(inline: true)
+                        : Row(mainAxisSize: MainAxisSize.min, children: [
+                            RouteSwatch(mode: _singleMode, isDark: widget.isDark),
+                            const SizedBox(width: 6),
+                            Text(
+                              widget.title ??
+                                  '${widget.modeLabel}${_parsedStops.isEmpty ? '' : ' · ${_parsedStops.length} ${_parsedStops.length == 1 ? 'parada' : 'paradas'}'}',
+                              style: GoogleFonts.inter(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: widget.isDark ? Colors.white : OhtliColors.onyx,
+                              ),
+                            ),
+                          ]),
                   ),
                 ),
 
@@ -1287,7 +1287,7 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
-                      '© OpenStreetMap contributors',
+                      kCleanBasemapCredit,
                       style: GoogleFonts.inter(
                         fontSize: 9,
                         color: widget.isDark ? Colors.white60 : Colors.black54,
@@ -1344,52 +1344,27 @@ class _OsrmMapWidgetState extends State<OsrmMapWidget> {
   }
 }
 
-/// Pintor de la línea de ruta peatonal sobre la proyección de OpenStreetMap (modo fallback)
+/// Pintor del recorrido en el mapa sin Google: los pedazos como en el mapa de Google y el punto
+/// exacto del inicio y el fin bajo la punta de su pin.
 class _OsmRoutePainter extends CustomPainter {
-  final List<Offset> points;
+  final List<RouteLine> lines;
   final bool isDark;
+  final List<(Offset, Color)> ends;
 
-  _OsmRoutePainter({required this.points, required this.isDark});
+  _OsmRoutePainter({required this.lines, required this.isDark, this.ends = const []});
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (points.length < 2) return;
-
-    final path = Path();
-    path.moveTo(points.first.dx, points.first.dy);
-    for (int i = 1; i < points.length; i++) {
-      path.lineTo(points[i].dx, points[i].dy);
+    paintRouteLines(canvas, lines, isDark: isDark, width: 4.4);
+    for (final (p, color) in ends) {
+      canvas.drawCircle(p, 5, Paint()..color = Colors.white);
+      canvas.drawCircle(p, 3.4, Paint()..color = color);
     }
-
-    final glowPaint = Paint()
-      ..color = (isDark ? Colors.black : Colors.white).withOpacity(0.6)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 8.5
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(path, glowPaint);
-
-    final casingPaint = Paint()
-      ..color = OhtliColors.accent.withOpacity(0.4)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 6.5
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(path, casingPaint);
-
-    final mainPaint = Paint()
-      ..color = OhtliColors.stormyTeal
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 4.0
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(path, mainPaint);
   }
 
   @override
-  bool shouldRepaint(covariant _OsmRoutePainter oldDelegate) {
-    return oldDelegate.points != points || oldDelegate.isDark != isDark;
-  }
+  bool shouldRepaint(covariant _OsmRoutePainter oldDelegate) =>
+      oldDelegate.lines != lines || oldDelegate.isDark != isDark || oldDelegate.ends != ends;
 }
 
 /// Pin de Ohtli (assets/pin.svg) para el inicio y el fin en el mapa sin Google. La punta queda

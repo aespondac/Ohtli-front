@@ -7,7 +7,8 @@ import 'package:pdf/widgets.dart' as pw;
 import '../models/trip_model.dart';
 import '../screens/legal/legal_content.dart' show kRouteDisclaimer, kRouteDisclaimerTitle, kRouteDisclaimerShort;
 import '../theme/cdmx_photos.dart';
-import 'route_paths.dart' show fullRoute;
+import 'route_paths.dart' show RouteLegDraw, routePieces;
+import 'trip_endpoints.dart' show routeEndpointsOf;
 import 'trip_transfers.dart';
 
 /// Tipografías del PDF (Outfit para títulos, Inter para texto), cargadas por quien lo genera.
@@ -280,8 +281,23 @@ class TripPdfBuilder {
         final legendRows = (places.length / 2).ceil();
         mapHeight = (640.0 - 64 - legendRows * 22).clamp(400.0, 580.0);
       }
-      // Con el trazo por calles guardado de cada tramo (recto donde falta).
-      _map = _AtlasMap(mappable.map((p) => (p.lat!, p.lng!)).toList(), width: 520, height: mapHeight, route: fullRoute(sections));
+      // Con el trazo guardado de cada tramo como en la app: a pie con puntos y cada medio de su
+      // color, unido a las paradas, al inicio y al fin.
+      final ends = routeEndpointsOf(startPoint: trip.startPoint, endPoint: trip.endPoint, sections: sections);
+      final pieces = routePieces(sections,
+          start: ends.start == null ? null : (lat: ends.start!.lat, lng: ends.start!.lng),
+          end: ends.end == null ? null : (lat: ends.end!.lat, lng: ends.end!.lng));
+      // Inicio y fin que no son una parada (la casa, el hotel): se marcan aparte, donde acaba el trazo.
+      final marks = <(double, double, String)>[
+        if (ends.roundTrip && ends.start!.sectionId == null)
+          (ends.start!.lat, ends.start!.lng, 'Inicio y fin')
+        else ...[
+          if (ends.start != null && ends.start!.sectionId == null) (ends.start!.lat, ends.start!.lng, 'Inicio'),
+          if (ends.end != null && ends.end!.sectionId == null) (ends.end!.lat, ends.end!.lng, 'Fin'),
+        ],
+      ];
+      _map = _AtlasMap(mappable.map((p) => (p.lat!, p.lng!)).toList(),
+          width: 520, height: mapHeight, pieces: pieces, ends: marks);
       loads.add(_map!.loadTiles(fetch));
     }
     await Future.wait(loads);
@@ -1513,14 +1529,17 @@ class TripPdfBuilder {
 
 /// Mapa estilo atlas: teselas de calles, cuadrícula A–F × 1–8, ruta, pines, escala y norte.
 class _AtlasMap {
-  _AtlasMap(this.points, {required this.width, required this.height, this.route}) {
+  _AtlasMap(this.points, {required this.width, required this.height, this.pieces = const [], this.ends = const []}) {
     _fit();
   }
 
   final List<(double, double)> points;
 
-  /// Recorrido por calles ([lat, lng]); sin él, la ruta une las paradas en orden.
-  final List<List<double>>? route;
+  /// Recorrido en pedazos (ver routePieces); sin ellos, la ruta une las paradas en orden.
+  final List<RouteLegDraw> pieces;
+
+  /// Inicio y fin fuera de las paradas, con su nombre corto («Inicio», «Fin», «Inicio y fin»).
+  final List<(double, double, String)> ends;
   final double width;
   final double height;
   static const int cols = 6;
@@ -1543,7 +1562,14 @@ class _AtlasMap {
   }
 
   void _fit() {
-    final lats = points.map((p) => p.$1), lngs = points.map((p) => p.$2);
+    // Entra todo lo que se dibuja: paradas, inicio, fin y el trazo completo.
+    final all = [
+      ...points,
+      for (final e in ends) (e.$1, e.$2),
+      for (final p in pieces)
+        for (final q in p.points) (q[0], q[1]),
+    ];
+    final lats = all.map((p) => p.$1), lngs = all.map((p) => p.$2);
     final minLat = lats.reduce(math.min), maxLat = lats.reduce(math.max);
     final minLng = lngs.reduce(math.min), maxLng = lngs.reduce(math.max);
     zoom = 12;
@@ -1608,9 +1634,9 @@ class _AtlasMap {
     for (final p in pins) {
       var (x, y) = pos(p.$1, p.$2);
       var tries = 0;
-      while (tries++ < 6 && spots.any((s) => (s.$1 - x).abs() < 18 && (s.$2 - y).abs() < 18)) {
-        x += 15;
-        y -= 7;
+      while (tries++ < 6 && spots.any((s) => (s.$1 - x).abs() < 16 && (s.$2 - y).abs() < 16)) {
+        x += 13;
+        y -= 6;
       }
       spots.add((x, y));
     }
@@ -1683,61 +1709,152 @@ class _AtlasMap {
               }
               canvas.strokePath();
               canvas.setLineDashPattern([]);
-              if (pins.length > 1) {
-                final ordered = [...pins]..sort((a, b) => a.$3.compareTo(b.$3));
-                final street = route;
-                void path() {
-                  if (street != null && street.length >= 2) {
-                    for (var i = 0; i < street.length; i++) {
-                      final (x, y) = pos(street[i][0], street[i][1]);
-                      if (i == 0) {
-                        canvas.moveTo(x, height - y);
-                      } else {
-                        canvas.lineTo(x, height - y);
-                      }
-                    }
-                    return;
-                  }
-                  for (var i = 0; i < ordered.length; i++) {
-                    final (x, y) = pos(ordered[i].$1, ordered[i].$2);
-                    if (i == 0) {
-                      canvas.moveTo(x, height - y);
-                    } else {
-                      canvas.lineTo(x, height - y);
-                    }
+              void trace(List<List<double>> pts) {
+                for (var i = 0; i < pts.length; i++) {
+                  final (x, y) = pos(pts[i][0], pts[i][1]);
+                  if (i == 0) {
+                    canvas.moveTo(x, height - y);
+                  } else {
+                    canvas.lineTo(x, height - y);
                   }
                 }
+              }
 
+              canvas
+                ..setLineCap(PdfLineCap.round)
+                ..setLineJoin(PdfLineJoin.round);
+              if (pieces.isNotEmpty) {
+                // Como en la app: en un vehículo, línea con borde blanco del color de su medio;
+                // sin trazo por calles, guiones; a pie, puntos (encima de todo).
+                final solid = [for (final p in pieces) if (p.mode != 'walking' && !p.estimated && p.points.length >= 2) p];
+                for (final p in solid) {
+                  canvas
+                    ..setStrokeColor(PdfColors.white)
+                    ..setLineWidth(4.8);
+                  trace(p.points);
+                  canvas.strokePath();
+                }
+                for (final p in solid) {
+                  canvas
+                    ..setStrokeColor(PdfColor.fromInt(transferModeColor(p.mode).toARGB32()))
+                    ..setLineWidth(2.6);
+                  trace(p.points);
+                  canvas.strokePath();
+                }
+                for (final p in pieces) {
+                  if (p.mode == 'walking' || !p.estimated || p.points.length < 2) continue;
+                  canvas
+                    ..setStrokeColor(PdfColor.fromInt(transferModeColor(p.mode).toARGB32()))
+                    ..setLineWidth(1.8)
+                    ..setLineDashPattern([4, 3]);
+                  trace(p.points);
+                  canvas.strokePath();
+                  canvas.setLineDashPattern([]);
+                }
+                final walks = [for (final p in pieces) if (p.mode == 'walking' && p.points.length >= 2) p];
+                for (final (color, w) in [(PdfColors.white, 4.6), (PdfColor.fromInt(transferModeColor('walking').toARGB32()), 2.6)]) {
+                  for (final p in walks) {
+                    canvas
+                      ..setStrokeColor(color)
+                      ..setLineWidth(w)
+                      ..setLineDashPattern([0, 4.6]);
+                    trace(p.points);
+                    canvas.strokePath();
+                  }
+                }
+                canvas.setLineDashPattern([]);
+              } else if (pins.length > 1) {
+                final ordered = [...pins]..sort((a, b) => a.$3.compareTo(b.$3));
+                final line = [for (final p in ordered) [p.$1, p.$2]];
                 canvas
-                  ..setLineCap(PdfLineCap.round)
-                  ..setLineJoin(PdfLineJoin.round)
                   ..setStrokeColor(PdfColors.white)
-                  ..setLineWidth(6);
-                path();
+                  ..setLineWidth(5);
+                trace(line);
                 canvas.strokePath();
                 canvas
                   ..setStrokeColor(PdfColor.fromHex('#2C666E'))
-                  ..setLineWidth(3);
-                path();
+                  ..setLineWidth(2)
+                  ..setLineDashPattern([4, 3]);
+                trace(line);
                 canvas.strokePath();
+                canvas.setLineDashPattern([]);
+              }
+
+              // Si un pin se recorrió para no tapar a otro, una línea fina lo une a su lugar.
+              final ink = PdfColor.fromHex('#0A090C');
+              final spots = _pinSpots(pins);
+              for (final (i, p) in pins.indexed) {
+                final (x0, y0) = pos(p.$1, p.$2);
+                final (x1, y1) = spots[i];
+                if ((x1 - x0).abs() < 0.5 && (y1 - y0).abs() < 0.5) continue;
+                canvas
+                  ..setStrokeColor(ink)
+                  ..setLineWidth(0.7)
+                  ..moveTo(x0, height - y0)
+                  ..lineTo(x1, height - y1)
+                  ..strokePath()
+                  ..setFillColor(PdfColors.white)
+                  ..drawEllipse(x0, height - y0, 2.6, 2.6)
+                  ..fillPath()
+                  ..setFillColor(ink)
+                  ..drawEllipse(x0, height - y0, 1.6, 1.6)
+                  ..fillPath();
+              }
+
+              // Inicio y fin: un pin cuya punta cae justo donde empieza o acaba el trazo.
+              for (final e in ends) {
+                final (x, y0) = pos(e.$1, e.$2);
+                final tip = height - y0, r = 4.4, cy = tip + 9.5;
+                void shape() => canvas
+                  ..moveTo(x, tip)
+                  ..lineTo(x - r * 0.8, cy - r * 0.6)
+                  ..lineTo(x + r * 0.8, cy - r * 0.6)
+                  ..closePath()
+                  ..drawEllipse(x, cy, r, r);
+                canvas
+                  ..setStrokeColor(PdfColors.white)
+                  ..setLineWidth(2.2);
+                shape();
+                canvas.strokePath();
+                canvas.setFillColor(ink);
+                shape();
+                canvas.fillPath();
+                canvas
+                  ..setFillColor(PdfColors.white)
+                  ..drawEllipse(x, cy, 1.7, 1.7)
+                  ..fillPath();
               }
             },
           ),
+          // Nombre del inicio y del fin, junto a su pin.
+          for (final e in ends)
+            () {
+              final (x, y) = pos(e.$1, e.$2);
+              return pw.Positioned(
+                left: x + 6,
+                top: y - 17,
+                child: pw.Container(
+                  padding: const pw.EdgeInsets.fromLTRB(3, 1, 3, 1),
+                  decoration: pw.BoxDecoration(color: PdfColors.white, borderRadius: pw.BorderRadius.circular(2)),
+                  child: pw.Text(e.$3, style: gridStyle),
+                ),
+              );
+            }(),
           // Pines numerados (si uno cae encima de otro, se recorre un poco para que ambos se lean)
           for (final (i, p) in pins.indexed)
             () {
               final (x, y) = _pinSpots(pins)[i];
               return pw.Positioned(
-                left: x - 11,
-                top: y - 11,
+                left: x - 9,
+                top: y - 9,
                 child: pw.Container(
-                  width: 22,
-                  height: 22,
+                  width: 18,
+                  height: 18,
                   alignment: pw.Alignment.center,
                   decoration: pw.BoxDecoration(
                     color: colorFor(p.$3),
                     shape: pw.BoxShape.circle,
-                    border: pw.Border.all(color: PdfColors.white, width: 2),
+                    border: pw.Border.all(color: PdfColors.white, width: 1.6),
                   ),
                   child: pw.Text('${p.$3 + 1}', style: labelStyle),
                 ),

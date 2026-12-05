@@ -34,6 +34,7 @@ import '../../services/manual_plan.dart';
 import '../../services/trip_service.dart';
 import '../../services/outing_prefs.dart';
 import '../../services/trip_transfers.dart';
+import '../../services/route_paths.dart' show LatLng, optionPieces;
 import '../../theme/cdmx_photos.dart';
 import '../../theme/colors.dart';
 import '../../widgets/ohtli_ui.dart';
@@ -698,6 +699,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       final req = d?['request'];
       if (req is Map && mounted) setState(() => _routeRequest = Map<String, dynamic>.from(req));
     } catch (_) {}
+  }
+
+  static LatLng? _latLngOf(Map<String, dynamic>? p) {
+    final lat = p?['lat'], lng = p?['lng'];
+    return lat is num && lng is num ? (lat: lat.toDouble(), lng: lng.toDouble()) : null;
   }
 
   /// Inicio y fin de una opción para el mapa: el punto de partida pedido y, según la forma de la
@@ -7829,6 +7835,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               endPoint: _optionEndpoints(option).end,
               routeGeometry: (option['osm_route_geometry'] as List<dynamic>?) ??
                   (option['osm_route'] is Map ? (option['osm_route']['coordinates'] as List<dynamic>?) : null),
+              // Cada tramo con su medio (a pie, puntos) y unido al inicio, las paradas y el fin.
+              routeLegs: optionPieces(option, start: _latLngOf(_optionEndpoints(option).start), end: _latLngOf(_optionEndpoints(option).end)),
               height: isMobile ? 260 : 380,
               isDark: isDark,
               onStopSelected: (stop) => _openStopPoiModal(stop),

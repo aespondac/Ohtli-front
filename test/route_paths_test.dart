@@ -227,5 +227,127 @@ void main() {
       ]);
       expect(fullRouteLegs([p('A', 19, -98), p('B', 19, -97)]), isNull);
     });
+
+    test('transporte público: se parte en lo que va a pie y a bordo', () {
+      // 0→3 a pie (~330 m), 3→5 a bordo (~2.2 km en rectas entre estaciones), 5→8 a pie (~330 m).
+      final pts = <List<double>>[
+        [19.4300, -99.1400],
+        [19.4310, -99.1400],
+        [19.4320, -99.1400],
+        [19.4330, -99.1400],
+        [19.4430, -99.1400],
+        [19.4530, -99.1400],
+        [19.4540, -99.1400],
+        [19.4550, -99.1400],
+        [19.4560, -99.1400],
+      ];
+      final parts = transitParts(pts, [
+        (walk: true, meters: 330),
+        (walk: false, meters: 1900),
+        (walk: true, meters: 330),
+        (walk: true, meters: 0),
+      ]);
+      expect(encodePathParts(parts), 'w0-3,r3-5,w5-8');
+      expect(decodePathParts('w0-3,r3-5,w5-8', 9), parts);
+      expect(decodePathParts('w0-3,r3-5,w5-8', 6), isNull);
+      expect(decodePathParts('w0-3,r4-5', 9), isNull);
+      expect(isRideStep('Toma el Corredor Z1 con dirección X y baja en Luna (4 paradas)'), isTrue);
+      expect(isRideStep('Camina 200 m hasta Av. Juárez'), isFalse);
+      // Sin indicaciones, todo a bordo.
+      expect(encodePathParts(transitParts(pts, const [])), 'r0-8');
+      // Se guarda y se lee igual.
+      final t = TransferSection(id: 't', mode: 'metro', path: encodePath(pts), pathParts: 'w0-3,r3-5,w5-8');
+      expect((TripSection.fromMap(t.toMap()) as TransferSection).pathParts, 'w0-3,r3-5,w5-8');
+    });
+
+    test('un tramo en transporte público sin partes se vuelve a trazar', () {
+      final a = p('A', 19.43, -99.14), b = p('B', 19.456, -99.14);
+      final key = legKey((lat: 19.43, lng: -99.14), (lat: 19.456, lng: -99.14), 'transit');
+      final path = encodePath([[19.43, -99.14], [19.456, -99.14]]);
+      List<TripSection> with_(TransferSection t) => [a, t, b];
+      expect(staleLegs(with_(TransferSection(id: 'm', mode: 'metro', path: path, pathKey: key))).map((r) => r.transferId), ['m']);
+      expect(staleLegs(with_(TransferSection(id: 'm', mode: 'metro', path: path, pathKey: key, pathParts: 'r0-1'))), isEmpty);
+      // Una recta de respaldo no se vuelve a pedir por esto.
+      expect(staleLegs(with_(TransferSection(id: 'm', mode: 'metro', path: path, pathKey: key, pathEstimated: true))), isEmpty);
+      // Aplicar la ruta guarda las partes; sin partes (a pie) las borra.
+      const req = LegRequest('m', (lat: 19.43, lng: -99.14), (lat: 19.456, lng: -99.14), 'transit', 'k');
+      final routed = applyLeg(TransferSection(id: 'm', mode: 'metro'), req,
+          const LegRoute([[19.43, -99.14], [19.456, -99.14]], parts: 'r0-1'));
+      expect(routed.pathParts, 'r0-1');
+      expect(applyLeg(routed, req, const LegRoute([[19.43, -99.14], [19.456, -99.14]])).pathParts, isNull);
+    });
+
+    test('pedazos del recorrido: a pie, a bordo y unidos a las paradas, al inicio y al fin', () {
+      final pts = <List<double>>[
+        [19.4302, -99.1400], // a ~22 m de la parada A: se une con un pedazo a pie
+        [19.4330, -99.1400],
+        [19.4530, -99.1400],
+        [19.4560, -99.1400],
+      ];
+      final sections = <TripSection>[
+        TransferSection(id: 'salida', mode: 'walking', path: encodePath([[19.4200, -99.1400], [19.4300, -99.1400]])),
+        p('A', 19.4300, -99.1400),
+        TransferSection(id: 'ab', mode: 'metro', path: encodePath(pts), pathParts: 'w0-1,r1-2,w2-3'),
+        p('B', 19.4560, -99.1400),
+        TransferSection(id: 'regreso', mode: 'taxi', path: encodePath([[19.4560, -99.1400], [19.4400, -99.1300]])),
+      ];
+      final pieces = routePieces(sections, start: (lat: 19.4200, lng: -99.1400), end: (lat: 19.4202, lng: -99.1400));
+      expect(pieces.map((x) => x.mode), ['walking', 'walking', 'walking', 'metro', 'walking', 'taxi', 'other']);
+      // La salida empieza en el inicio y el conector va de la parada A al trazo.
+      expect(pieces[0].points.first, [19.42, -99.14]);
+      expect(pieces[1].points.first, [19.43, -99.14]);
+      expect(pieces[1].toId, 'B');
+      // Subes y bajas del metro a media ruta.
+      expect(pieces.map((x) => x.change), [false, false, false, true, true, false, false]);
+      // El regreso acaba justo en el fin: el tramo del motor se queda corto y se une con una recta.
+      expect(pieces.last.points.last[0], closeTo(19.4202, 1e-9));
+      expect(pieces.last.estimated, isTrue);
+    });
+
+    test('sin traslado de salida, una recta del inicio a la primera parada si está lejos', () {
+      final sections = <TripSection>[p('A', 19.43, -99.14), p('B', 19.44, -99.14)];
+      final pieces = routePieces(sections, start: (lat: 19.40, lng: -99.14), end: (lat: 19.44, lng: -99.14));
+      expect(pieces.map((x) => x.mode), ['other', 'other']);
+      expect(pieces.first.points.first, [19.40, -99.14]);
+      expect(pieces.first.toId, 'A');
+      // Si el inicio es la primera parada, no hay recta.
+      expect(routePieces(sections, start: (lat: 19.43, lng: -99.14)).map((x) => x.fromId), ['A']);
+    });
+
+    test('propuesta del motor: cada tramo con su medio y unida al inicio y al fin', () {
+      final option = {
+        'osm_route_geometry': [
+          [19.4301, -99.1400],
+          [19.4400, -99.1400],
+          [19.4500, -99.1400],
+          [19.4600, -99.1400],
+        ],
+        'route': [
+          {'name': 'A', 'location': {'lat': 19.4400, 'lng': -99.1400}, 'transport_mode': 'walking'},
+          {'name': 'B', 'location': {'lat': 19.4500, 'lng': -99.1400}, 'transport_mode': 'transit'},
+        ],
+        'final_leg': {'to': 'destination', 'transport_mode': 'taxi'},
+      };
+      final pieces = optionPieces(option, start: (lat: 19.4290, lng: -99.1400), end: (lat: 19.4610, lng: -99.1400))!;
+      expect(pieces.map((x) => x.mode), ['walking', 'walking', 'metro', 'taxi', 'walking']);
+      expect(pieces.first.points.first, [19.429, -99.14]);
+      expect(pieces.last.points.last, [19.461, -99.14]);
+      expect(optionPieces({'route': []}), isNull);
+    });
+
+    test('con ramas: cada rama lleva sus pedazos', () {
+      final split = SplitSection(id: 's', branches: [
+        TripBranch(id: 'r1', name: 'Uno', rejoins: false),
+        TripBranch(id: 'r2', name: 'Dos', rejoins: false),
+      ]);
+      final sections = <TripSection>[
+        p('A', 19.43, -99.14),
+        split,
+        PlaceSection(id: 'B', title: 'B', description: '', rating: 0, mainPhotoUrl: '', secondaryPhotoUrls: const [], lat: 19.44, lng: -99.14, branchId: 'r1'),
+        PlaceSection(id: 'C', title: 'C', description: '', rating: 0, mainPhotoUrl: '', secondaryPhotoUrls: const [], lat: 19.43, lng: -99.13, branchId: 'r2'),
+      ];
+      final pieces = routePieces(sections);
+      expect(pieces.map((x) => '${x.fromId}>${x.toId}'), ['A>B', 'A>C']);
+    });
   });
 }
