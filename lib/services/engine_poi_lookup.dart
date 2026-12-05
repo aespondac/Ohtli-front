@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
@@ -11,12 +10,11 @@ import 'app_check_headers.dart';
 /// Ficha vigente de un lugar del catálogo: la del motor (`/v1/pois?ids=`), la misma fuente que la
 /// lista de Lugares.
 ///
-/// La colección `pois` del Firestore de la app es una réplica que solo se escribe al dar de alta
-/// un lugar: no recibe el refresco diario (horario, precio y cierre de Google) ni los rellenos, y
-/// no tiene los lugares de DENUE, SIC ni mercados. Medido el 4-dic-2026: 2,838 lugares frente a
-/// 13,559 del motor, todos con algún campo distinto (792 sin el horario que el motor sí tiene).
-/// Por eso aquí solo sirve de último recurso cuando el motor no responde, y lo que se lea de ella
-/// no debe guardarse como si fuera la ficha vigente.
+/// No se usa la colección `pois` del Firestore de la app: era una réplica que solo se escribía al
+/// dar de alta un lugar (medido el 4-dic-2026: 2,838 lugares frente a 13,559 del motor, todos con
+/// algún campo distinto) y pasa a ser un índice mínimo (id, nombre, ubicación y estado) para las
+/// reglas y las funciones. Si el motor no responde, quien llama usa lo que ya tiene (la parada del
+/// itinerario) o avisa; nunca una ficha vieja.
 class EnginePoiLookup {
   EnginePoiLookup._();
 
@@ -31,8 +29,6 @@ class EnginePoiLookup {
   static http.Client? client;
   @visibleForTesting
   static Future<Map<String, String>> Function() headers = appCheckHeaders;
-  @visibleForTesting
-  static Future<Map<String, dynamic>?> Function(String poiId) replicaReader = _readReplica;
 
   /// Fichas del motor tal como llegan (sin vectores), por id. Los ids que el motor no tiene no
   /// aparecen. null si el motor no respondió (sin red, error o mantenimiento).
@@ -82,35 +78,15 @@ class EnginePoiLookup {
     return {for (final e in raw.entries) e.key: Poi.fromMap(e.value, e.key)};
   }
 
-  /// Ficha para mostrar un lugar: la del motor; solo si el motor no respondió, la réplica de la
-  /// app (`fromEngine: false`, para no guardarla como vigente). poi null si ninguna lo tiene.
-  static Future<({Poi? poi, bool fromEngine})> current(String poiId) async {
-    if (poiId.isEmpty) return (poi: null, fromEngine: false);
-    final found = await byIds([poiId]);
-    if (found != null) return (poi: found[poiId], fromEngine: true);
-    final d = await replicaReader(poiId);
-    return (poi: d == null ? null : Poi.fromMap(d, poiId), fromEngine: false);
+  /// Ficha vigente de un lugar; null si el motor no respondió o no lo tiene.
+  static Future<Poi?> current(String poiId) async {
+    if (poiId.isEmpty) return null;
+    return (await byIds([poiId]))?[poiId];
   }
 
-  /// Documento crudo para quien solo necesita un campo (p. ej. la foto): el del motor y, si no
-  /// respondió, el de la réplica. null si no se encontró en ninguna.
+  /// Documento crudo del motor (p. ej. para comparar la foto); null si no respondió o no lo tiene.
   static Future<Map<String, dynamic>?> currentRaw(String poiId) async {
     if (poiId.isEmpty) return null;
-    final found = await rawByIds([poiId]);
-    if (found != null) return found[poiId];
-    return replicaReader(poiId);
-  }
-
-  /// Documento de la réplica de la app, solo para cuando el motor no respondió. null si no existe
-  /// o no se pudo leer.
-  static Future<Map<String, dynamic>?> replicaDoc(String poiId) => replicaReader(poiId);
-
-  static Future<Map<String, dynamic>?> _readReplica(String poiId) async {
-    try {
-      return (await FirebaseFirestore.instance.collection('pois').doc(poiId).get()).data();
-    } catch (e) {
-      debugPrint('[EnginePoiLookup] tampoco se pudo leer la réplica de $poiId: $e');
-      return null;
-    }
+    return (await rawByIds([poiId]))?[poiId];
   }
 }

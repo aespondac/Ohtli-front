@@ -1403,9 +1403,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   }
 
   // Fichas completas de lugares para que la descripción del itinerario sea exactamente la misma
-  // que muestra el detalle del lugar. Solo guarda fichas del motor: antes, si el motor fallaba o
-  // no traía un id, se guardaba la de la réplica `pois` de la app (sin horario, precio ni cierre
-  // al día) y el detalle ya no volvía a pedir la vigente.
+  // que muestra el detalle del lugar. Solo fichas del motor: la colección `pois` de la app es un
+  // índice mínimo, sin horario, precio ni descripción.
   final Map<String, Poi> _poiCache = {};
   final Set<String> _poiRequested = {};
 
@@ -1490,11 +1489,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     Poi? fullPoi = _poiCache[poiId];
 
     if (fullPoi == null && poiId.isNotEmpty) {
-      // La del motor; la de la réplica (solo si el motor no responde) sirve para esta vez y no se
-      // guarda: la próxima vez se vuelve a pedir la vigente.
-      final found = await EnginePoiLookup.current(poiId);
-      fullPoi = found.poi;
-      if (fullPoi != null && found.fromEngine) _poiCache[poiId] = fullPoi;
+      // Si el motor no responde se muestra la parada tal como vino en el itinerario
+      fullPoi = await EnginePoiLookup.current(poiId);
+      if (fullPoi != null) _poiCache[poiId] = fullPoi;
     }
 
     fullPoi ??= _poiFromStop(stop);

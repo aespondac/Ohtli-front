@@ -13,7 +13,6 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../theme/colors.dart';
 import '../../theme/cdmx_photos.dart';
@@ -414,33 +413,15 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
       return;
     }
 
-    // Respaldo acotado a Firestore (cada documento incluye su vector de 768 dimensiones,
-    // así que nunca se descarga la colección completa desde el navegador)
-    try {
-      final snapshot = await FirebaseFirestore.instance.collection('pois').limit(250).get();
-      final list = snapshot.docs
-          .map((d) => Poi.fromFirestore(d))
-          .where((p) => p.isValidCulturalPlace)
-          .toList();
-
-      if (mounted) {
-        setState(() {
-          _allPois = list;
-          _isLoadingPois = false;
-          _isSlowLoad = false;
-          if (list.isEmpty) _poisError = 'No se pudo cargar el catálogo de lugares.';
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoadingPois = false;
-          _isSlowLoad = false;
-          if (_allPois.isEmpty) {
-            _poisError = e.toString();
-          }
-        });
-      }
+    // Sin catálogo del motor no hay respaldo: la colección `pois` del Firestore de la app es un
+    // índice mínimo (id, nombre, ubicación y estado) para las reglas y las funciones, no fichas
+    // para mostrar. Antes se mostraban 250 documentos suyos, solo de OSM y sin el refresco diario.
+    if (mounted) {
+      setState(() {
+        _isLoadingPois = false;
+        _isSlowLoad = false;
+        _poisError = 'No se pudo cargar el catálogo de lugares.';
+      });
     }
   }
 

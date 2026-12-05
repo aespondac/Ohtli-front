@@ -10,14 +10,13 @@ import '../theme/colors.dart';
 import '../utils/friendly_errors.dart';
 import 'ohtli_ui.dart';
 
-/// Si el lugar del catálogo ya tiene foto. Se pregunta al motor: la réplica `pois` de la app no
-/// tiene los lugares de DENUE, SIC ni mercados ni las fotos de Commons, y daba "sin foto" (la
-/// donación se hacía sola) a lugares que sí la tienen. La réplica solo si el motor no responde.
+/// Si el lugar del catálogo ya tiene foto, según el motor (la colección `pois` de la app es un
+/// índice sin fotos). Si el motor no responde no se sabe, y se pregunta.
 Future<bool> placeHasCatalogPhoto(String poiId) async {
   try {
     final engine = await EnginePoiLookup.rawByIds([poiId]);
-    final d = engine != null ? (engine[poiId] ?? const {}) : await EnginePoiLookup.replicaDoc(poiId);
-    if (d == null) return true; // si no se sabe, se pregunta
+    if (engine == null) return true; // si no se sabe, se pregunta
+    final d = engine[poiId] ?? const {};
     final url = (d['photo_url'] ?? d['image_url'] ?? d['photo'] ?? '').toString();
     if (url.isNotEmpty) return true;
     final photos = d['photos'];

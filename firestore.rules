@@ -674,7 +674,10 @@ service cloud.firestore {
         ) && !inMaintenance();
     }
 
-    // Points of Interest (POIs) - Production & Lab Sandbox indexed by Yollotl Recolector
+    // Índice de lugares del catálogo del motor: solo poi_id, name, location, operational_status y
+    // permanently_closed (lo escribe el motor, agents/recolector/front_index.py). Sirve para que
+    // place_feedback compruebe que el lugar existe y para ubicar paradas; las fichas que ve la app
+    // vienen de /v1/pois. Hasta el 4-dic-2026 era una réplica completa (con vectores) y parcial.
     match /pois/{poiId} {
       allow read: if (true
         ) && !inMaintenance();

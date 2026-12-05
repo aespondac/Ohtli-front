@@ -6,7 +6,7 @@ import 'package:http/testing.dart';
 import 'package:othli_front/services/engine_poi_lookup.dart';
 
 /// Ficha de Parker & Lenox tal como la devolvió el motor el 4-dic-2026
-/// (GET /v1/pois?ids=osm_4597277989). En la réplica `pois` de la app no tiene horario.
+/// (GET /v1/pois?ids=osm_4597277989). En la réplica `pois` de la app no tenía horario.
 const Map<String, dynamic> parkerLenoxMotor = {
   'poi_id': 'osm_4597277989',
   'name': 'Parker & Lenox',
@@ -35,16 +35,6 @@ const Map<String, dynamic> parkerLenoxMotor = {
   'wheelchair_accessible': null,
 };
 
-/// Lo que tiene la réplica de la app para el mismo lugar (sin horario).
-const Map<String, dynamic> parkerLenoxReplica = {
-  'poi_id': 'osm_4597277989',
-  'name': 'Parker & Lenox',
-  'category': 'bar',
-  'location': {'lng': -99.1564936, 'lat': 19.4308352},
-  'price_level': 2,
-  'price_mxn_avg': 220.0,
-};
-
 http.Response _ok(List<Map<String, dynamic>> pois) => http.Response.bytes(
       utf8.encode(jsonEncode({'status': 'success', 'total': pois.length, 'pois': pois})),
       200,
@@ -53,16 +43,10 @@ http.Response _ok(List<Map<String, dynamic>> pois) => http.Response.bytes(
 
 void main() {
   late List<Uri> requests;
-  late List<String> replicaReads;
 
   setUp(() {
     requests = [];
-    replicaReads = [];
     EnginePoiLookup.headers = () async => const {};
-    EnginePoiLookup.replicaReader = (id) async {
-      replicaReads.add(id);
-      return id == parkerLenoxReplica['poi_id'] ? Map<String, dynamic>.from(parkerLenoxReplica) : null;
-    };
   });
 
   tearDown(() => EnginePoiLookup.client = null);
@@ -77,33 +61,27 @@ void main() {
 
   test('el detalle de Parker & Lenox toma la ficha del motor, con su horario', () async {
     engineAnswers([parkerLenoxMotor]);
-    final found = await EnginePoiLookup.current('osm_4597277989');
-    expect(found.fromEngine, isTrue);
-    expect(found.poi, isNotNull);
-    expect(found.poi!.hasOpeningHours, isTrue);
+    final poi = await EnginePoiLookup.current('osm_4597277989');
+    expect(poi, isNotNull);
+    expect(poi!.hasOpeningHours, isTrue);
     // El detalle muestra «Horario» (no «Horario aprox.») con este texto
-    expect(found.poi!.openingHoursDisplay, 'Mar–Sáb 18:00–2:00');
-    expect(found.poi!.isClosedPermanently, isFalse);
-    expect(replicaReads, isEmpty, reason: 'si el motor responde no se lee la réplica');
+    expect(poi.openingHoursDisplay, 'Mar–Sáb 18:00–2:00');
+    expect(poi.isClosedPermanently, isFalse);
     expect(requests.single.path, '/v1/pois');
     expect(requests.single.queryParameters['ids'], 'osm_4597277989');
   });
 
-  test('la réplica (sin horario) solo se usa si el motor no responde, y se marca como tal', () async {
+  test('si el motor no responde no hay ficha (quien llama usa la parada), nunca una vieja', () async {
     EnginePoiLookup.client = MockClient((req) async => http.Response('{"error":"maintenance"}', 503));
-    final found = await EnginePoiLookup.current('osm_4597277989');
-    expect(found.fromEngine, isFalse, reason: 'no debe guardarse como la ficha vigente');
-    expect(found.poi?.name, 'Parker & Lenox');
-    expect(found.poi!.hasOpeningHours, isFalse);
-    expect(replicaReads, ['osm_4597277989']);
+    expect(await EnginePoiLookup.current('osm_4597277989'), isNull);
+    expect(await EnginePoiLookup.byIds(['osm_4597277989']), isNull);
+    expect(await EnginePoiLookup.currentRaw('osm_4597277989'), isNull);
   });
 
-  test('si el motor responde sin el lugar, no se completa con la réplica', () async {
+  test('si el motor responde sin el lugar, no hay ficha', () async {
     engineAnswers(const []);
-    final found = await EnginePoiLookup.current('osm_4597277989');
-    expect(found.poi, isNull);
-    expect(found.fromEngine, isTrue);
-    expect(replicaReads, isEmpty);
+    expect(await EnginePoiLookup.current('osm_4597277989'), isNull);
+    expect(await EnginePoiLookup.byIds(['osm_4597277989']), isEmpty);
   });
 
   test('se piden de 20 en 20 (el gateway recorta a 20 sin App Check) y se juntan', () async {
@@ -134,6 +112,5 @@ void main() {
     ]);
     final d = await EnginePoiLookup.currentRaw('osm_4597277989');
     expect(d?['photo_url'], 'https://upload.wikimedia.org/x.jpg');
-    expect(replicaReads, isEmpty);
   });
 }
