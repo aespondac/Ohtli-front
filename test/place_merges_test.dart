@@ -123,6 +123,37 @@ void main() {
       expect(g.onlyNested, isFalse);
     });
 
+    test('varios_usos, usos_queda y los grupos que se cerraron al listar', () {
+      final res = PlaceMergesService.parseList({
+        'cerrados': ['dup_x', ''],
+        'grupos': [
+          {
+            'id': 'g',
+            'status': 'fusionado',
+            'varios_usos': true,
+            'decision': {'accion': 'fusionar', 'queda': 'a', 'usos_queda': ['gallery', 'restaurant']},
+            'lugares': [
+              {'poi_id': 'a', 'name': 'A'},
+              {'poi_id': 'b', 'name': 'B'},
+            ],
+          },
+          {
+            'id': 'h',
+            'decision': {'usos_queda': null},
+            'lugares': [
+              {'poi_id': 'c', 'name': 'C'},
+              {'poi_id': 'd', 'name': 'D'},
+            ],
+          },
+        ],
+      });
+      expect(res.closed, ['dup_x']);
+      expect(res.groups.first.severalUses, isTrue);
+      expect(res.groups.first.keptUses, ['gallery', 'restaurant']);
+      expect(res.groups.last.severalUses, isFalse);
+      expect(res.groups.last.keptUses, isNull);
+    });
+
     test('grupos que el motor cerró al fusionar', () {
       expect(PlaceMergesService.closedGroups({'grupos_cerrados': ['dup_x', '', null]}), ['dup_x']);
       expect(PlaceMergesService.closedGroups({}), isEmpty);
@@ -231,7 +262,7 @@ void main() {
       expect(find.textContaining('Se cerró otro grupo que lo incluía.'), findsOneWidget);
     });
 
-    testWidgets('un lugar que ya salió no se elige ni se fusiona; si falta uno, no se decide', (tester) async {
+    testWidgets('un lugar que ya salió o que falta no se elige ni se fusiona; el grupo sí se decide', (tester) async {
       final api = await pump(tester, response: {
         'grupos': [
           {
@@ -252,6 +283,7 @@ void main() {
             'lugares': [
               {'poi_id': 'd', 'name': 'Cuatro'},
               {'poi_id': 'e', 'falta': true},
+              {'poi_id': 'f', 'name': 'Cinco'},
             ],
           },
         ],
@@ -268,11 +300,51 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.decided.single.$2['fusiona'], ['b']);
 
-      final blocked = find.byKey(const ValueKey('merge_g_falta'));
-      expect(find.descendant(of: blocked, matching: find.byKey(const ValueKey('merge_blocked'))), findsOneWidget);
-      expect(find.descendant(of: blocked, matching: find.byKey(const ValueKey('merge_confirm'))), findsNothing);
-      expect(find.descendant(of: blocked, matching: find.byKey(const ValueKey('merge_distinct'))), findsNothing);
+      // El que falta se queda fuera: se fusionan los vivos (el motor lo deja en decision.faltaban)
+      final missing = find.byKey(const ValueKey('merge_g_falta'));
       expect(find.text('Ya no está en el catálogo'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('merge_place_d')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: missing, matching: find.byKey(const ValueKey('merge_confirm'))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fusionar'));
+      await tester.pumpAndSettle();
+      expect(api.decided.last.$1, 'g_falta');
+      expect(api.decided.last.$2, {'accion': 'fusionar', 'queda': 'd', 'fusiona': ['f'], 'nota': ''});
+    });
+
+    testWidgets('mismo recinto con varios usos: se avisa y se dicen los usos con que quedó', (tester) async {
+      final api = await pump(tester, response: {
+        'status': 'ok',
+        'cerrados': ['dup_viejo', 'dup_otro'],
+        'grupos': [
+          {
+            'id': 'g_lago',
+            'status': 'pendiente',
+            'confianza': 'quiza',
+            'varios_usos': true,
+            'sugerido_queda': 'galeria',
+            'lugares': [
+              {'poi_id': 'galeria', 'name': 'Lago Algo', 'category': 'gallery', 'usos': [], 'dentro_de': ''},
+              {'poi_id': 'rest', 'name': 'Lago Algo restaurante', 'category': 'restaurant', 'usos': [], 'dentro_de': ''},
+            ],
+          },
+        ],
+      });
+      expect(find.text('Se cerraron 2 grupos a los que ya les faltaban lugares.'), findsOneWidget);
+      expect(find.byKey(const ValueKey('merge_varios_usos')), findsOneWidget);
+      api.decideResult = {
+        'ok': true,
+        'estado': kMergeMerged,
+        'grupos_cerrados': <String>[],
+        'usos_queda': ['gallery', 'restaurant'],
+      };
+      await tester.tap(find.byKey(const ValueKey('merge_confirm')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Se conservan los usos de los dos.'), findsOneWidget);
+      await tester.tap(find.text('Fusionar'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Usos: Galería · Restaurante.'), findsOneWidget);
     });
 
     testWidgets('un recinto y su restaurante no se ofrecen como fusión', (tester) async {

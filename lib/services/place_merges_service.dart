@@ -80,11 +80,6 @@ const Map<String, String> kMergeCategoryLabels = {
   'viewpoint': 'Mirador',
   'food_court': 'Zona de comida',
   'pub': 'Pub',
-  'music_store': 'Discos',
-  'antiques': 'Antigüedades',
-  'crafts': 'Artesanías',
-  'art_design': 'Arte y diseño',
-  'bazaar': 'Bazar',
   'museum_shop': 'Tienda del museo',
 };
 
@@ -238,10 +233,17 @@ class MergeGroup {
   final String status;
   final List<MergeProposal> proposals;
 
+  /// El mismo recinto con usos de distinto tipo (la galería y el restaurante del Lago Algo): al
+  /// fusionar, el que se queda conserva los usos de los dos.
+  final bool severalUses;
+
   /// Ya decidido (`decision` del motor): cuál se quedó, una nota y cuándo.
   final String? kept;
   final String note;
   final String? decidedAt;
+
+  /// Usos con que quedó el que se quedó (null sin dato).
+  final List<String>? keptUses;
 
   const MergeGroup({
     required this.id,
@@ -257,9 +259,11 @@ class MergeGroup {
     this.inAlternatives,
     this.status = kMergePending,
     this.proposals = const [],
+    this.severalUses = false,
     this.kept,
     this.note = '',
     this.decidedAt,
+    this.keptUses,
   });
 
   /// Lugares que siguen en el catálogo (los únicos que pueden quedarse o fusionarse).
@@ -279,7 +283,8 @@ class MergeGroup {
     return ids.length >= 2;
   }
 
-  /// Algún lugar ya no existe: el motor no deja decidir el grupo (409) mientras falte.
+  /// Algún lugar ya no existe. El motor lo deja fuera: «distintos» lo registra en decision.faltaban y
+  /// «fusionar» solo falla si se elige quedarse con él o fusionarlo.
   bool get hasMissing => places.any((p) => p.missing);
 
   bool get isSure => confidence == 'seguro';
@@ -328,17 +333,25 @@ class MergeGroup {
         for (final p in (j['propuestas'] is List ? j['propuestas'] as List : const []))
           if (p is Map && _s(p['agente']).isNotEmpty) MergeProposal.fromJson(Map<String, dynamic>.from(p)),
       ],
+      severalUses: j['varios_usos'] == true,
       kept: ids.contains(kept) ? kept : null,
       note: _s(decision['nota']),
       decidedAt: _s(decision['el']).isEmpty ? null : _s(decision['el']),
+      keptUses: usesFrom(decision['usos_queda']),
     );
   }
 }
 
+/// Usos (claves del catálogo) de una respuesta del motor; null si no vinieron.
+List<String>? usesFrom(Object? raw) => raw is List ? [for (final u in raw) if (_s(u).isNotEmpty) _s(u)] : null;
+
 class PlaceMergesResult {
   final List<MergeGroup> groups;
   final int? pending;
-  const PlaceMergesResult(this.groups, {this.pending});
+
+  /// Grupos pendientes que el motor cerró al listar porque ya no les quedaban dos lugares.
+  final List<String> closed;
+  const PlaceMergesResult(this.groups, {this.pending, this.closed = const []});
 }
 
 /// Lo que decidió el administrador sobre un grupo.
@@ -391,7 +404,10 @@ class PlaceMergesService implements PlaceMergesApi {
       for (final g in (res['grupos'] is List ? res['grupos'] as List : const []))
         if (g is Map) MergeGroup.fromJson(Map<String, dynamic>.from(g)),
     ].where((g) => g.id.isNotEmpty && g.places.length >= 2).toList();
-    return PlaceMergesResult(groups, pending: _i(res['pendientes']));
+    return PlaceMergesResult(groups, pending: _i(res['pendientes']), closed: [
+      for (final c in (res['cerrados'] is List ? res['cerrados'] as List : const []))
+        if (_s(c).isNotEmpty) _s(c),
+    ]);
   }
 
   /// Otros grupos pendientes que el motor cerró al fusionar (se quedaron con menos de dos lugares).

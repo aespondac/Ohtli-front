@@ -54,6 +54,12 @@ void main() {
       'theatre',
       'arts_centre',
       'cinema',
+      // revision.py → SHOP_CATEGORIES (recolector/agente-pleno)
+      'music_store',
+      'antiques',
+      'crafts',
+      'art_design',
+      'bazaar',
     });
   });
 
@@ -180,6 +186,12 @@ void main() {
     expect(fieldSummary(true), 'Sí');
     const cat = FieldSpec(key: 'category', label: 'Categoría', group: 'publico', type: 'opcion');
     expect(optionLabel(cat, 'museum'), 'Museo (museum)');
+    // Usos del recinto (revision: lista con las categorías del catálogo) y tiendas nuevas del alta
+    const usos = FieldSpec(key: 'usos', label: 'Usos del recinto', group: 'publico', type: 'lista');
+    expect(optionLabel(usos, 'restaurant'), 'Restaurante (restaurant)');
+    expect(optionLabel(usos, 'music_store'), 'Discos (music_store)');
+    expect(kCandidateCategories['bazaar'], 'Bazar');
+    expect(kCandidateCategories['art_design'], 'Arte y diseño');
     expect(optionLabel(cat, ''), 'Sin dato');
   });
 

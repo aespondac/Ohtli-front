@@ -31,6 +31,7 @@ class _PlaceMergesPageState extends State<PlaceMergesPage> {
   String _status = kMergePending;
   String? _confidence; // null = todos
   List<MergeGroup>? _groups;
+  int _closedOnList = 0;
   Object? _error;
   final Set<String> _busy = {};
 
@@ -48,7 +49,10 @@ class _PlaceMergesPageState extends State<PlaceMergesPage> {
     try {
       final res = await widget.api.list(status: _status);
       if (!mounted) return;
-      setState(() => _groups = res.groups);
+      setState(() {
+        _groups = res.groups;
+        _closedOnList = res.closed.length;
+      });
     } catch (e) {
       if (mounted) setState(() => _error = e);
     }
@@ -75,9 +79,10 @@ class _PlaceMergesPageState extends State<PlaceMergesPage> {
           backgroundColor: OhtliColors.cardBg,
           title: Text('¿Fusionar en «${keep?.name ?? d.keep}»?', style: OhtliUi.title(size: 20)),
           content: Text(
-            d.merge.length == 1
-                ? 'El otro lugar sale del catálogo como duplicado de este. No se borra nada.'
-                : 'Los otros ${d.merge.length} lugares salen del catálogo como duplicados de este. No se borra nada.',
+            (d.merge.length == 1
+                    ? 'El otro lugar sale del catálogo como duplicado de este. No se borra nada.'
+                    : 'Los otros ${d.merge.length} lugares salen del catálogo como duplicados de este. No se borra nada.') +
+                (g.severalUses ? ' Se conservan los usos de los dos.' : ''),
             style: OhtliUi.body(size: 14),
           ),
           actions: [
@@ -100,8 +105,10 @@ class _PlaceMergesPageState extends State<PlaceMergesPage> {
       });
       final others = closed.length - 1;
       final extra = others == 0 ? '' : (others == 1 ? ' Se cerró otro grupo que lo incluía.' : ' Se cerraron $others grupos que lo incluían.');
+      final uses = usesFrom(res['usos_queda']);
+      final usesText = uses == null || uses.isEmpty ? '' : ' Usos: ${uses.map(mergeCategoryLabel).toSet().join(' · ')}.';
       _toast(d.action == kMergeActionMerge
-          ? 'Listo: se queda «${g.place(d.keep!)?.name ?? d.keep}».$extra'
+          ? 'Listo: se queda «${g.place(d.keep!)?.name ?? d.keep}».$usesText$extra'
           : 'Listo: no son el mismo; no se volverá a proponer.');
     } catch (e) {
       if (!mounted) return;
@@ -129,6 +136,15 @@ class _PlaceMergesPageState extends State<PlaceMergesPage> {
           },
           style: OhtliUi.body(size: 13.5),
         ),
+        if (_closedOnList > 0) ...[
+          const SizedBox(height: 6),
+          Text(
+              _closedOnList == 1
+                  ? 'Se cerró 1 grupo al que ya le faltaban lugares.'
+                  : 'Se cerraron $_closedOnList grupos a los que ya les faltaban lugares.',
+              key: const ValueKey('merge_closed_on_list'),
+              style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText)),
+        ],
         if (groups.isNotEmpty) ...[
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -535,7 +551,8 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
       _ => '',
     };
     final date = _date(g.decidedAt);
-    return [base, date, if (g.note.isNotEmpty) 'Nota: ${g.note}'].where((x) => x.isNotEmpty).join(' · ');
+    final uses = g.keptUses == null || g.keptUses!.isEmpty ? '' : 'Usos: ${g.keptUses!.map(mergeCategoryLabel).toSet().join(', ')}';
+    return [base, date, uses, if (g.note.isNotEmpty) 'Nota: ${g.note}'].where((x) => x.isNotEmpty).join(' · ');
   }
 
   @override
@@ -574,6 +591,18 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
           Text([if (proposer.isNotEmpty) proposer, if (date.isNotEmpty) date].join(' · '),
               style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.subtleText)),
         ],
+        if (g.severalUses)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(key: const ValueKey('merge_varios_usos'), children: [
+              Icon(Icons.layers_outlined, size: 15, color: OhtliColors.accentText),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text('Mismo recinto, varios usos: al fusionar se conservan los dos.',
+                    style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
+              ),
+            ]),
+          ),
         for (final d in _otherDetails)
           Padding(
             padding: const EdgeInsets.only(top: 2),
@@ -606,13 +635,6 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
             _decisionText(keepName),
             key: const ValueKey('merge_decision'),
             style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: OhtliColors.onyx),
-          )
-        else if (g.hasMissing)
-          // El motor responde 409 a cualquier decisión mientras falte un lugar
-          Text(
-            'Un lugar de este grupo ya no está en el catálogo, así que el motor no deja decidirlo todavía.',
-            key: const ValueKey('merge_blocked'),
-            style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.warning),
           )
         else if (g.onlyNested)
           // Un recinto y lo que está dentro (dentro_de) no se ofrecen como fusión: solo «No son el mismo»

@@ -13,6 +13,12 @@ const Map<String, String> kCandidateCategories = {
   'theatre': 'Teatro',
   'arts_centre': 'Centro cultural',
   'cinema': 'Cine',
+  // Tiendas del chip «Compras» (revision.py → SHOP_CATEGORIES)
+  'music_store': 'Discos',
+  'antiques': 'Antigüedades',
+  'crafts': 'Artesanías',
+  'art_design': 'Arte y diseño',
+  'bazaar': 'Bazar',
 };
 
 /// Por qué un candidato quedó en revisión (claves del motor → etiqueta corta).

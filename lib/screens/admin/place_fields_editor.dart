@@ -134,7 +134,8 @@ String evidenceSummary(Object? v, {int max = 220}) {
 /// Etiqueta de una opción fija.
 String optionLabel(FieldSpec f, String value) {
   if (value.isEmpty) return 'Sin dato';
-  if (f.key == 'category') return '${Poi.categoryLabel(value)} ($value)';
+  // Categorías del catálogo (la principal y los usos del recinto): en español, con la clave
+  if (f.key == 'category' || f.key == 'usos') return '${Poi.categoryLabel(value)} ($value)';
   return kFieldOptionLabels[value] ?? humanizeKey(value);
 }
 
@@ -336,7 +337,7 @@ class _PlaceFieldsEditorState extends State<PlaceFieldsEditor> {
           children: [
             for (final o in f.options!)
               FilterChip(
-                label: Text(humanizeKey(o), style: GoogleFonts.inter(fontSize: 12)),
+                label: Text(optionLabel(f, o), style: GoogleFonts.inter(fontSize: 12)),
                 selected: items.contains(o),
                 onSelected: enabled ? (on) => _set(f, on ? [...items, o] : items.where((x) => x != o).toList()) : null,
               ),
