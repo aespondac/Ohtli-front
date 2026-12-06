@@ -47,6 +47,42 @@ async function blocksRequest(admin, idToken) {
   }
 }
 
+// El mantenimiento es de la app de ohtli.quest. Labs (labs.ohtli.quest), la API (api.ohtli.quest) y
+// los clientes de servidor no se ven afectados: solo se frena lo que viene de la app.
+const APP_HOSTS = new Set(['ohtli.quest', 'www.ohtli.quest', 'othli-497404.web.app', 'othli-497404.firebaseapp.com']);
+
+function isAppHost(host) {
+  const h = String(host || '').toLowerCase();
+  // Canales de vista previa de Hosting (othli-497404--pr-123-abc.web.app) también son la app.
+  return APP_HOSTS.has(h) || /^othli-497404--[a-z0-9-]+\.web\.app$/.test(h);
+}
+
+function hostOf(url) {
+  try {
+    return new URL(url).hostname;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * true si la petición viene de la app de ohtli.quest. Decide el Origin (el navegador lo pone en
+ * toda petición entre orígenes y la página no lo puede cambiar); sin él, el Referer; y sin ninguno,
+ * el dominio de Hosting por el que entró (ohtli.quest/v1/... llega con X-Forwarded-Host).
+ */
+function fromApp(req) {
+  const origin = req.get('Origin');
+  if (origin) return isAppHost(hostOf(origin));
+  const referer = req.get('Referer');
+  if (referer) return isAppHost(hostOf(referer));
+  return isAppHost((req.get('X-Forwarded-Host') || '').split(',')[0].trim());
+}
+
+/** true si hay que rechazar la petición: viene de la app, el mantenimiento está activo y no es el superusuario. */
+async function blocksAppRequest(admin, req) {
+  return fromApp(req) && blocksRequest(admin, bearer(req));
+}
+
 function bearer(req) {
   const m = (req.get('Authorization') || '').match(/^Bearer (.+)$/);
   return m ? m[1] : null;
@@ -81,4 +117,4 @@ function activationMs(data, now) {
   return start;
 }
 
-module.exports = { revokeAllSessions, activationMs, isActive, inMaintenance, blocksRequest, bearer, isSuperToken, _reset: () => { cache = { at: 0, value: false }; } };
+module.exports = { revokeAllSessions, activationMs, isActive, inMaintenance, blocksRequest, blocksAppRequest, fromApp, isAppHost, bearer, isSuperToken, _reset: () => { cache = { at: 0, value: false }; } };

@@ -190,8 +190,10 @@ exports.apiGateway = functions.https.onRequest({ secrets: ['GATEWAY_KEY'] }, asy
     return;
   }
 
-  // Mantenimiento: solo el superusuario usa la API (ver functions/maintenance.js). /health queda abierto.
-  if (!req.path.startsWith('/health') && (await maintenance.blocksRequest(admin, maintenance.bearer(req)))) {
+  // Mantenimiento de la app: lo que viene de ohtli.quest solo pasa si es del superusuario. Labs, la
+  // API (api.ohtli.quest) y los clientes de servidor no se ven afectados (functions/maintenance.js).
+  // /health queda abierto.
+  if (!req.path.startsWith('/health') && (await maintenance.blocksAppRequest(admin, req))) {
     res.status(503).set('Retry-After', '300').send({ error: 'maintenance' });
     return;
   }
@@ -461,7 +463,7 @@ exports.poisCatalog = functions.https.onRequest({ memory: '512MiB', maxInstances
     res.status(403).send({ error: 'ai_crawler_blocked' });
     return;
   }
-  if (await maintenance.blocksRequest(admin, maintenance.bearer(req))) {
+  if (await maintenance.blocksAppRequest(admin, req)) {
     res.status(503).send({ error: 'maintenance' });
     return;
   }

@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../config/admin.dart';
+import '../services/app_url.dart';
+import '../services/ohtli_sso.dart';
 import '../theme/colors.dart';
 
 /// `app_config/maintenance`: `enabled` (manual, ya), `startAt`/`endAt` (programado) y `message`.
@@ -45,9 +47,23 @@ class MaintenanceConfig {
 ///
 /// Es un bloqueo de la interfaz: si falla la lectura del documento la app queda abierta
 /// (mejor eso que dejar a todos fuera por un error de red).
+///
+/// El mantenimiento es de la app de ohtli.quest: los subdominios (labs.ohtli.quest, api.ohtli.quest)
+/// no se ven afectados, ni el inicio de sesión que ohtli.quest/sso les entrega. Las funciones
+/// (functions/maintenance.js) y las reglas de Labs siguen el mismo criterio.
 class MaintenanceGate extends StatefulWidget {
   const MaintenanceGate({super.key, required this.child});
   final Widget child;
+
+  /// `ohtli.quest/sso?return=<subdominio>`: el inicio de sesión es para Labs o la API, no para la app.
+  /// Se decide con la URL de entrada (la puerta envuelve a la pantalla que la lee, así que no puede
+  /// esperar a que esa pantalla se construya).
+  static bool isSsoLaunch(Uri launch, {required bool mainHost}) =>
+      mainHost && launch.path.startsWith('/sso') && OhtliSso.parseReturnTarget(launch.queryParameters['return']) != null;
+
+  /// Si el mantenimiento se aplica aquí: no en los subdominios ni en el SSO hacia ellos.
+  static bool appliesHere() =>
+      !(OhtliSso.isSubdomain || isSsoLaunch(AppUrl.launchUri, mainHost: OhtliSso.isMainHost));
 
   @override
   State<MaintenanceGate> createState() => _MaintenanceGateState();
@@ -144,6 +160,7 @@ class _MaintenanceGateState extends State<MaintenanceGate> {
 
   @override
   Widget build(BuildContext context) {
+    if (!MaintenanceGate.appliesHere()) return widget.child;
     if (!_loaded) return ColoredBox(color: OhtliColors.cloudDancer);
     if (!_cfg.activeAt(_now) || isSuperUser(_user)) return widget.child;
     // Con mantenimiento activo no queda ninguna sesión de otra persona: se cierra sola.
