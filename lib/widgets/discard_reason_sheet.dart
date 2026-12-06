@@ -33,6 +33,8 @@ const Map<String, IconData> _icons = {
   'caro': Icons.payments_outlined,
   'aburrido': Icons.sentiment_neutral_rounded,
   'poco_tiempo': Icons.schedule_rounded,
+  'ya_lo_conozco': Icons.history_rounded,
+  'horario': Icons.event_busy_outlined,
   'solo_viendo': Icons.visibility_outlined,
   'otro': Icons.more_horiz_rounded,
 };
@@ -51,43 +53,46 @@ Future<String?> askDiscardReason(BuildContext context, {DiscardMoment moment = D
     backgroundColor: OhtliColors.cardBg,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(OhtliUi.radiusLarge))),
     builder: (ctx) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('UN TOQUE · OPCIONAL', style: OhtliUi.eyebrow(OhtliColors.accentText)),
-            const SizedBox(height: 6),
-            Text(discardTitles[moment]!, key: const ValueKey('discard_title'), style: OhtliUi.title(size: 21)),
-            const SizedBox(height: 4),
-            Text('Nos ayuda a proponerte mejores rutas.', style: OhtliUi.body(size: 13.5)),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final e in FeedbackService.discardReasons.entries)
-                  OhtliChoiceChip(
-                    key: ValueKey('discard_${e.key}'),
-                    label: e.value,
-                    icon: _icons[e.key],
-                    selected: false,
-                    onTap: () => Navigator.pop(ctx, e.key),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton(
-                key: const ValueKey('discard_skip'),
-                onPressed: () => Navigator.pop(ctx),
-                style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
-                child: const Text('Omitir'),
+      // Con scroll: en un teléfono chico o en horizontal los nueve motivos no caben
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('UN TOQUE · OPCIONAL', style: OhtliUi.eyebrow(OhtliColors.accentText)),
+              const SizedBox(height: 6),
+              Text(discardTitles[moment]!, key: const ValueKey('discard_title'), style: OhtliUi.title(size: 21)),
+              const SizedBox(height: 4),
+              Text('Nos ayuda a proponerte mejores rutas.', style: OhtliUi.body(size: 13.5)),
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final e in FeedbackService.discardReasons.entries)
+                    OhtliChoiceChip(
+                      key: ValueKey('discard_${e.key}'),
+                      label: e.value,
+                      icon: _icons[e.key],
+                      selected: false,
+                      onTap: () => Navigator.pop(ctx, e.key),
+                    ),
+                ],
               ),
-            ),
-          ],
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  key: const ValueKey('discard_skip'),
+                  onPressed: () => Navigator.pop(ctx),
+                  style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
+                  child: const Text('Omitir'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     ),

@@ -129,6 +129,10 @@ class FeedbackService {
     'caro': 'Muy caro',
     'aburrido': 'No me emocionó',
     'poco_tiempo': 'No tengo tanto tiempo',
+    // Novedad para el Recomendador y el Comparador (motor: feat/motivos-descarte 44bc71e)
+    'ya_lo_conozco': 'Ya lo conozco',
+    // No cuadra con su hora o estaba cerrado
+    'horario': 'No me cuadra el horario',
     'solo_viendo': 'Solo estaba viendo',
     'otro': 'Otra razón',
   };

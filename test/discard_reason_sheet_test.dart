@@ -12,9 +12,10 @@ class _Answer {
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
 
-  Future<_Answer> openSheet(WidgetTester tester, {DiscardMoment moment = DiscardMoment.noneConvinces}) async {
+  Future<_Answer> openSheet(WidgetTester tester,
+      {DiscardMoment moment = DiscardMoment.noneConvinces, Size size = const Size(900, 1400)}) async {
     final answer = _Answer();
-    tester.view.physicalSize = const Size(900, 1400);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
@@ -29,6 +30,27 @@ void main() {
     await tester.pumpAndSettle();
     return answer;
   }
+
+  testWidgets('«Ya lo conozco» y «No me cuadra el horario» devuelven su código', (tester) async {
+    var answer = await openSheet(tester);
+    await tester.tap(find.text('Ya lo conozco'));
+    await tester.pumpAndSettle();
+    expect(answer.value, 'ya_lo_conozco');
+    answer = await openSheet(tester);
+    await tester.tap(find.text('No me cuadra el horario'));
+    await tester.pumpAndSettle();
+    expect(answer.value, 'horario');
+  });
+
+  testWidgets('en un teléfono en horizontal la hoja no se desborda y «Omitir» se alcanza', (tester) async {
+    final answer = await openSheet(tester, size: const Size(640, 360));
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.byKey(const ValueKey('discard_skip')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('discard_skip')));
+    await tester.pumpAndSettle();
+    expect(answer.value, isNull);
+  });
 
   testWidgets('la hoja devuelve el código del motivo elegido', (tester) async {
     final answer = await openSheet(tester);
@@ -62,7 +84,11 @@ void main() {
   }
 
   test('solo se ofrecen motivos que el motor acepta (core/feedback.py → DISCARD_REASONS)', () {
-    const motor = {'lejos', 'no_es_lo_que_pedi', 'caro', 'aburrido', 'poco_tiempo', 'solo_viendo', 'otro', 'regenerar', 'descartar'};
+    const motor = {
+      'lejos', 'no_es_lo_que_pedi', 'caro', 'aburrido', 'poco_tiempo', 'solo_viendo', 'otro', //
+      'ya_lo_conozco', 'horario', // feat/motivos-descarte 44bc71e
+      'regenerar', 'descartar',
+    };
     expect(motor.containsAll(FeedbackService.discardReasons.keys), isTrue);
     expect(motor, contains(FeedbackService.actionRegenerate));
     expect(motor, contains(FeedbackService.actionDiscard));
