@@ -1,48 +1,91 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../services/feedback_service.dart';
 import '../theme/colors.dart';
+import 'ohtli_ui.dart';
+
+/// Cuándo se pregunta: cambia el título, no los motivos (el motor acepta los mismos en todos).
+enum DiscardMoment {
+  /// «Ninguna me convence» en el planificador.
+  noneConvinces,
+
+  /// Vuelve a generar con opciones en pantalla.
+  regenerate,
+
+  /// Sale del planificador sin elegir ninguna.
+  leaving,
+
+  /// Descarta las rutas desde Mis viajes > Planes.
+  dashboard,
+}
+
+const Map<DiscardMoment, String> discardTitles = {
+  DiscardMoment.noneConvinces: '¿Por qué no te convenció ninguna?',
+  DiscardMoment.regenerate: '¿Por qué quieres otras rutas?',
+  DiscardMoment.leaving: '¿Te vas sin elegir? ¿Qué faltó?',
+  DiscardMoment.dashboard: '¿Por qué descartas estas rutas?',
+};
+
+/// Ícono de cada motivo (FeedbackService.discardReasons).
+const Map<String, IconData> _icons = {
+  'no_es_lo_que_pedi': Icons.rate_review_outlined,
+  'lejos': Icons.near_me_disabled_outlined,
+  'caro': Icons.payments_outlined,
+  'aburrido': Icons.sentiment_neutral_rounded,
+  'poco_tiempo': Icons.schedule_rounded,
+  'solo_viendo': Icons.visibility_outlined,
+  'otro': Icons.more_horiz_rounded,
+};
 
 /// Pregunta de un toque al descartar las opciones: por qué no convenció ninguna. Devuelve el
-/// código del motivo (FeedbackService.discardReasons) o null si la persona la cerró sin responder.
-/// Es la señal que el Agente Crítico no podía inferir de los demás eventos.
-Future<String?> askDiscardReason(BuildContext context) {
+/// código del motivo (FeedbackService.discardReasons) o null si la persona la omitió o la cerró.
+/// Sin respuesta no se manda motivo: «sin dato» no es «no».
+///
+/// Es la señal que los agentes no pueden inferir de los demás eventos. «No es lo que pedí» es la que
+/// más les sirve al Curador y al Intérprete, por eso va primero.
+Future<String?> askDiscardReason(BuildContext context, {DiscardMoment moment = DiscardMoment.noneConvinces}) {
   return showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
+    isScrollControlled: true,
     backgroundColor: OhtliColors.cardBg,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(OhtliUi.radiusLarge))),
     builder: (ctx) => SafeArea(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('¿Por qué no te convenció ninguna?',
-                style: GoogleFonts.outfit(fontSize: 19, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
+            Text('UN TOQUE · OPCIONAL', style: OhtliUi.eyebrow(OhtliColors.accentText)),
+            const SizedBox(height: 6),
+            Text(discardTitles[moment]!, key: const ValueKey('discard_title'), style: OhtliUi.title(size: 21)),
             const SizedBox(height: 4),
-            Text('Un toque nos ayuda a proponerte mejores rutas. Es opcional.',
-                style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText)),
-            const SizedBox(height: 14),
+            Text('Nos ayuda a proponerte mejores rutas.', style: OhtliUi.body(size: 13.5)),
+            const SizedBox(height: 16),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
                 for (final e in FeedbackService.discardReasons.entries)
-                  ActionChip(
+                  OhtliChoiceChip(
                     key: ValueKey('discard_${e.key}'),
-                    label: Text(e.value, style: GoogleFonts.inter(fontSize: 13.5, color: OhtliColors.onyx)),
-                    backgroundColor: OhtliColors.innerCardBg,
-                    side: BorderSide(color: OhtliColors.cardBorder),
-                    onPressed: () => Navigator.pop(ctx, e.key),
+                    label: e.value,
+                    icon: _icons[e.key],
+                    selected: false,
+                    onTap: () => Navigator.pop(ctx, e.key),
                   ),
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Omitir')),
+              child: TextButton(
+                key: const ValueKey('discard_skip'),
+                onPressed: () => Navigator.pop(ctx),
+                style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
+                child: const Text('Omitir'),
+              ),
             ),
           ],
         ),

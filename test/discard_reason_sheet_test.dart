@@ -3,47 +3,92 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:othli_front/services/feedback_service.dart';
 import 'package:othli_front/widgets/discard_reason_sheet.dart';
+import 'package:othli_front/widgets/ohtli_ui.dart';
+
+class _Answer {
+  String? value = 'sin respuesta';
+}
 
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
 
-  testWidgets('la hoja devuelve el código del motivo elegido', (tester) async {
-    String? got = 'sin respuesta';
+  Future<_Answer> openSheet(WidgetTester tester, {DiscardMoment moment = DiscardMoment.noneConvinces}) async {
+    final answer = _Answer();
     tester.view.physicalSize = const Size(900, 1400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: Builder(
-          builder: (ctx) => TextButton(onPressed: () async => got = await askDiscardReason(ctx), child: const Text('abrir')),
+          builder: (ctx) => TextButton(
+              onPressed: () async => answer.value = await askDiscardReason(ctx, moment: moment), child: const Text('abrir')),
         ),
       ),
     ));
     await tester.tap(find.text('abrir'));
     await tester.pumpAndSettle();
+    return answer;
+  }
+
+  testWidgets('la hoja devuelve el código del motivo elegido', (tester) async {
+    final answer = await openSheet(tester);
     expect(find.text('¿Por qué no te convenció ninguna?'), findsOneWidget);
-    expect(find.byType(ActionChip), findsNWidgets(FeedbackService.discardReasons.length));
+    expect(find.byType(OhtliChoiceChip), findsNWidgets(FeedbackService.discardReasons.length));
     await tester.tap(find.byKey(const ValueKey('discard_lejos')));
     await tester.pumpAndSettle();
-    expect(got, 'lejos');
+    expect(answer.value, 'lejos');
   });
 
-  testWidgets('Omitir devuelve null', (tester) async {
-    String? got = 'sin respuesta';
-    tester.view.physicalSize = const Size(900, 1400);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(
-        body: Builder(
-          builder: (ctx) => TextButton(onPressed: () async => got = await askDiscardReason(ctx), child: const Text('abrir')),
-        ),
-      ),
-    ));
-    await tester.tap(find.text('abrir'));
-    await tester.pumpAndSettle();
+  testWidgets('«No es lo que pedí» va primero', (tester) async {
+    await openSheet(tester);
+    final chips = tester.widgetList<OhtliChoiceChip>(find.byType(OhtliChoiceChip)).toList();
+    expect(chips.first.label, 'No es lo que pedí');
+    expect(FeedbackService.discardReasons.keys.first, 'no_es_lo_que_pedi');
+  });
+
+  testWidgets('Omitir devuelve null (no se manda motivo)', (tester) async {
+    final answer = await openSheet(tester);
     await tester.tap(find.text('Omitir'));
     await tester.pumpAndSettle();
-    expect(got, isNull);
+    expect(answer.value, isNull);
+  });
+
+  for (final m in DiscardMoment.values) {
+    testWidgets('título de ${m.name}; los motivos son los mismos', (tester) async {
+      await openSheet(tester, moment: m);
+      expect(find.text(discardTitles[m]!), findsOneWidget);
+      expect(find.byType(OhtliChoiceChip), findsNWidgets(FeedbackService.discardReasons.length));
+    });
+  }
+
+  test('solo se ofrecen motivos que el motor acepta (core/feedback.py → DISCARD_REASONS)', () {
+    const motor = {'lejos', 'no_es_lo_que_pedi', 'caro', 'aburrido', 'poco_tiempo', 'solo_viendo', 'otro', 'regenerar', 'descartar'};
+    expect(motor.containsAll(FeedbackService.discardReasons.keys), isTrue);
+    expect(motor, contains(FeedbackService.actionRegenerate));
+    expect(motor, contains(FeedbackService.actionDiscard));
+    // Las acciones sin motivo no se ofrecen como motivo.
+    expect(FeedbackService.discardReasons.keys, isNot(contains(FeedbackService.actionRegenerate)));
+    expect(FeedbackService.discardReasons.keys, isNot(contains(FeedbackService.actionDiscard)));
+  });
+
+  test('al salir solo se pregunta si vio opciones y no eligió ni descartó', () {
+    final option = {
+      'route': [
+        {'poi_id': 'osm_1'},
+      ],
+    };
+    expect(FeedbackService.leavingWithoutChoosing(null), isFalse);
+    expect(FeedbackService.leavingWithoutChoosing('job_sin_ver'), isFalse);
+
+    FeedbackService.itineraryShown('job_visto', 0, option);
+    expect(FeedbackService.leavingWithoutChoosing('job_visto'), isTrue);
+
+    FeedbackService.itineraryShown('job_elegido', 0, option);
+    FeedbackService.itineraryChosen('job_elegido', 0, option);
+    expect(FeedbackService.leavingWithoutChoosing('job_elegido'), isFalse);
+
+    FeedbackService.itineraryShown('job_descartado', 0, option);
+    FeedbackService.itineraryDiscarded('job_descartado', reason: 'no_es_lo_que_pedi');
+    expect(FeedbackService.leavingWithoutChoosing('job_descartado'), isFalse);
   });
 }

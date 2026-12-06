@@ -118,8 +118,11 @@ class FeedbackService {
   // Cuándo vio la persona las opciones de cada trabajo: para medir cuánto tardó en decidir.
   static final Map<String, DateTime> _shownAt = {};
   static final Set<String> _discardedJobs = {};
+  static final Set<String> _chosenJobs = {};
 
-  /// Motivos que se ofrecen al descartar las opciones (el motor solo acepta estos códigos).
+  /// Motivos que se ofrecen al descartar las opciones (el motor solo acepta estos códigos,
+  /// core/feedback.py → DISCARD_REASONS; uno fuera de la lista lo descarta el motor). Un valor nuevo
+  /// se agrega aquí solo cuando el motor ya lo acepta.
   static const Map<String, String> discardReasons = {
     'no_es_lo_que_pedi': 'No es lo que pedí',
     'lejos': 'Me queda lejos',
@@ -135,8 +138,20 @@ class FeedbackService {
     return t == null ? null : DateTime.now().difference(t).inMilliseconds / 1000.0;
   }
 
+  /// Acciones sin motivo: la persona volvió a generar u omitió la pregunta. El motor las distingue de
+  /// los motivos (no cuentan como dato).
+  static const String actionRegenerate = 'regenerar';
+  static const String actionDiscard = 'descartar';
+
   /// Ya se registró un descarte de este trabajo (para no preguntar dos veces).
   static bool wasDiscarded(String? jobId) => _discardedJobs.contains(jobId ?? '-');
+
+  /// Ya eligió una de las opciones de este trabajo.
+  static bool wasChosen(String? jobId) => _chosenJobs.contains(jobId ?? '-');
+
+  /// Al salir del planificador: vio opciones de este trabajo y no eligió ni descartó ninguna.
+  static bool leavingWithoutChoosing(String? jobId) =>
+      jobId != null && _shownAt.containsKey(jobId) && !wasChosen(jobId) && !wasDiscarded(jobId);
 
   /// La persona vio una de las opciones generadas (una vez por opción y trabajo).
   static void itineraryShown(String? jobId, int optionIndex, Map<String, dynamic> option) {
@@ -149,6 +164,7 @@ class FeedbackService {
   static void itineraryChosen(String? jobId, int? optionIndex, Map<String, dynamic> option, {String? tripId}) {
     final ids = stopIds(option);
     if (ids.isEmpty) return;
+    _chosenJobs.add(jobId ?? '-');
     track('itinerary_chosen', jobId: jobId, tripId: tripId, optionIndex: optionIndex, poiIds: ids,
         surface: 'itinerary', value: _secondsSinceShown(jobId));
   }
@@ -173,7 +189,9 @@ class FeedbackService {
     track('itinerary_shared', jobId: jobId, tripId: tripId, surface: 'trip', reason: channel);
   }
 
-  /// Volvió a generar o descartó las opciones sin elegir ninguna.
+  /// Volvió a generar o descartó las opciones sin elegir ninguna. `reason` es el motivo que dio la
+  /// persona (discardReasons) o la acción sin motivo (actionRegenerate / actionDiscard); null si no
+  /// hay ninguno de los dos.
   static void itineraryDiscarded(String? jobId, {String? reason}) {
     _discardedJobs.add(jobId ?? '-');
     track('itinerary_discarded', jobId: jobId, reason: reason, value: _secondsSinceShown(jobId));

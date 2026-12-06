@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../../widgets/discard_reason_sheet.dart';
 import '../../widgets/ohtli_ui.dart';
 import '../../widgets/group_trip_sheet.dart' show openGroupTrip;
 import '../../services/group_trip_service.dart';
@@ -1031,8 +1032,15 @@ class _TripsDashboardPageState extends State<TripsDashboardPage> {
                       icon: Icon(Icons.delete_outline_rounded, size: 19, color: OhtliColors.onyx.withValues(alpha: 0.45)),
                       tooltip: 'Descartar rutas',
                       visualDensity: VisualDensity.compact,
-                      onPressed: () {
-                        FeedbackService.itineraryDiscarded(doc.id, reason: 'descartar');
+                      onPressed: () async {
+                        // Un toque, opcional: por qué. Si la omite va la acción sin motivo («descartar»).
+                        final reason = FeedbackService.wasDiscarded(doc.id)
+                            ? null
+                            : await askDiscardReason(context, moment: DiscardMoment.dashboard);
+                        if (!mounted) return;
+                        if (!FeedbackService.wasDiscarded(doc.id)) {
+                          FeedbackService.itineraryDiscarded(doc.id, reason: reason ?? FeedbackService.actionDiscard);
+                        }
                         _discardJobWithUndo(doc, message: 'Rutas descartadas');
                       },
                     ),
@@ -1108,7 +1116,7 @@ class _TripsDashboardPageState extends State<TripsDashboardPage> {
                       label: 'Descartar',
                       onPressed: () async {
                         try {
-                          FeedbackService.itineraryDiscarded(doc.id, reason: 'descartar');
+                          FeedbackService.itineraryDiscarded(doc.id, reason: FeedbackService.actionDiscard);
                           await doc.reference.set({'status': 'dismissed'}, SetOptions(merge: true));
                         } catch (e) {
                           if (!mounted) return;

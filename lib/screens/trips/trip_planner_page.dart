@@ -759,17 +759,43 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     return (start: start, end: end);
   }
 
-  /// «Ninguna me convence»: pregunta el motivo, lo registra y lleva a ajustar preferencias.
+  /// «Ninguna me convence»: pregunta el motivo (opcional), lo registra y lleva a ajustar preferencias.
+  /// Si la persona omite la pregunta, el descarte se registra sin motivo (no se vuelve a preguntar
+  /// al regenerar).
   Future<void> _noneConvinces() async {
-    final reason = await askDiscardReason(context);
-    if (!mounted || reason == null) return;
+    final reason = await askDiscardReason(context, moment: DiscardMoment.noneConvinces);
+    if (!mounted) return;
     FeedbackService.itineraryDiscarded(_activeJobId, reason: reason);
     _setDetailExpanded(false);
     setState(() => _currentStep = PlannerStep.preferences);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Gracias. Ajusta lo que quieras y vuelve a calcular.', style: GoogleFonts.inter())),
+      SnackBar(
+          content: Text(reason == null ? 'Ajusta lo que quieras y vuelve a calcular.' : 'Gracias. Ajusta lo que quieras y vuelve a calcular.',
+              style: GoogleFonts.inter())),
     );
   }
+
+  /// Salir del planificador. Si vio opciones y no eligió ni descartó ninguna, pregunta por qué (un
+  /// toque, opcional). Con motivo se registra el descarte; si lo omite no se manda nada: las rutas
+  /// siguen en Mis viajes > Planes y puede volver a elegir.
+  bool _askedOnLeave = false;
+  Future<void> _leavePlanner() async {
+    if (_shouldAskOnLeave) {
+      _askedOnLeave = true;
+      final reason = await askDiscardReason(context, moment: DiscardMoment.leaving);
+      if (!mounted) return;
+      if (reason != null) FeedbackService.itineraryDiscarded(_activeJobId, reason: reason);
+    }
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  bool get _shouldAskOnLeave =>
+      !_askedOnLeave &&
+      widget.groupTripId == null &&
+      _currentStep == PlannerStep.routeTriadCarousel &&
+      _generatedOptions.isNotEmpty &&
+      !_isSavingTrip &&
+      FeedbackService.leavingWithoutChoosing(_activeJobId);
 
   /// Retroalimentación: qué opción generada vio la persona.
   void _reportOptionShown() {
@@ -1220,10 +1246,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   Future<void> _launchBlackboardJob() async {
     // Volver a generar con opciones en pantalla = no le convenció ninguna: se pregunta por qué
     // (un toque, opcional), salvo que ya lo haya dicho con «Ninguna me convence».
-    if (_generatedOptions.isNotEmpty && !FeedbackService.wasDiscarded(_activeJobId)) {
-      final reason = await askDiscardReason(context);
+    // Si la omite va la acción sin motivo («regenerar»), que el motor no cuenta como dato.
+    if (_generatedOptions.isNotEmpty && !FeedbackService.wasDiscarded(_activeJobId) && !FeedbackService.wasChosen(_activeJobId)) {
+      final reason = await askDiscardReason(context, moment: DiscardMoment.regenerate);
       if (!mounted) return;
-      FeedbackService.itineraryDiscarded(_activeJobId, reason: reason ?? 'regenerar');
+      FeedbackService.itineraryDiscarded(_activeJobId, reason: reason ?? FeedbackService.actionRegenerate);
     }
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) {
@@ -1753,6 +1780,17 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
   @override
   Widget build(BuildContext context) {
+    // Atrás del navegador o del sistema con opciones sin elegir: primero la pregunta de un toque.
+    return PopScope(
+      canPop: !_shouldAskOnLeave,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leavePlanner();
+      },
+      child: _buildPlanner(context),
+    );
+  }
+
+  Widget _buildPlanner(BuildContext context) {
     final screenSize = MediaQuery.of(context).size;
     final isMobile = ohtliIsMobileWidth(screenSize.width);
     final isDark = OhtliSettings.instance.isDarkMode;
@@ -1780,7 +1818,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             } else if (_currentStep == PlannerStep.complete) {
               setState(() => _currentStep = PlannerStep.describe);
             } else {
-              Navigator.of(context).pop();
+              _leavePlanner();
             }
           },
         ),
