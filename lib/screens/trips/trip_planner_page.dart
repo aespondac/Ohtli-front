@@ -1465,8 +1465,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       'location': {'lat': lat, 'lng': lng},
       'price_level': stop['price_level'] ?? 1,
       'price_mxn_avg': (stop['price_mxn'] as num?)?.toDouble() ?? 0.0,
-      'description': stop['description'] ?? stop['semantic_description'] ?? '',
+      'description': stop['description'] ?? '',
       'editorial_summary': stop['editorial_summary'] ?? '',
+      // Descripción con fuente y su cita (el motor la pasa en cada parada desde el 4-dic)
+      'cultural_description': stop['cultural_description'] ?? '',
+      'description_source': stop['description_source'] ?? '',
+      'description_source_url': stop['description_source_url'] ?? '',
+      'description_license': stop['description_license'] ?? '',
       'semantic_description': stop['semantic_description'] ?? '',
       // Solo la foto del lugar: con la de referencia, la ficha la mostraba como propia.
       'photo_url': _ownStopPhoto(stop),
@@ -1498,9 +1503,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     return const {};
   }
 
-  String _stopDetailDescription(Map<String, dynamic> stop) {
+  /// Texto del lugar con su fuente (null si no hay: entonces la parada no lleva descripción).
+  PoiSourcedText? _stopSourcedDescription(Map<String, dynamic> stop) {
     final cached = _poiCache[_stopPoiId(stop)];
-    return (cached ?? _poiFromStop(stop)).cleanNarrative;
+    return (cached ?? _poiFromStop(stop)).sourcedDescription;
   }
 
   void _openStopPoiModal(Map<String, dynamic> stop) async {
@@ -1678,10 +1684,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       final invitees = _companions == 'amigos' ? _invitedFriends : const <FriendOption>[];
       final groupId = invitees.isNotEmpty ? GroupTripService.newId() : null;
       final poi = widget.initialOriginPoi;
-      // Solo la foto propia del lugar de partida (imageUrl cae en una de referencia de otro lugar).
-      final cover = (poi != null && poi.name == _selectedOriginName.trim() && poi.hasOwnPhoto)
-          ? poi.photoUrl
-          : CdmxPhotos.cover(title.hashCode);
+      // Solo la foto propia del lugar de partida; sin ella el viaje queda sin portada (no una
+      // postal de otro lugar de la ciudad).
+      final cover = (poi != null && poi.name == _selectedOriginName.trim() && poi.hasOwnPhoto) ? poi.photoUrl : '';
       // Con id propio: sin él, el editor no tiene dónde guardar ("Sin guardar").
       final trip = Trip(
         id: const Uuid().v4(),
@@ -3034,9 +3039,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           child: ListView(shrinkWrap: true, children: [
             for (final p in results)
               ListTile(
+                // Sin foto propia, un ícono (no la foto de otro lugar de su categoría)
                 leading: CircleAvatar(
-                  backgroundImage: NetworkImage(p.photoUrl ??
-                      CdmxPhotos.sized(CdmxPhotos.forCategory(p.category, p.poiId.hashCode), 40, 2)),
+                  backgroundColor: OhtliColors.stormyTeal.withValues(alpha: 0.15),
+                  backgroundImage: (p.photoUrl ?? '').isNotEmpty ? NetworkImage(p.photoUrl!) : null,
+                  child: (p.photoUrl ?? '').isNotEmpty ? null : const Icon(Icons.place_rounded, size: 20, color: OhtliColors.stormyTeal),
                 ),
                 title: Text(p.name, style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
                 subtitle: Text([if (p.alcaldia != null) p.alcaldia!, if (p.category != null) p.category!].join(' · ')),
@@ -3055,7 +3062,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     if (picked == null || !mounted) return;
     _placeChip(PromptChip(
       kind: 'place', text: picked.name, label: picked.name, icon: Icons.place_rounded,
-      photoUrl: picked.photoUrl ?? CdmxPhotos.sized(CdmxPhotos.forCategory(picked.category, picked.poiId.hashCode), 40, 2),
+      photoUrl: picked.photoUrl,
       poiId: picked.poiId, pinned: true, data: {'poi_id': picked.poiId, 'name': picked.name},
     ), replaceIndex);
   }
@@ -3930,12 +3937,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     });
   }
 
-  /// Foto redonda de un lugar: la suya si el catálogo la tiene; si no, una de su tipo de lugar.
+  /// Foto redonda de un lugar: solo la suya si el catálogo la tiene (sin ella, el ícono del chip).
   String? _chipPhoto(IntentSpan sp) {
     final own = sp.photoUrl;
-    if (own != null && own.isNotEmpty) return own;
-    if (sp.poiId == null) return null;
-    return CdmxPhotos.sized(CdmxPhotos.forCategory(sp.category, sp.poiId.hashCode), 40, 2);
+    return own != null && own.isNotEmpty ? own : null;
   }
 
   PromptChip _chipForSpan(IntentSpan sp, String text, bool warning) {
@@ -6763,8 +6768,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     final List<dynamic> stops = option['route'] ?? [];
 
     // La misma portada que tendrá el viaje al elegirla (saveOptionAsTrip): foto propia de una
-    // parada o postal de la zona. Antes aquí salía una postal por posición y al guardar otra foto.
-    final coverUrl = _upgradeImageUrl(optionCover(option, seed: optionCoverSeed(option)), width: 1400, quality: 85);
+    // parada o ninguna. Antes aquí salía una postal por posición y al guardar otra foto.
+    final coverUrl = _upgradeImageUrl(optionCover(option), width: 1400, quality: 85);
 
     final int hours = timeMins ~/ 60;
     final int minutes = timeMins % 60;
@@ -6772,8 +6777,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     return (title: title, summary: summary, costLabel: costLabel, timeStr: timeStr, coverUrl: coverUrl, stops: stops);
   }
 
-  // Portada sin spinner: fondo oscuro estable + aparición suave (evita destellos al cambiar de vista)
+  // Portada sin spinner: fondo oscuro estable + aparición suave (evita destellos al cambiar de vista).
+  // Sin foto propia de ninguna parada, el fondo liso (ya no una postal de otro lugar).
   Widget _buildCoverImage(String url, {Offset parallax = Offset.zero}) {
+    final plain = Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(colors: [Color(0xFF1F2937), Color(0xFF111827)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+      ),
+      child: const Center(child: Icon(Icons.explore_rounded, size: 48, color: Colors.white24)),
+    );
+    if (url.isEmpty) return plain;
     return Container(
       color: const Color(0xFF1E1E22),
       child: Transform.translate(
@@ -6790,12 +6803,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               if (wasSynchronouslyLoaded) return child;
               return AnimatedOpacity(opacity: frame == null ? 0 : 1, duration: const Duration(milliseconds: 350), curve: Curves.easeOut, child: child);
             },
-            errorBuilder: (context, error, stackTrace) => Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(colors: [Color(0xFF1F2937), Color(0xFF111827)], begin: Alignment.topLeft, end: Alignment.bottomRight),
-              ),
-              child: const Center(child: Icon(Icons.explore_rounded, size: 48, color: Colors.white24)),
-            ),
+            errorBuilder: (context, error, stackTrace) => plain,
           ),
         ),
       ),
@@ -7516,7 +7524,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       // Lo que escribió el Recomendador para esta parada; si no hay, la descripción del lugar.
       final nar = _stopNarration(option, stop);
       final narText = [nar['highlight'] ?? '', nar['story'] ?? ''].where((t) => t.isNotEmpty).join(' — ');
-      final desc = narText.isNotEmpty ? narText : _stopDetailDescription(stop);
+      final about = narText.isNotEmpty ? null : _stopSourcedDescription(stop);
+      final desc = narText.isNotEmpty ? narText : (about?.text ?? '');
       final photoSize = isMobile ? 92.0 : 128.0;
       Widget wrapInfo(Widget c) => isMobile ? c : Expanded(child: c);
 
@@ -7668,14 +7677,23 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                         ],
                       ),
                       const SizedBox(height: 8),
-                      // Descripción idéntica a la del detalle del lugar
-                      Text(
-                        desc,
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(fontSize: 12.5, color: textSecondary, height: 1.5),
-                      ),
-                      const SizedBox(height: 8),
+                      // Descripción idéntica a la del detalle del lugar, con su fuente; sin texto con
+                      // fuente no hay descripción
+                      if (desc.isNotEmpty) ...[
+                        Text(
+                          desc,
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(fontSize: 12.5, color: textSecondary, height: 1.5),
+                        ),
+                        if (about != null && about.sourceName.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(about.attribution,
+                                style: GoogleFonts.inter(fontSize: 11, color: textSecondary.withOpacity(0.8))),
+                          ),
+                        const SizedBox(height: 8),
+                      ],
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

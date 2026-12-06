@@ -501,7 +501,7 @@ class _ActivityCard extends StatelessWidget {
       );
     }
 
-    final cover = CdmxPhotos.tripCover(trip.coverUrl, trip.id.hashCode);
+    final cover = CdmxPhotos.ownTripCover(trip.coverUrl);
     return OhtliSurface(
       padding: EdgeInsets.zero,
       onTap: onOpenTrip,

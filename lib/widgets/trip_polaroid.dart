@@ -21,7 +21,8 @@ class TripPhotos {
   TripPhotos._();
   static final Map<String, Future<TripPhotoInfo>> _cache = {};
 
-  static String _cover(Trip trip) => CdmxPhotos.tripCover(trip.coverUrl, trip.id.hashCode);
+  /// Portada propia del viaje; vacía (fondo liso) si no tiene. Ya no una postal de la CDMX.
+  static String _cover(Trip trip) => CdmxPhotos.ownTripCover(trip.coverUrl);
 
   /// Lo que se puede mostrar al instante (solo la portada), sin esperar al contenido.
   static TripPhotoInfo initial(Trip trip) => TripPhotoInfo([_cover(trip)], 0);
@@ -32,7 +33,9 @@ class TripPhotos {
   }
 
   static Future<TripPhotoInfo> _load(Trip trip) async {
-    final photos = <String>[_cover(trip)];
+    // Sin portada propia, la primera foto propia de una parada hace de portada
+    final cover = _cover(trip);
+    final photos = <String>[if (cover.isNotEmpty) cover];
     var stops = 0;
     try {
       final content = await TripService().getTripContent(trip.userId, trip.id);
@@ -50,7 +53,7 @@ class TripPhotos {
     } catch (_) {
       // Sin permiso o sin conexión: basta con la portada
     }
-    return TripPhotoInfo(photos, stops);
+    return TripPhotoInfo(photos.isEmpty ? [''] : photos, stops);
   }
 }
 

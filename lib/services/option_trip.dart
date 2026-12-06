@@ -12,23 +12,11 @@ String ownStopPhoto(Map stop) {
   return CdmxPhotos.isReference(raw) ? '' : raw;
 }
 
-(double, double)? _coordsOf(Map stop) {
-  double? lat = (stop['lat'] as num?)?.toDouble();
-  double? lng = (stop['lng'] as num?)?.toDouble();
-  final loc = stop['location'];
-  if ((lat == null || lng == null) && loc is Map) {
-    lat = (loc['lat'] as num?)?.toDouble();
-    lng = (loc['lng'] as num?)?.toDouble();
-  }
-  if (lat == null || lng == null || (lat == 0 && lng == 0)) return null;
-  return (lat, lng);
-}
-
 /// Portada de una alternativa y del viaje que se guarda con ella: la primera foto propia de sus
-/// paradas o, si ninguna tiene, una postal de la CDMX de la zona del recorrido. Antes el viaje
-/// guardado tomaba la foto de referencia de la categoría de la primera parada (la Casa Azul para
-/// un recorrido de museos del Centro) y el planificador mostraba otra.
-String optionCover(Map option, {int seed = 0}) {
+/// paradas o ninguna. Hasta el 6-dic-2026, sin fotos propias se ponía una postal de la CDMX de la
+/// zona (Bellas Artes, la Catedral…) aunque el recorrido no pasara por ahí; antes aún, la foto de
+/// referencia de la categoría de la primera parada (la Casa Azul para un recorrido de museos).
+String optionCover(Map option) {
   final given = (option['cover_url'] ?? '').toString().trim();
   if (given.isNotEmpty && !CdmxPhotos.isReference(given)) return given;
   final stops = (option['route'] as List?) ?? const [];
@@ -38,16 +26,8 @@ String optionCover(Map option, {int seed = 0}) {
       if (own.isNotEmpty) return own;
     }
   }
-  final pts = [for (final s in stops) if (s is Map) ?_coordsOf(s)];
-  if (pts.isEmpty) return CdmxPhotos.cover(seed);
-  final lat = pts.fold<double>(0, (a, p) => a + p.$1) / pts.length;
-  final lng = pts.fold<double>(0, (a, p) => a + p.$2) / pts.length;
-  return CdmxPhotos.coverNear(lat, lng, seed);
+  return '';
 }
-
-/// Semilla de la portada de una alternativa: la misma en la tarjeta del planificador y en el
-/// viaje guardado.
-int optionCoverSeed(Map option) => (option['editorial_headline'] ?? option['theme'] ?? '').toString().hashCode;
 
 /// Tramo de salida: del punto de partida a la primera parada, con los minutos y kilómetros que
 /// el motor ya cuenta en sus totales. Antes no se guardaba y el viaje decía 3.2 km donde la

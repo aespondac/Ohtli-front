@@ -41,12 +41,13 @@ List<TripSection> manualPlanSections({
       start = PlaceSection(
         id: newId('start'),
         title: poi.name,
-        description: poi.cleanNarrative,
+        description: poi.sourcedDescription?.forTrip ?? '',
         rating: 0,
-        // Solo la foto propia: imageUrl cae en una de referencia de otro lugar.
+        // Solo la foto propia del lugar (sin ella, ninguna).
         mainPhotoUrl: poi.photoUrl,
         secondaryPhotoUrls: const [],
-        cost: poi.priceMxnAvg ?? (poi.priceLevel * 60.0),
+        // Solo un precio con dato (antes nivel × $60 si no había monto)
+        cost: poi.knownPriceMxn ?? 0.0,
         currency: 'MXN',
         lat: poi.location.isValid ? poi.location.lat : origin['lat'],
         lng: poi.location.isValid ? poi.location.lng : origin['lng'],

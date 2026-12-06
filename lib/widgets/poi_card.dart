@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../theme/colors.dart';
 import '../theme/cdmx_photos.dart';
 import '../models/poi_model.dart';
+import '../utils/opening_hours.dart';
 import 'poi_detail_dialog.dart';
 import 'poi_status_badge.dart';
 
@@ -56,7 +57,18 @@ class _PoiCardState extends State<PoiCard> {
   String get _subtitleText => _hasArea
       ? widget.poi.coloniaAlcaldiaDisplay
       // Sin horario real no se muestra el típico de la categoría como si fuera el del lugar
-      : (widget.poi.hasOpeningHours ? widget.poi.openingHoursDisplay : 'Horario por confirmar');
+      : _hoursText;
+
+  /// En la tarjeta cabe un renglón: el horario de hoy, no el de toda la semana.
+  String get _hoursText {
+    final poi = widget.poi;
+    if (!poi.hasOpeningHours) return 'Sin horario registrado';
+    final week = parseWeekHours(poi.openingHours);
+    if (week == null) return poi.openingHoursDisplay;
+    if (week.alwaysOpen) return 'Abierto las 24 horas';
+    final today = week.dayLabel(WeekHours.todayIndex);
+    return today == 'Cerrado' ? 'Hoy cerrado' : 'Hoy $today';
+  }
   IconData _subtitleIcon({bool outlined = false}) => _hasArea
       ? (outlined ? Icons.location_on_outlined : Icons.location_on_rounded)
       : Icons.schedule_rounded;
@@ -125,7 +137,8 @@ class _PoiCardState extends State<PoiCard> {
     return closedTone(poi.isClosedPermanently, Stack(
       fit: StackFit.expand,
       children: [
-        // Fondo de respaldo con el color de la categoría
+        // Color e ícono de la categoría: lo que se ve si el lugar no tiene foto propia (desde el
+        // 6-dic-2026 ya no se pone la foto de otro lugar de su categoría)
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -136,6 +149,7 @@ class _PoiCardState extends State<PoiCard> {
           ),
           child: Center(child: Icon(poi.categoryIcon, size: 42, color: Colors.white.withValues(alpha: 0.55))),
         ),
+        if (poi.hasOwnPhoto)
         AnimatedScale(
           scale: _isHovered ? zoom : 1.0,
           duration: const Duration(milliseconds: 700),
@@ -143,7 +157,7 @@ class _PoiCardState extends State<PoiCard> {
           child: LayoutBuilder(builder: (context, c) => Image.network(
             // El ancho real de la tarjeta (antes, sin ancho fijo se pedía como si midiera 640)
             CdmxPhotos.sized(
-              poi.imageUrl,
+              poi.photoUrl,
               widget.width ?? (c.maxWidth.isFinite ? c.maxWidth : 330),
               MediaQuery.devicePixelRatioOf(context),
             ),
@@ -161,25 +175,6 @@ class _PoiCardState extends State<PoiCard> {
             errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
           )),
         ),
-        // Abajo a la izquierda: a la derecha va el botón de crear ruta
-        if (!poi.hasOwnPhoto)
-          Positioned(
-            left: 10,
-            bottom: 10,
-            child: IgnorePointer(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  'Foto de referencia',
-                  style: GoogleFonts.inter(fontSize: 9.5, fontWeight: FontWeight.w600, color: Colors.white),
-                ),
-              ),
-            ),
-          ),
       ],
     ));
   }
@@ -291,7 +286,6 @@ class _PoiCardState extends State<PoiCard> {
   Widget _buildImmersive() {
     final poi = widget.poi;
     final h = widget.height ?? 520.0;
-    final tags = poi.vibeTags.take(3).map((t) => t.startsWith('#') ? t.substring(1) : t).toList();
 
     return _hoverWrapper(
       child: AnimatedContainer(
@@ -380,29 +374,17 @@ class _PoiCardState extends State<PoiCard> {
                             style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w500, color: Colors.white.withValues(alpha: 0.88)),
                           ),
                         ),
-                        _dot(),
-                        Text(
-                          poi.priceShort,
-                          style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700, color: Colors.white),
-                        ),
+                        // Precio solo con dato (sin estimados por categoría ni del LLM)
+                        if (poi.priceShort.isNotEmpty) ...[
+                          _dot(),
+                          Text(
+                            poi.priceShort,
+                            style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700, color: Colors.white),
+                          ),
+                        ],
                       ],
                     ),
-                    if (tags.isNotEmpty) ...[
-                      const SizedBox(height: 14),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: tags
-                            .map((t) => _glass(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                  child: Text(
-                                    t,
-                                    style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: Colors.white),
-                                  ),
-                                ))
-                            .toList(),
-                      ),
-                    ],
+                    // Sin vibe_tags: salen de la categoría, no de una fuente (uso interno)
                     const SizedBox(height: 18),
                     Row(
                       children: [
@@ -472,7 +454,6 @@ class _PoiCardState extends State<PoiCard> {
   Widget _buildStandard() {
     final poi = widget.poi;
     final h = widget.height ?? 380.0;
-    final tags = poi.vibeTags.take(2).map((t) => t.startsWith('#') ? t.substring(1) : t).toList();
 
     return _hoverWrapper(
       lift: 4,
@@ -607,11 +588,13 @@ class _PoiCardState extends State<PoiCard> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        poi.priceShort,
-                        style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: OhtliColors.stormyTeal),
-                      ),
+                      if (poi.priceShort.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          poi.priceShort,
+                          style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: OhtliColors.stormyTeal),
+                        ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 5),
@@ -628,31 +611,6 @@ class _PoiCardState extends State<PoiCard> {
                         ),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 10),
-                  SizedBox(
-                    height: 24,
-                    child: Row(
-                      children: tags
-                          .map((t) => Flexible(
-                                child: Container(
-                                  margin: const EdgeInsets.only(right: 6),
-                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: OhtliColors.cardBg,
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(color: OhtliColors.cardBorder),
-                                  ),
-                                  child: Text(
-                                    t,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: OhtliColors.onyx.withValues(alpha: 0.72)),
-                                  ),
-                                ),
-                              ))
-                          .toList(),
-                    ),
                   ),
                 ],
               ),
@@ -711,7 +669,7 @@ class _PoiCardState extends State<PoiCard> {
                       const SizedBox(width: 4),
                       Flexible(
                         child: Text(
-                          '${poi.categoryDisplay} · ${poi.priceShort}',
+                          poi.priceShort.isEmpty ? poi.categoryDisplay : '${poi.categoryDisplay} · ${poi.priceShort}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: OhtliColors.subtleText),

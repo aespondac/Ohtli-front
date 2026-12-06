@@ -48,14 +48,15 @@ void main() {
       expect(poi.priceSource, 'google_rango');
       expect(poi.priceIsEstimate, isFalse);
       expect(poi.priceRangeLabel, '\$200–600 por persona');
-      expect(poi.priceRangeEstimate, '\$200–600 por persona');
+      expect(poi.priceLabel, '\$200–600 por persona');
+      expect(poi.priceSourceName, 'Google');
       expect(poi.priceShort, '\$200–600');
     });
 
     test('google_rango nunca se marca como estimado aunque llegue la bandera', () {
       final poi = Poi.fromMap({..._elBajio(), 'price_is_estimate': true});
       expect(poi.priceIsEstimate, isFalse);
-      expect(poi.priceRangeEstimate.contains('estimado'), isFalse);
+      expect(poi.priceLabel, '\$200–600 por persona');
     });
 
     test('sin máximo se lee "desde" con separador de miles', () {
@@ -78,9 +79,53 @@ void main() {
         expect(poi.priceRangeMxn, isNull, reason: '$raw');
       }
       final poi = Poi.fromMap(_fondaCastillo());
+      // Nivel de Foursquare: es un dato del lugar, pero sin monto en MXN (sería el típico del nivel)
       expect(poi.priceShort, '\$');
       expect(poi.priceIsEstimate, isTrue);
-      expect(poi.priceRangeEstimate, contains('estimado'));
+      expect(poi.priceLabel, '\$ (Económico)');
+      expect(poi.priceSourceName, 'Foursquare');
+    });
+  });
+
+  group('Poi: precio solo con dato (4-dic-2026)', () {
+    Map<String, dynamic> place(String source, {double? mxn, int level = 2, String category = 'bar'}) => {
+          'poi_id': 'p', 'name': 'Lugar', 'category': category, 'location': {'lat': 19.43, 'lng': -99.14},
+          'price_level': level, 'price_source': source, if (mxn != null) 'price_mxn_avg': mxn,
+        };
+
+    test('estimado por categoría, por el LLM o sin fuente: sin cifra', () {
+      for (final source in ['estimado_categoria', 'estimado_llm', '']) {
+        final poi = Poi.fromMap(place(source, mxn: 220));
+        expect(poi.hasKnownPrice, isFalse, reason: source);
+        expect(poi.priceLabel, isNull, reason: source);
+        expect(poi.priceShort, isEmpty, reason: source);
+      }
+      // Tampoco «Gratis» por ser parque si solo es la regla de la categoría
+      expect(Poi.fromMap(place('estimado_categoria', mxn: 0, level: 0, category: 'park')).priceShort, isEmpty);
+    });
+
+    test('datos de OpenStreetMap', () {
+      expect(Poi.fromMap(place('osm_fee', mxn: 0, level: 0)).priceLabel, 'Entrada libre');
+      expect(Poi.fromMap(place('osm_fee', mxn: 0, level: 0)).priceSourceName, 'OpenStreetMap');
+      expect(Poi.fromMap(place('osm_fee', mxn: 0, level: 0)).priceShort, 'Gratis');
+      expect(Poi.fromMap(place('osm_charge', mxn: 150)).priceLabel, '\$150 MXN');
+      expect(Poi.fromMap(place('osm_charge', mxn: 150)).priceShort, '\$150');
+    });
+
+    test('«gratis por categoría» tampoco es dato (6-dic-2026)', () {
+      final park = Poi.fromMap(place('gratuito_categoria', mxn: 0, level: 0, category: 'park'));
+      expect(park.hasKnownPrice, isFalse);
+      expect(park.priceLabel, isNull);
+      expect(park.priceShort, isEmpty);
+    });
+
+    test('el nivel ya no se ajusta por el nombre del lugar', () {
+      final tacos = Poi.fromMap({...place('estimado_categoria'), 'name': 'Tacos El Güero', 'price_level': 1});
+      expect(tacos.priceLevel, 1);
+      final rooftop = Poi.fromMap({...place('usuarios'), 'name': 'Rooftop Bar', 'price_level': 1});
+      expect(rooftop.priceLevel, 1);
+      expect(rooftop.priceLabel, '\$ (Económico)');
+      expect(rooftop.priceSourceName, 'la comunidad');
     });
   });
 

@@ -15,6 +15,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import '../theme/colors.dart';
 import '../models/poi_model.dart';
 import '../utils/friendly_errors.dart';
+import '../utils/opening_hours.dart';
 import '../services/saved_places.dart';
 import '../services/feedback_service.dart';
 import 'osrm_map_widget.dart';
@@ -42,6 +43,11 @@ class PoiDetailDialog extends StatefulWidget {
   final ValueChanged<bool>? onPick;
   final bool picked;
 
+  /// Modo revisión (panel de administración): el lugar tal como lo verá la gente, sin guardar, rutas,
+  /// compartir ni reportes, y sin eventos de uso (todavía no está en el catálogo). El panel ocupa la
+  /// columna lateral en escritorio y va antes de la ficha en el celular.
+  final Widget? reviewPanel;
+
   const PoiDetailDialog({
     super.key,
     required this.poi,
@@ -52,6 +58,7 @@ class PoiDetailDialog extends StatefulWidget {
     this.surface = 'other',
     this.onPick,
     this.picked = false,
+    this.reviewPanel,
   });
 
   static void show(
@@ -112,6 +119,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
   late bool _isSaved;
   late bool _picked = widget.picked;
   bool get _pickMode => widget.onPick != null;
+  bool get _reviewMode => widget.reviewPanel != null;
 
   void _togglePick() {
     setState(() => _picked = !_picked);
@@ -164,7 +172,11 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
     _checkSavedStatus();
     // En modo elegir no se muestran viajes ni lugares cercanos: no hace falta buscarlos
     if (!_pickMode) {
-      _findMatchingPublicTrips();
+      if (_reviewMode) {
+        _isLoadingTrips = false;
+      } else {
+        _findMatchingPublicTrips();
+      }
       _findNearby();
     }
   }
@@ -301,7 +313,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
 
   @override
   void dispose() {
-    FeedbackService.dwell(widget.poi.poiId, _dwell.elapsed, surface: widget.surface);
+    if (!_reviewMode) FeedbackService.dwell(widget.poi.poiId, _dwell.elapsed, surface: widget.surface);
     _gallery.dispose();
     super.dispose();
   }
@@ -399,7 +411,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
   Future<void> _share() async {
     final poi = widget.poi;
     FeedbackService.shared(poi.poiId, surface: widget.surface);
-    final address = poi.address.trim().isNotEmpty ? poi.address.trim() : poi.coloniaAlcaldiaDisplay;
+    final address = poi.coloniaAlcaldiaDisplay;
     final maps = 'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent('${poi.name} (${poi.location.lat},${poi.location.lng})')}';
     await Clipboard.setData(ClipboardData(text: '${poi.name}\n$address\n$maps'));
     if (!mounted) return;
@@ -446,7 +458,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
         side: BorderSide(color: OhtliColors.cardBorder),
       ),
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: 1120, maxHeight: math.min(screenSize.height * 0.9, 860)),
+        constraints: BoxConstraints(maxWidth: _reviewMode ? 1240 : 1120, maxHeight: math.min(screenSize.height * 0.9, 860)),
         child: Stack(
           children: [
             Row(
@@ -472,7 +484,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
                     ],
                   ),
                 ),
-                SizedBox(width: asideWidth, child: _buildAside()),
+                SizedBox(width: _reviewMode ? 420 : asideWidth, child: _reviewMode ? widget.reviewPanel! : _buildAside()),
               ],
             ),
             Positioned(
@@ -536,6 +548,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
                   );
                 },
               ),
+              if (_reviewMode) SliverToBoxAdapter(child: widget.reviewPanel!),
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
                 sliver: SliverList(delegate: SliverChildListDelegate(_buildBody(isMobile: true))),
@@ -543,7 +556,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
             ],
           ),
         ),
-        _buildMobileActionBar(),
+        if (!_reviewMode) _buildMobileActionBar(),
       ],
     );
   }
@@ -756,7 +769,9 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
     final poi = widget.poi;
     final bool isLabsUrl = kIsWeb && web.window.location.hostname.contains('labs');
     final highlights = _highlightPills(poi);
-    final vibes = poi.vibeTags.map((v) => v.startsWith('#') ? v.substring(1) : v).where((v) => v.trim().isNotEmpty).toList();
+    // Solo texto con fuente (Wikipedia, SIC, Datos Abiertos CDMX, OSM o el resumen editorial). Sin
+    // él no hay sección: antes salía la receta del LLM o «Un rincón fascinante…».
+    final about = poi.sourcedDescription;
     final reviews = poi.reviewsSnippets.where((r) => r.trim().length > 12).take(6).toList();
     return [
       if (poi.isClosedTemporarily || poi.isClosedPermanently) ...[
@@ -764,22 +779,20 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
         const SizedBox(height: 14),
       ],
       _buildQuickFacts(poi, isMobile),
-      const SizedBox(height: 30),
-      _buildTitle('SOBRE ESTE LUGAR', 'La historia en corto', Icons.auto_stories_rounded, OhtliColors.stormyTeal),
-      const SizedBox(height: 12),
-      _buildNarrative(poi),
+      if (about != null) ...[
+        const SizedBox(height: 30),
+        _buildTitle('SOBRE ESTE LUGAR', 'La historia en corto', Icons.auto_stories_rounded, OhtliColors.stormyTeal),
+        const SizedBox(height: 12),
+        _buildNarrative(about),
+      ],
       if (highlights.isNotEmpty) ...[
         const SizedBox(height: 30),
         _buildTitle('ANTES DE IR', 'Lo que debes saber', Icons.tips_and_updates_rounded, OhtliColors.accent),
         const SizedBox(height: 12),
         Wrap(spacing: 8, runSpacing: 8, children: highlights),
       ],
-      if (vibes.isNotEmpty) ...[
-        const SizedBox(height: 30),
-        _buildTitle('AMBIENTE', 'Cómo se siente', Icons.mood_rounded, OhtliColors.accent),
-        const SizedBox(height: 12),
-        Wrap(spacing: 8, runSpacing: 8, children: vibes.map(_buildVibeChip).toList()),
-      ],
+      // Sin «Ambiente»: las vibe_tags salen de la categoría (todo bar: nocturno, social, convivencia,
+      // bohemio), no de una fuente. Se quedan para uso interno (búsqueda, Comparador).
       if (reviews.isNotEmpty) ...[
         const SizedBox(height: 30),
         _buildTitle('RESEÑAS', 'Lo que dicen quienes han ido', Icons.format_quote_rounded, OhtliColors.accent),
@@ -794,7 +807,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
           ),
         ),
       ],
-      if (isMobile && poi.location.isValid) ...[
+      if ((isMobile || _reviewMode) && poi.location.isValid) ...[
         const SizedBox(height: 30),
         _buildTitle('UBICACIÓN', 'Cómo llegar', Icons.place_rounded, OhtliColors.stormyTeal),
         const SizedBox(height: 12),
@@ -818,15 +831,15 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
           ),
         ),
       ],
-      if (FirebaseAuth.instance.currentUser != null) ...[
+      if (FirebaseAuth.instance.currentUser != null && !_reviewMode) ...[
         const SizedBox(height: 30),
         _buildFeedbackRow(),
       ],
-      if (!_pickMode) ...[
+      if (!_pickMode && !_reviewMode) ...[
         const SizedBox(height: 30),
         _buildTripsSection(),
       ],
-      if (FirebaseAuth.instance.currentUser != null && poi.poiId.isNotEmpty) ...[
+      if (FirebaseAuth.instance.currentUser != null && poi.poiId.isNotEmpty && !_reviewMode) ...[
         const SizedBox(height: 22),
         // Algo falta o está mal: lo revisa el administrador antes de cambiarlo
         Align(
@@ -888,34 +901,98 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
   }
 
   // Datos clave en tarjetas
+  bool _hoursExpanded = false;
+
   Widget _buildQuickFacts(Poi poi, bool isMobile) {
-    final hasRealHours = poi.hasOpeningHours;
     final cuisine = _cuisineDisplay;
+    final closed = poi.isClosedTemporarily || poi.isClosedPermanently;
+    final week = closed ? null : parseWeekHours(poi.openingHours);
+    final hoursText = closed ? '' : formatOpeningHours(poi.openingHours);
+    // La tabla por día solo hace falta cuando el horario cambia entre días; el texto que no se
+    // pudo interpretar se despliega completo si no cabe en la tarjeta.
+    final canExpand = week != null ? !week.sameEveryDay : hoursText.length > 44;
+
+    final _QuickFact hours;
+    if (closed) {
+      hours = _QuickFact(Icons.schedule_rounded, 'Horario', poi.isClosedPermanently ? 'Cerró definitivamente' : 'Cerrado por ahora', OhtliColors.accent);
+    } else if (week != null) {
+      final status = week.statusNow;
+      final today = week.sameEveryDay
+          ? (week.alwaysOpen ? 'Todos los días' : 'Todos los días · ${week.dayLabel(0)}')
+          : 'Hoy · ${week.dayLabel(WeekHours.todayIndex)}';
+      hours = _QuickFact(
+        Icons.schedule_rounded,
+        'Horario',
+        status.detail.isEmpty ? status.label : '${status.label} · ${status.detail[0].toLowerCase()}${status.detail.substring(1)}',
+        OhtliColors.accent,
+        valueColor: status.open ? _openColor : OhtliColors.warningText,
+        note: today,
+      );
+    } else if (hoursText.isNotEmpty) {
+      hours = _QuickFact(Icons.schedule_rounded, 'Horario', hoursText, OhtliColors.accent);
+    } else {
+      // Sin horario registrado la tarjeta lo dice, igual que el precio («Sin dato»): nunca el típico
+      // de la categoría, y sin dato no es «cerrado».
+      hours = _QuickFact(Icons.schedule_rounded, 'Horario', 'Sin dato', OhtliColors.accent, muted: true);
+    }
+
     final facts = [
-      _QuickFact(Icons.payments_rounded, poi.priceIsEstimate ? 'Precio estimado' : 'Precio', poi.priceRangeEstimate.replaceAll(', estimado', ''), OhtliColors.stormyTeal),
-      _QuickFact(Icons.schedule_rounded, hasRealHours ? 'Horario' : 'Horario aprox.', poi.openingHoursDisplay, OhtliColors.accent),
+      // Precio solo con dato; los estimados (categoría, LLM) no llevan cifra. La fuente (Google,
+      // Foursquare, OSM, la comunidad) es de uso interno: no se muestra (decisión del usuario, 6-dic).
+      _QuickFact(Icons.payments_rounded, 'Precio', poi.priceLabel ?? 'Sin dato', OhtliColors.stormyTeal,
+          muted: poi.priceLabel == null),
+      hours,
       if (cuisine.isNotEmpty) _QuickFact(Icons.restaurant_menu_rounded, 'Cocina', cuisine, OhtliColors.accent),
     ];
     return LayoutBuilder(builder: (context, c) {
       // En teléfono, una columna: en dos, el precio y el horario se cortaban ('Costoso (~ $350 - $6…')
       final cols = c.maxWidth >= 640 ? facts.length : (c.maxWidth >= 440 ? 2 : 1);
-      final w = (c.maxWidth - (cols - 1) * 10) / cols;
-      return Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: facts.map((f) => SizedBox(width: w, child: _buildFactTile(f))).toList(),
+      Widget tile(_QuickFact f) => identical(f, hours) && canExpand
+          ? _buildFactTile(f, expanded: _hoursExpanded, onTap: () => setState(() => _hoursExpanded = !_hoursExpanded))
+          : _buildFactTile(f);
+      // Filas de la misma altura: con Wrap, la tarjeta de dos renglones quedaba más alta que sus vecinas
+      final rows = <Widget>[];
+      for (var i = 0; i < facts.length; i += cols) {
+        final chunk = facts.sublist(i, math.min(i + cols, facts.length));
+        if (rows.isNotEmpty) rows.add(const SizedBox(height: 10));
+        rows.add(IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var j = 0; j < cols; j++) ...[
+                if (j > 0) const SizedBox(width: 10),
+                Expanded(child: j < chunk.length ? tile(chunk[j]) : const SizedBox.shrink()),
+              ],
+            ],
+          ),
+        ));
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ...rows,
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: canExpand && _hoursExpanded
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: week != null ? _buildWeekTable(week) : _buildHoursText(hoursText),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+        ],
       );
     });
   }
 
-  Widget _buildFactTile(_QuickFact f) {
-    return Container(
+  Color get _openColor => OhtliSettings.instance.isDarkMode ? const Color(0xFF7BC67E) : const Color(0xFF2E7D32);
+
+  Widget _buildFactTile(_QuickFact f, {bool expanded = false, VoidCallback? onTap}) {
+    final radius = BorderRadius.circular(18);
+    final content = Padding(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: f.color.withValues(alpha: 0.07),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: f.color.withValues(alpha: 0.18)),
-      ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -936,18 +1013,116 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
                 Text(f.value,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700, color: OhtliColors.onyx, height: 1.3)),
+                    style: GoogleFonts.inter(
+                        fontSize: 13.5,
+                        fontWeight: f.muted ? FontWeight.w600 : FontWeight.w700,
+                        color: f.valueColor ?? (f.muted ? OhtliColors.subtleText : OhtliColors.onyx),
+                        height: 1.3)),
+                if (f.note != null) ...[
+                  const SizedBox(height: 2),
+                  Text(f.note!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w500, color: OhtliColors.subtleText, height: 1.3)),
+                ],
               ],
             ),
           ),
+          if (onTap != null) ...[
+            const SizedBox(width: 6),
+            AnimatedRotation(
+              turns: expanded ? 0.5 : 0,
+              duration: const Duration(milliseconds: 200),
+              child: Icon(Icons.expand_more_rounded, size: 20, color: OhtliColors.subtleText),
+            ),
+          ],
+        ],
+      ),
+    );
+    final decoration = BoxDecoration(
+      color: f.color.withValues(alpha: 0.07),
+      borderRadius: radius,
+      border: Border.all(color: f.color.withValues(alpha: 0.18)),
+    );
+    if (onTap == null) return Container(decoration: decoration, child: content);
+    return Semantics(
+      button: true,
+      expanded: expanded,
+      label: expanded ? 'Ocultar el horario de la semana' : 'Ver el horario de la semana',
+      child: Ink(
+        decoration: decoration,
+        child: InkWell(borderRadius: radius, onTap: onTap, child: content),
+      ),
+    );
+  }
+
+  /// Horario de la semana, un día por renglón, con el de hoy resaltado.
+  Widget _buildWeekTable(WeekHours week) {
+    final today = WeekHours.todayIndex;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+      decoration: BoxDecoration(
+        color: OhtliColors.innerCardBg,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: OhtliColors.cardBorder),
+      ),
+      child: Column(
+        children: [
+          for (var d = 0; d < 7; d++)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: d == today ? OhtliColors.accent.withValues(alpha: 0.10) : null,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 124,
+                    child: Text(d == today ? '${WeekHours.dayNames[d]} · hoy' : WeekHours.dayNames[d],
+                        maxLines: 1,
+                        softWrap: false,
+                        style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: d == today ? FontWeight.w800 : FontWeight.w500,
+                            color: d == today ? OhtliColors.onyx : OhtliColors.subtleText)),
+                  ),
+                  Expanded(
+                    child: Text(week.dayLabel(d),
+                        textAlign: TextAlign.right,
+                        style: GoogleFonts.inter(
+                            fontSize: 13,
+                            fontWeight: d == today ? FontWeight.w800 : FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            color: week.days[d].isEmpty ? OhtliColors.subtleText : OhtliColors.onyx)),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
     );
   }
 
-  // Descripción con "Leer más" cuando es larga
-  Widget _buildNarrative(Poi poi) {
-    final text = poi.cleanNarrative;
+  /// Horario que no se pudo ordenar por día: el texto completo, un tramo por renglón.
+  Widget _buildHoursText(String text) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: OhtliColors.innerCardBg,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: OhtliColors.cardBorder),
+      ),
+      child: Text(text.split(' · ').join('\n'),
+          style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.onyx, height: 1.6)),
+    );
+  }
+
+  // Descripción con su fuente y "Leer más" cuando es larga
+  Widget _buildNarrative(PoiSourcedText about) {
+    final text = about.text;
     final isLong = text.length > 360;
     final style = GoogleFonts.inter(fontSize: 15, height: 1.65, color: OhtliColors.onyx.withValues(alpha: 0.86));
     return Column(
@@ -971,6 +1146,28 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
             label: Text(_isNarrativeExpanded ? 'Leer menos' : 'Leer más', style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700)),
             style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 6), foregroundColor: OhtliColors.stormyTeal),
           ),
+        const SizedBox(height: 6),
+        _buildSourceLine(about),
+      ],
+    );
+  }
+
+  // Cita de la descripción: fuente, licencia y enlace (CC BY-SA y ODbL piden atribución)
+  Widget _buildSourceLine(PoiSourcedText about) {
+    final style = GoogleFonts.inter(fontSize: 12, color: OhtliColors.subtleText, height: 1.4);
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      runSpacing: 2,
+      children: [
+        Icon(Icons.menu_book_rounded, size: 14, color: OhtliColors.subtleText),
+        Text(about.attribution, style: style),
+        if (about.url.isNotEmpty && kIsWeb)
+          InkWell(
+            onTap: () => web.window.open(about.url, '_blank'),
+            child: Text('Ver la fuente',
+                style: style.copyWith(color: OhtliColors.stormyTeal, fontWeight: FontWeight.w700, decoration: TextDecoration.underline)),
+          ),
       ],
     );
   }
@@ -984,18 +1181,6 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
         if (poi.musicaEnVivo) _buildFriendlyPill(Icons.music_note_rounded, 'Música en vivo', OhtliColors.accent),
         if (poi.consumoAlcohol) _buildFriendlyPill(Icons.local_bar_rounded, 'Bebidas y coctelería', const Color(0xFFD81B60)),
       ];
-
-  Widget _buildVibeChip(String label) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
-      decoration: BoxDecoration(
-        color: OhtliColors.innerCardBg,
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: OhtliColors.cardBorder),
-      ),
-      child: Text('#$label', style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.onyx.withValues(alpha: 0.8))),
-    );
-  }
 
   Widget _buildReviewCard(String text) {
     return Container(
@@ -1040,12 +1225,19 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    Image.network(p.imageUrl,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Container(
-                              color: p.categoryColor.withValues(alpha: 0.2),
-                              child: Icon(p.categoryIcon, color: p.categoryColor),
-                            )),
+                    // Sin foto propia, el color de su categoría (no la foto de otro lugar)
+                    if (p.hasOwnPhoto)
+                      Image.network(p.photoUrl,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
+                                color: p.categoryColor.withValues(alpha: 0.2),
+                                child: Icon(p.categoryIcon, color: p.categoryColor),
+                              ))
+                    else
+                      Container(
+                        color: p.categoryColor.withValues(alpha: 0.2),
+                        child: Icon(p.categoryIcon, color: p.categoryColor),
+                      ),
                     Positioned(
                       left: 8,
                       top: 8,
@@ -1172,7 +1364,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
 
   Widget _buildAddressCard() {
     final poi = widget.poi;
-    final address = poi.address.trim().isNotEmpty ? poi.address.trim() : poi.coloniaAlcaldiaDisplay;
+    final address = poi.coloniaAlcaldiaDisplay;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -1193,7 +1385,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('DIRECCIÓN', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.9, color: OhtliColors.subtleText)),
+                Text(poi.address.trim().isEmpty ? 'ZONA' : 'DIRECCIÓN', style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w800, letterSpacing: 0.9, color: OhtliColors.subtleText)),
                 const SizedBox(height: 2),
                 Text(address,
                     maxLines: 3,
@@ -1529,5 +1721,10 @@ class _QuickFact {
   final String label;
   final String value;
   final Color color;
-  const _QuickFact(this.icon, this.label, this.value, this.color);
+
+  /// Color del valor (abierto / cerrado) y segundo renglón opcional.
+  final Color? valueColor;
+  final String? note;
+  final bool muted;
+  const _QuickFact(this.icon, this.label, this.value, this.color, {this.valueColor, this.note, this.muted = false});
 }

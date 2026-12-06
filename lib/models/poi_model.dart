@@ -1,7 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
-import '../theme/cdmx_photos.dart';
 import '../utils/opening_hours.dart';
 
 class PoiLocation {
@@ -59,6 +58,84 @@ class PoiPriceRange {
   }
 }
 
+/// Texto del lugar que sale de una fuente que se puede citar. Es lo único que la app muestra como
+/// descripción del lugar: nunca la receta OEP que redactó el LLM (`semantic_description` y, casi
+/// siempre, `description`) ni frases de relleno. Sin fuente, no hay descripción.
+class PoiSourcedText {
+  final String text;
+
+  /// Clave del motor (`wikipedia_es`, `sic`, `datos_abiertos_cdmx`, `osm`). Vacía para el resumen
+  /// editorial (Google, Foursquare o la comunidad), cuyo origen el motor todavía no guarda.
+  final String source;
+  final String url;
+  final String license;
+
+  const PoiSourcedText({required this.text, this.source = '', this.url = '', this.license = ''});
+
+  static final RegExp _recipe = RegExp(r'\[EJE\s*\d|Reseña Inmersiva', caseSensitive: false);
+
+  /// La receta OEP («[EJE 1 - VOCACIÓN…]: …») no es texto con fuente aunque llegue en otro campo.
+  static bool looksLikeRecipe(String text) => _recipe.hasMatch(text);
+
+  /// Primero la descripción con fuente citada (`cultural_description`) y luego el resumen editorial;
+  /// null si no hay ninguna.
+  static PoiSourcedText? fromMap(Map<String, dynamic> data) {
+    final cultural = (data['cultural_description'] ?? '').toString().trim();
+    final source = (data['description_source'] ?? '').toString().trim();
+    if (cultural.isNotEmpty && source.isNotEmpty && !looksLikeRecipe(cultural)) {
+      return PoiSourcedText(
+        text: cultural,
+        source: source,
+        url: (data['description_source_url'] ?? '').toString().trim(),
+        license: (data['description_license'] ?? '').toString().trim(),
+      );
+    }
+    final editorial = editorialText(data['editorial_summary']);
+    if (editorial.isNotEmpty && !looksLikeRecipe(editorial)) return PoiSourcedText(text: editorial);
+    return null;
+  }
+
+  /// El resumen editorial puede venir como el objeto de Google (`{"overview": "…"}`).
+  static String editorialText(dynamic raw) {
+    if (raw is Map) raw = raw['overview'] ?? raw['text'];
+    return (raw ?? '').toString().trim();
+  }
+
+  /// Nombre de la fuente para la cita; vacío en el resumen editorial.
+  String get sourceName {
+    switch (source) {
+      case 'wikipedia_es':
+      case 'wikipedia':
+        return 'Wikipedia';
+      case 'sic':
+        return 'Sistema de Información Cultural (Secretaría de Cultura)';
+      case 'datos_abiertos_cdmx':
+        return 'Datos Abiertos de la Ciudad de México';
+      case 'osm':
+        return 'colaboradores de OpenStreetMap';
+      default:
+        return '';
+    }
+  }
+
+  /// "Fuente: Wikipedia · CC BY-SA 4.0"; "Resumen editorial" si el origen no quedó registrado.
+  String get attribution {
+    final name = sourceName;
+    if (name.isEmpty) return 'Resumen editorial';
+    // Las licencias que piden atribución (CC BY-SA, ODbL) van en la cita; «Datos abiertos de…» ya
+    // está dicho en el nombre de la fuente.
+    final showLicense = license.isNotEmpty && !license.toLowerCase().startsWith('datos abiertos');
+    return 'Fuente: $name${showLicense ? ' · $license' : ''}';
+  }
+
+  /// Texto con su cita para copiarlo a una parada del viaje (el Markdown del editor solo tiene
+  /// negritas y cursivas: el enlace va como texto).
+  String get forTrip {
+    if (sourceName.isEmpty) return text;
+    return '$text\n\n*$attribution${url.isNotEmpty ? ' · $url' : ''}*';
+  }
+}
+
 class Poi {
   final String poiId;
   final String name;
@@ -77,9 +154,16 @@ class Poi {
   /// Estado del lugar: `operational` (por omisión) o `closed_temporarily`.
   /// Los cerrados definitivamente ya no llegan desde `/v1/pois`.
   final String operationalStatus;
+  /// Campo `description` del catálogo: casi siempre la receta OEP del LLM. No se muestra.
   final String description;
   final String editorialSummary;
+  /// Receta OEP que redactó el LLM (para el embedding y Labs). No se muestra al usuario.
   final String semanticDescription;
+  /// Descripción con fuente citada (Wikipedia, SIC, Datos Abiertos CDMX, OSM) y su cita.
+  final String culturalDescription;
+  final String descriptionSource;
+  final String descriptionSourceUrl;
+  final String descriptionLicense;
   final Map<String, String> oepAxes;
   final List<String> vibeTags;
   final List<String> reviewsSnippets;
@@ -89,6 +173,8 @@ class Poi {
   final bool areaVerdeCercana;
   final bool patrimonioHistorico;
   final bool wheelchairAccessible;
+  /// Música en vivo según una fuente (nivel «si» del Recolector o el dato de antes del 4-dic). La
+  /// fuente (`musica_en_vivo_fuente`) es de uso interno: no se muestra.
   final bool musicaEnVivo;
   final bool consumoAlcohol;
   final String actividadEconomica;
@@ -126,6 +212,10 @@ class Poi {
     this.description = '',
     this.editorialSummary = '',
     this.semanticDescription = '',
+    this.culturalDescription = '',
+    this.descriptionSource = '',
+    this.descriptionSourceUrl = '',
+    this.descriptionLicense = '',
     this.oepAxes = const {},
     this.vibeTags = const [],
     this.reviewsSnippets = const [],
@@ -228,9 +318,12 @@ class Poi {
     final poiCat = (data['category'] ?? 'general').toString().toLowerCase();
     final rawPriceLvl = (data['price_level'] as num?)?.toInt() ?? 1;
     final rawPriceMxn = (data['price_mxn_avg'] as num?)?.toDouble();
-    final resolvedPriceLvl = inferPriceLevel(poiName, poiCat, rawPriceLvl, rawPriceMxn);
     final priceSource = (data['price_source'] ?? '').toString();
     final rawStatus = (data['operational_status'] ?? '').toString().trim().toLowerCase();
+    // Música en vivo: el nivel del Recolector manda («sin_dato» no es «no»); sin nivel, el booleano
+    // de antes (SIAPEM o la comunidad).
+    final musicLevel = (data['musica_en_vivo_nivel'] ?? '').toString().trim().toLowerCase();
+    final liveMusic = musicLevel.isNotEmpty ? musicLevel == 'si' : data['musica_en_vivo'] == true;
 
     return Poi(
       poiId: (data['poi_id'] ?? fallbackId ?? '').toString(),
@@ -238,7 +331,9 @@ class Poi {
       category: poiCat,
       subcategories: subcats,
       location: loc,
-      priceLevel: resolvedPriceLvl,
+      // El nivel del motor tal cual: antes se subía o bajaba por palabras del nombre («tacos» → $,
+      // «rooftop» → $$$), una estimación más encima de la de la categoría.
+      priceLevel: rawPriceLvl.clamp(0, 4),
       priceMxnAvg: rawPriceMxn,
       // El rango de Google es un dato del lugar, no una estimación por categoría
       priceIsEstimate: priceSource == 'google_rango' ? false : data['price_is_estimate'] != false,
@@ -247,8 +342,12 @@ class Poi {
       // Un reporte aprobado de «Cerró definitivamente» cuenta igual que el estado de Google
       operationalStatus: data['permanently_closed'] == true ? 'closed_permanently' : (rawStatus.isEmpty ? 'operational' : rawStatus),
       description: (data['description'] ?? '').toString(),
-      editorialSummary: (data['editorial_summary'] ?? '').toString(),
+      editorialSummary: PoiSourcedText.editorialText(data['editorial_summary']),
       semanticDescription: (data['semantic_description'] ?? '').toString(),
+      culturalDescription: (data['cultural_description'] ?? '').toString(),
+      descriptionSource: (data['description_source'] ?? '').toString(),
+      descriptionSourceUrl: (data['description_source_url'] ?? '').toString(),
+      descriptionLicense: (data['description_license'] ?? '').toString(),
       oepAxes: axes,
       vibeTags: vibes,
       reviewsSnippets: reviews,
@@ -267,7 +366,7 @@ class Poi {
       areaVerdeCercana: data['area_verde_cercana'] == true,
       patrimonioHistorico: data['patrimonio_historico'] == true,
       wheelchairAccessible: data['wheelchair_accessible'] == true,
-      musicaEnVivo: data['musica_en_vivo'] == true,
+      musicaEnVivo: liveMusic,
       consumoAlcohol: data['consumo_alcohol'] == true,
       actividadEconomica: (data['actividad_economica'] ?? '').toString(),
       tamanoEmpresa: (data['tamano_empresa'] ?? '').toString(),
@@ -278,81 +377,6 @@ class Poi {
       hasVector: hasEmbedding || vectorList.isNotEmpty,
       embeddingVector: vectorList,
     );
-  }
-
-  /// Corrige el fallback histórico donde price_level era siempre 1 cuando no había price_mxn_avg.
-  static int inferPriceLevel(String name, String category, int rawLevel, double? priceMxnAvg) {
-    if (rawLevel != 1 || priceMxnAvg != null) {
-      return rawLevel.clamp(0, 4);
-    }
-    final n = name.trim().toLowerCase();
-    final c = category.trim().toLowerCase();
-
-    const paidLookouts = ['mirador 360', 'miralto', 'torre latino', 'cetro'];
-    final isPaidLookout = paidLookouts.any((k) => n.contains(k));
-    if (!isPaidLookout) {
-      if (const {'park', 'garden', 'nature_reserve', 'artwork', 'monument', 'memorial', 'library', 'community_centre', 'viewpoint'}.contains(c)) {
-        return 0;
-      }
-      const freeKeywords = [
-        'parque', 'jardín', 'jardin', 'alameda', 'bosque', 'plaza ', 'plazuela',
-        'glorieta', 'kiosco', 'quiosco', 'camellón', 'monumento', 'escultura',
-        'mural', 'estatua', 'biblioteca', 'zócalo', 'zoológico de chapultepec',
-        'museo soumaya', 'palacio postal', 'casa del lago',
-      ];
-      if (freeKeywords.any((k) => n.contains(k))) return 0;
-    }
-
-    const tier4 = [
-      'pujol', 'quintonil', 'sud 777', 'maximo bistrot', 'máximo bistrot',
-      'contramar', 'entremar', 'rosetta', 'limosneros', 'azulísimo', 'azulisimo',
-      'azul histórico', 'azul condesa', 'miralto', 'bellini', 'balcón del zócalo',
-      'au pied de cochon', 'nobu', 'ling ling', 'suntory', 'hunan',
-      'hacienda de los morales', 'rosanegra', 'chambao', 'sonora prime',
-      'mochomos', 'cuerno', 'ryoshi', 'hotaru', 'handshake', 'limantour',
-      'fifty mils', 'dulce patria', 'guzina oaxaca', 'nicos', 'sartoria',
-      'meroma', 'havre 77', 'la docena', 'lardo',
-    ];
-    if (tier4.any((k) => n.contains(k))) return 4;
-
-    const tier3 = [
-      "fisher's", 'fishers', 'sonora grill', 'puerto madero', 'cambalache',
-      'rincón argentino', 'la buena barra', 'negroni', 'huset', 'páramo',
-      'broka', 'maque', 'peltre', 'ojo de agua', 'ojo de noche',
-      'terraza catedral', 'terraza cha cha', 'supra', 'toledo rooftop',
-      'balmori', 'vigneron', 'cariñito', 'ladyboy', 'soul la roma',
-      'belmondo', 'mog', 'marcello', 'el diez', 'mirador 360', 'petra',
-      'kuili', 'the lamb', 'yu yu', 'departamento', 'patrick miller',
-      'auditorio nacional', 'palacio de bellas artes', 'teatro telcel',
-      'teatro insurgentes', 'acuario inbursa', 'papalote', 'six flags',
-      'pinche gringo', 'cancino', 'ardente', 'olive garden', 'cheesecake factory',
-      'pf chang', 'bistro', 'bistró', 'trattoria', 'osteria', 'rooftop',
-      'terraza', 'steakhouse', 'wine bar', 'speakeasy',
-    ];
-    if (tier3.any((k) => n.contains(k))) return 3;
-    if (const {'nightclub', 'biergarten', 'music_venue', 'theme_park', 'aquarium'}.contains(c)) {
-      return 3;
-    }
-
-    const tier1 = [
-      'tacos', 'taco ', 'taquería', 'taqueria', 'mexitaco', 'taco naco', 'taco santo',
-      'tortas', 'tortería', 'torteria', 'fonda', 'cocina económica', 'cocina central',
-      'comida corrida', 'antojitos', 'quesadillas', 'gorditas', 'tlacoyos', 'tamales',
-      'pozole', 'birria', 'carnitas', 'barbacoa', 'machetes', 'chalupería',
-      'elotes', 'esquites', 'churros', 'nevería', 'helados', 'michoacana',
-      'pulquería', 'pulqueria', 'expendio de pulque', 'duelistas', 'jarocho',
-      'el huequito', 'los especiales', 'los güeros', 'los gueros', 'streetfood',
-      'mcdonald', 'burger king', 'kfc', 'subway', 'el globo', 'mercado',
-    ];
-    if (tier1.any((k) => n.contains(k))) return 1;
-    if (const {'fast_food', 'food_court', 'ice_cream', 'marketplace', 'bakery', 'pastry', 'museum'}.contains(c)) {
-      return 1;
-    }
-
-    if (const {'restaurant', 'bar', 'pub', 'cinema', 'theatre', 'theater', 'cafe', 'coffee', 'books', 'gallery', 'arts_centre', 'art'}.contains(c)) {
-      return 2;
-    }
-    return 1;
   }
 
   static const Set<String> _blockedPoiIds = {
@@ -429,14 +453,10 @@ class Poi {
     return !isClosedPermanently && isValidPoiNameAndId(name, poiId, category);
   }
 
-  /// El lugar tiene foto propia. Si no, [imageUrl] es una foto de referencia de su categoría
-  /// (de otro lugar de la ciudad): hay que decirlo para no confundir.
+  /// El lugar tiene foto propia: la del catálogo o una donada y aprobada (las dos llegan en
+  /// [photoUrl]). Sin ella no se pone foto de otro lugar (6-dic-2026): se muestra el color y el
+  /// ícono de su categoría.
   bool get hasOwnPhoto => photoUrl.isNotEmpty;
-
-  String get imageUrl {
-    if (photoUrl.isNotEmpty) return photoUrl;
-    return CdmxPhotos.forCategory(category, poiId.hashCode);
-  }
 
   String get categoryEmoji {
     final cat = category.toLowerCase().trim();
@@ -500,9 +520,27 @@ class Poi {
 
   String get compactMetadata => '$categoryEmoji $categoryDisplay • $priceSymbols';
 
+  /// Dirección para mostrar. Muchas vienen del DENUE en mayúsculas («2 PONIENTE RIO TIBER 91»):
+  /// se pasan a mayúscula inicial, con las palabras de enlace en minúscula. Las demás no se tocan.
+  String get addressDisplay => tidyAddress(address);
+
+  static const Set<String> _addressSmallWords = {'y', 'e', 'o', 'de', 'del', 'la', 'las', 'los', 'el', 'entre', 'esq.', 'esq', 'a', 'al', 'en', 'casi'};
+
+  static String tidyAddress(String raw) {
+    final text = raw.trim().replaceAll(RegExp(r'\s+'), ' ').replaceAllMapped(RegExp(r',(?=\S)'), (_) => ', ');
+    if (text.isEmpty || text != text.toUpperCase() || !RegExp(r'[A-ZÁÉÍÓÚÑ]{2}').hasMatch(text)) return text;
+    final words = text.toLowerCase().split(' ');
+    for (var i = 0; i < words.length; i++) {
+      final w = words[i];
+      if (w.isEmpty || (i > 0 && _addressSmallWords.contains(w))) continue;
+      words[i] = w[0].toUpperCase() + w.substring(1);
+    }
+    return words.join(' ');
+  }
+
   String get coloniaAlcaldiaDisplay {
     if (address.isNotEmpty) {
-      return address;
+      return addressDisplay;
     }
     if (location.isValid) {
       final lat = location.lat;
@@ -532,82 +570,19 @@ class Poi {
     return 'Ciudad de México';
   }
 
-  /// Clean narrative for visitor reading without internal technical labels
-  String get cleanNarrative {
-    String text = semanticDescription.isNotEmpty ? semanticDescription : description;
-    if (text.isEmpty && editorialSummary.isNotEmpty) {
-      text = editorialSummary;
-    }
+  /// Descripción del lugar con su fuente, o null si no hay texto con fuente (entonces no se
+  /// muestra ninguna: antes caía en la receta del LLM o en «Un rincón fascinante de la Ciudad de
+  /// México…»).
+  PoiSourcedText? get sourcedDescription => PoiSourcedText.fromMap({
+        'cultural_description': culturalDescription,
+        'description_source': descriptionSource,
+        'description_source_url': descriptionSourceUrl,
+        'description_license': descriptionLicense,
+        'editorial_summary': editorialSummary,
+      });
 
-    if (text.isEmpty) {
-      return 'Un rincón fascinante de la Ciudad de México para descubrir su historia, arquitectura y vida cotidiana.';
-    }
-
-    // 1. Extraer reseña inmersiva legacy si existe el marcador
-    if (text.contains('Reseña Inmersiva (OEP AI):')) {
-      final parts = text.split('Reseña Inmersiva (OEP AI):');
-      if (parts.length > 1 && parts[1].trim().isNotEmpty) {
-        text = parts[1].trim();
-      }
-    } else if (text.contains('Reseña Inmersiva:')) {
-      final parts = text.split('Reseña Inmersiva:');
-      if (parts.length > 1 && parts[1].trim().isNotEmpty) {
-        text = parts[1].trim();
-      }
-    }
-
-    // 2. Formato por 4 Ejes Ontológicos (EJE 1: Vocación, EJE 2: Atmósfera, EJE 3: Dinámica, EJE 4: Entorno)
-    final axisRegex = RegExp(r'\[EJE\s*\d+[^\]]*\]:\s*', caseSensitive: false);
-    if (axisRegex.hasMatch(text)) {
-      final rawSegments = text.split(axisRegex);
-      final cleanSegments = rawSegments
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toList();
-
-      if (cleanSegments.length >= 4) {
-        // Párrafo 1: Vocación + Atmósfera (Identidad y vibra)
-        final p1 = '${cleanSegments[0]} ${cleanSegments[1]}';
-        // Párrafo 2: Dinámica social + Micro-entorno (Experiencia de visita y barrio)
-        final p2 = '${cleanSegments[2]} ${cleanSegments[3]}';
-        return '$p1\n\n$p2';
-      } else if (cleanSegments.isNotEmpty) {
-        return cleanSegments.join('\n\n');
-      }
-    }
-
-    // 3. Limpieza de líneas técnicas de metadatos o prefijos de base de datos
-    final lines = text.split('\n');
-    final cleanLines = <String>[];
-    for (final line in lines) {
-      final lower = line.trim().toLowerCase();
-      if (lower.isEmpty) continue;
-      if (lower.startsWith('lugar:') ||
-          lower.startsWith('categoría:') ||
-          lower.startsWith('categoria:') ||
-          lower.startsWith('costo:') ||
-          lower.startsWith('vibras') ||
-          lower.startsWith('contexto urbano') ||
-          lower.startsWith('formalidad') ||
-          lower.startsWith('seguridad') ||
-          lower.startsWith('siapem') ||
-          lower.startsWith('fgj') ||
-          lower.startsWith('[eje') ||
-          lower.startsWith('eje 1:') ||
-          lower.startsWith('eje 2:') ||
-          lower.startsWith('eje 3:') ||
-          lower.startsWith('eje 4:')) {
-        continue;
-      }
-      cleanLines.add(line.trim());
-    }
-
-    final result = cleanLines.join('\n\n').trim();
-    if (result.isEmpty) {
-      return 'Un rincón fascinante de la Ciudad de México para descubrir su historia, arquitectura y vida cotidiana.';
-    }
-    return result;
-  }
+  /// Solo el texto de [sourcedDescription]; vacío si no hay.
+  String get sourcedText => sourcedDescription?.text ?? '';
 
   /// Cerrado por ahora (según Google): conviene avisarlo en la tarjeta y en el detalle.
   bool get isClosedTemporarily => operationalStatus == 'closed_temporarily';
@@ -620,70 +595,70 @@ class Poi {
     return '${r.label} por persona';
   }
 
-  /// Precio corto para tarjetas: el rango ("$200–600") si existe; si no, los signos del nivel.
-  String get priceShort => priceRangeMxn?.label ?? priceSymbols;
+  /// Fuentes cuyo precio es un dato del lugar y quién lo da. Los estimados por categoría
+  /// (`estimado_categoria`) o por el LLM (`estimado_llm`) no se muestran (4-dic-2026), y tampoco
+  /// `gratuito_categoria` (6-dic-2026): es «gratis» por ser `attraction`, no un dato del lugar; entre
+  /// sus 32 lugares están la Casa Gilardi y la Isla de las Muñecas, que cobran la entrada.
+  static const Map<String, String> _priceSources = {
+    'google_rango': 'Google',
+    'google_nivel': 'Google',
+    'foursquare_nivel': 'Foursquare',
+    'osm_fee': 'OpenStreetMap',
+    'osm_charge': 'OpenStreetMap',
+    'usuarios': 'la comunidad',
+  };
 
-  String get priceRangeEstimate {
+  /// El precio sale de un dato (Google, Foursquare, OpenStreetMap o la comunidad). Si no, solo hay
+  /// una estimación y no se muestra.
+  bool get hasKnownPrice => priceRangeMxn != null || _priceSources.containsKey(priceSource);
+
+  /// Quién da el precio ("Google", "OpenStreetMap"…); vacío si no hay precio con dato. Solo de uso
+  /// interno: la app no muestra la fuente del precio (decisión del usuario, 6-dic-2026).
+  String get priceSourceName => priceRangeMxn != null ? 'Google' : (_priceSources[priceSource] ?? '');
+
+  /// Monto por persona en MXN que sale de un dato (rango de Google, cobro o entrada libre de
+  /// OpenStreetMap); null si es una estimación o el típico de un nivel. Es lo que se copia como costo
+  /// al agregar el lugar a un viaje (igual que las rutas con IA: solo precios con dato, 5-dic-2026).
+  double? get knownPriceMxn => hasKnownPrice && !priceIsEstimate ? priceMxnAvg : null;
+
+  /// Precio para la ficha ("$200–600 por persona", "$150 MXN", "Entrada libre", "$$ (Moderado)");
+  /// null si solo hay una estimación. Un nivel (Google, Foursquare, la comunidad) va sin monto en MXN:
+  /// el monto sería el típico del nivel, no un dato.
+  String? get priceLabel {
+    if (!hasKnownPrice) return null;
     final range = priceRangeLabel;
-    if (range != null) return priceIsEstimate ? '$range, estimado' : range;
-    if (priceMxnAvg != null && priceMxnAvg! > 0 && !priceIsEstimate) {
-      return '\$${priceMxnAvg!.toStringAsFixed(0)} MXN';
+    if (range != null) return range;
+    final mxn = priceMxnAvg;
+    switch (priceSource) {
+      case 'osm_fee':
+        return (mxn ?? 0) <= 0 ? 'Entrada libre' : 'Con costo de entrada';
+      case 'osm_charge':
+        if (mxn != null) return mxn <= 0 ? 'Entrada libre' : '\$${mxn.toStringAsFixed(0)} MXN';
     }
-    if (priceMxnAvg != null && priceMxnAvg == 0 && !priceIsEstimate) {
-      return 'Entrada libre / Gratis';
-    }
-    // Precio estimado por categoría: se muestra el rango del nivel, no una cifra exacta
-    switch (priceLevel) {
-      case 0:
-        return 'Entrada libre / Gratis';
-      case 1:
-        return 'Económico (~ \$50 - \$120 MXN, estimado)';
-      case 2:
-        return 'Moderado (~ \$150 - \$300 MXN, estimado)';
-      case 3:
-        return 'Costoso (~ \$350 - \$600 MXN, estimado)';
-      case 4:
-        return 'Exclusivo (+ \$700 MXN, estimado)';
-      default:
-        return 'Asequible';
-    }
+    return priceDisplay;
   }
 
-  /// Si el lugar tiene un horario real (no el típico de su categoría).
+  /// Precio corto para tarjetas ("$200–600", "$$", "Gratis"); vacío si solo hay una estimación.
+  String get priceShort {
+    if (!hasKnownPrice) return '';
+    final range = priceRangeMxn;
+    if (range != null) return range.label;
+    final mxn = priceMxnAvg;
+    if (const {'osm_fee', 'osm_charge'}.contains(priceSource) && mxn != null) {
+      if (mxn <= 0) return 'Gratis';
+      if (priceSource == 'osm_charge') return '\$${mxn.toStringAsFixed(0)}';
+      if (priceSource == 'osm_fee') return 'Con costo';
+    }
+    return priceSymbols;
+  }
+
+  /// Si el lugar tiene horario registrado.
   bool get hasOpeningHours => formatOpeningHours(openingHours).isNotEmpty;
 
-  /// Horario en español; sin dato, el típico de la categoría (mostrarlo como aproximado).
-  String get openingHoursDisplay {
-    final formatted = formatOpeningHours(openingHours);
-    if (formatted.isNotEmpty) return formatted;
-    switch (category) {
-      case 'cafe':
-        return 'Lun - Dom: 07:30 - 21:00';
-      case 'restaurant':
-        return 'Mar - Dom: 13:00 - 23:00';
-      case 'museum':
-      case 'artwork':
-      case 'gallery':
-        return 'Mar - Dom: 10:00 - 18:00';
-      case 'park':
-      case 'zoo':
-        return 'Mar - Dom: 06:00 - 18:00';
-      case 'bar':
-      case 'pub':
-      case 'nightclub':
-        return 'Mié - Sáb: 18:00 - 02:00';
-      case 'cinema':
-      case 'theatre':
-      case 'theater':
-        return 'Mar - Dom: 16:00 - 22:30';
-      case 'library':
-        return 'Lun - Vie: 09:00 - 19:00';
-      case 'marketplace':
-        return 'Lun - Dom: 09:00 - 18:00';
-      default:
-        return 'Lun - Dom: 09:00 - 20:00';
-    }
-  }
+  /// Horario registrado en español; vacío si el lugar no tiene. Nunca el típico de la categoría:
+  /// hasta el 6-dic-2026 salía «Lun - Dom: 07:30 - 21:00» en todo café sin horario como
+  /// «Horario aprox.» (11,994 de 13,855 lugares no tienen horario).
+  String get openingHoursDisplay => formatOpeningHours(openingHours);
 
   String get categoryDisplay => categoryLabel(category);
 

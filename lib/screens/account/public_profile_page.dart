@@ -11,7 +11,6 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../services/photo_storage.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../../theme/cdmx_photos.dart';
 import '../../theme/colors.dart';
 import '../../utils/friendly_errors.dart';
 import '../../models/trip_model.dart';
@@ -1033,17 +1032,29 @@ class _PublicProfilePageState extends State<PublicProfilePage> with SingleTicker
         child: Stack(
           fit: StackFit.expand,
           children: [
-            // Se desenfoca al bajar; la barra compacta queda sobre la foto borrosa.
-            ImageFiltered(
-              enabled: t > 0.01,
-              imageFilter: ImageFilter.blur(sigmaX: 14 * t, sigmaY: 14 * t, tileMode: TileMode.decal),
-              child: Image(
-                image: coverURL != null && coverURL.isNotEmpty ? _getImageProvider(coverURL) : NetworkImage(CdmxPhotos.cover(widget.userId.hashCode)),
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                errorBuilder: (c, e, s) => Container(color: OhtliColors.stormyTeal),
+            // Se desenfoca al bajar; la barra compacta queda sobre la foto borrosa. Sin foto de
+            // portada propia, el color de la marca (hasta el 6-dic-2026 una postal de la CDMX).
+            if (coverURL != null && coverURL.isNotEmpty)
+              ImageFiltered(
+                enabled: t > 0.01,
+                imageFilter: ImageFilter.blur(sigmaX: 14 * t, sigmaY: 14 * t, tileMode: TileMode.decal),
+                child: Image(
+                  image: _getImageProvider(coverURL),
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  errorBuilder: (c, e, s) => Container(color: OhtliColors.stormyTeal),
+                ),
+              )
+            else
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [OhtliColors.stormyTeal, Color(0xFF1F3F44)],
+                  ),
+                ),
               ),
-            ),
             // Velo: deja ver la foto arriba y oscurece donde va el texto; al compactar oscurece toda la barra.
             DecoratedBox(
               decoration: BoxDecoration(
