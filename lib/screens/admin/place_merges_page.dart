@@ -434,6 +434,7 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
                 child: Checkbox(
                   key: ValueKey('merge_same_${p.poiId}'),
                   value: !excluded,
+                  activeColor: OhtliColors.stormyTeal,
                   onChanged: widget.busy ? null : (v) => setState(() => v == true ? _notSame.remove(p.poiId) : _notSame.add(p.poiId)),
                 ),
               ),
