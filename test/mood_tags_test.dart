@@ -47,4 +47,14 @@ void main() {
     expect(foldEs(s).length, s.length);
     expect(foldEs('Jardín Botánico'), 'jardin botanico');
   });
+
+  test('con lectura del motor mandan sus etiquetas; sin lectura, las palabras', () {
+    const t = 'Salgo de Indios Verdes a cenar';
+    // El motor manda: solo las del catálogo, aunque el texto diga otra cosa
+    expect(moodTagsFor(t, engineLabels: ['Restaurantes', 'Inventada']), {'Restaurantes'});
+    expect(moodTagsFor(t, engineLabels: const []), isEmpty);
+    // Sin lectura (null) o si la llamada falló: respaldo con las palabras
+    expect(moodTagsFor(t), {'Restaurantes'});
+    expect(moodTagsFor('   ', engineLabels: ['Cafés']), isEmpty);
+  });
 }

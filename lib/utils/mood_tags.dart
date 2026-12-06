@@ -1,5 +1,6 @@
-/// Etiquetas de intereses del planificador («Cafés», «Naturaleza»…) y cómo se detectan en lo que
-/// escribe la persona mientras el motor no las devuelve con su tramo.
+/// Etiquetas de intereses del planificador («Cafés», «Naturaleza»…). Las lee el motor con su tramo
+/// (`interests` de /v1/trip-intent, también en la lectura rápida); las palabras de aquí son el respaldo
+/// mientras no llega la primera lectura o si la llamada falla.
 ///
 /// Cada palabra clave va sin acentos y cuenta solo como palabra completa: «verde» no enciende nada
 /// dentro de «Verdes». Si termina en «*» es una raíz y basta con que la palabra empiece así
@@ -77,4 +78,15 @@ Set<String> detectMoodTags(String text,
     for (final e in keywords.entries)
       if (e.value.any((k) => keywordIn(folded, k))) e.key,
   };
+}
+
+/// Etiquetas encendidas: las que leyó el motor ([engineLabels], solo las del catálogo) o, si no hay
+/// lectura (null), las palabras de [keywords] en [text] fuera de [skip].
+Set<String> moodTagsFor(String text,
+    {Iterable<String>? engineLabels,
+    Iterable<(int, int)> skip = const [],
+    Map<String, List<String>> keywords = kMoodTagKeywords}) {
+  if (text.trim().isEmpty) return {};
+  if (engineLabels != null) return {for (final l in engineLabels) if (keywords.containsKey(l)) l};
+  return detectMoodTags(text, skip: skip, keywords: keywords);
 }

@@ -183,6 +183,122 @@ class IntentConflict {
   const IntentConflict(this.kind, this.message, {this.start, this.end});
 }
 
+/// Etiqueta de intereses que leyó el motor (`interests`), con su tramo en el texto. Son las mismas
+/// del catálogo del front (utils/mood_tags.dart), sin lo que está dentro de un lugar ni lo negado.
+class IntentInterest {
+  final String label;
+  final int? start;
+  final int? end;
+
+  /// Lo que dice el texto en ese tramo.
+  final String? text;
+
+  /// reglas (lectura rápida) o gemini (lectura completa).
+  final String? source;
+
+  /// Categorías de lugar que cubre la etiqueta.
+  final List<String> categories;
+  const IntentInterest(this.label, {this.start, this.end, this.text, this.source, this.categories = const []});
+
+  static IntentInterest? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final label = (j['label'] ?? '').toString().trim();
+    if (label.isEmpty) return null;
+    return IntentInterest(label,
+        start: (j['start'] as num?)?.toInt(),
+        end: (j['end'] as num?)?.toInt(),
+        text: j['text']?.toString(),
+        source: j['source']?.toString(),
+        categories: [for (final c in (j['categories'] as List?) ?? const []) c.toString()]);
+  }
+}
+
+/// Una respuesta posible a una pregunta de la lectura. Hace una de tres cosas o nada:
+/// aplica [fields], quita la etiqueta [removeInterest] o abre el editor [edit]. Solo con [label]
+/// («Dejarlo así»), deja todo como está.
+class IntentQuestionOption {
+  final String label;
+
+  /// Campos que se aplican tal cual: round_trip y destination (null = sin final).
+  final Map<String, dynamic>? fields;
+
+  /// Etiqueta de intereses que se quita.
+  final String? removeInterest;
+
+  /// Control que se abre: transport_mode (medio), schedule (horario) o text (la descripción).
+  final String? edit;
+  const IntentQuestionOption(this.label, {this.fields, this.removeInterest, this.edit});
+
+  static IntentQuestionOption? fromJson(dynamic j) {
+    if (j is! Map) return null;
+    final label = (j['label'] ?? '').toString().trim();
+    if (label.isEmpty) return null;
+    final remove = j['remove_interest']?.toString().trim();
+    final edit = j['edit']?.toString().trim();
+    return IntentQuestionOption(label,
+        fields: j['fields'] is Map ? Map<String, dynamic>.from(j['fields'] as Map) : null,
+        removeInterest: remove == null || remove.isEmpty ? null : remove,
+        edit: edit == null || edit.isEmpty ? null : edit);
+  }
+}
+
+/// Pregunta del Intérprete sobre su lectura («¿Terminas en La Raza o regresas a Indios Verdes?»).
+/// Solo en la lectura completa, hasta [maxCount]. Se contesta antes de calcular, como «¿Te refieres a
+/// X?». Lo que la persona conteste cambia el formulario, y eso viaja con `lectura_id` como corrección
+/// de la lectura.
+class IntentQuestion {
+  static const int maxCount = 3;
+
+  /// round_trip, travel, hours y ambiguous. Una de otro tipo no se muestra.
+  static const Set<String> kinds = {'round_trip', 'travel', 'hours', 'ambiguous'};
+
+  final String id;
+  final String kind;
+
+  /// Campo de la solicitud del que trata.
+  final String? field;
+  final String message;
+  final int? start;
+  final int? end;
+
+  /// Lo que decía el texto en [start]..[end]. Si ahí ya no dice eso, la pregunta caducó.
+  final String? mention;
+
+  /// Etiqueta de intereses de la que habla (hours).
+  final String? label;
+
+  /// Minutos estimados del traslado (travel).
+  final int? minutes;
+
+  final List<IntentQuestionOption> options;
+  const IntentQuestion(this.id, this.kind, this.message,
+      {this.field, this.start, this.end, this.mention, this.label, this.minutes, this.options = const []});
+
+  IntentQuestion withOptions(List<IntentQuestionOption> options) => IntentQuestion(id, kind, message,
+      field: field, start: start, end: end, mention: mention, label: label, minutes: minutes, options: options);
+
+  /// [fallbackId] si el motor no le puso id.
+  static IntentQuestion? fromJson(dynamic j, {required String fallbackId}) {
+    if (j is! Map) return null;
+    final kind = (j['kind'] ?? '').toString();
+    final message = (j['message'] ?? '').toString().trim();
+    if (!kinds.contains(kind) || message.isEmpty) return null;
+    final id = (j['id'] ?? '').toString().trim();
+    final mention = j['mention']?.toString();
+    return IntentQuestion(id.isEmpty ? fallbackId : id, kind, message,
+        field: j['field']?.toString(),
+        start: (j['start'] as num?)?.toInt(),
+        end: (j['end'] as num?)?.toInt(),
+        mention: mention == null || mention.trim().isEmpty ? null : mention,
+        label: j['label']?.toString(),
+        minutes: (j['minutes'] as num?)?.toInt(),
+        options: [
+          for (final o in (j['options'] as List?) ?? const [])
+            ?IntentQuestionOption.fromJson(o),
+        ]);
+  }
+}
+
 class TripIntent {
   final IntentEndpoint? origin;
   final IntentEndpoint? destination;
@@ -210,6 +326,13 @@ class TripIntent {
   /// correcciones por campo). null si el motor no lo dio: entonces no se manda nada.
   final String? readingId;
 
+  /// Etiquetas de intereses con su tramo (también en la lectura rápida). null si el motor no las
+  /// mandó: entonces el front las busca con sus palabras (utils/mood_tags.dart).
+  final List<IntentInterest>? interests;
+
+  /// Preguntas de la lectura completa, para «Completa tu plan».
+  final List<IntentQuestion> questions;
+
   const TripIntent({
     this.origin,
     this.destination,
@@ -230,6 +353,8 @@ class TripIntent {
     this.spans = const [],
     this.conflicts = const [],
     this.readingId,
+    this.interests,
+    this.questions = const [],
   });
 
   static final RegExp _readingIdRe = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
@@ -274,6 +399,15 @@ class TripIntent {
       spans: spans,
       conflicts: conflicts,
       readingId: readingId,
+      interests: interests,
+      // Una pregunta sobre lo que la persona dejó como texto ya no aplica
+      questions: [
+        for (final q in questions)
+          if (!(q.kind == 'round_trip' && (off('round_trip') || off('destination'))) &&
+              !(q.kind == 'travel' && off('transport')) &&
+              !(q.kind == 'hours' && off('schedule')))
+            q,
+      ],
     );
   }
 
@@ -329,6 +463,16 @@ class TripIntent {
                 start: (c['start'] as num?)?.toInt(), end: (c['end'] as num?)?.toInt()),
       ],
       readingId: readingIdFrom(j['lectura_id']),
+      interests: j['interests'] is List
+          ? [
+              for (final x in j['interests'] as List)
+                ?IntentInterest.fromJson(x),
+            ]
+          : null,
+      questions: [
+        for (final (i, q) in ((j['questions'] as List?) ?? const []).indexed)
+          ?IntentQuestion.fromJson(q, fallbackId: 'q${i + 1}'),
+      ].take(IntentQuestion.maxCount).toList(),
     );
   }
 }

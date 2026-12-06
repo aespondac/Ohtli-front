@@ -56,6 +56,7 @@ import 'trip_editor_page.dart';
 import 'group_trip_page.dart';
 import '../../services/engine_poi_lookup.dart';
 import '../../utils/mood_tags.dart';
+import '../../widgets/reading_questions.dart';
 
 /// Valor para «Como venga» en las opciones de administrador (quita la opción).
 class _AdminReset {
@@ -289,6 +290,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // no lo descarta. La respuesta vive en _confirmedPlaceIds y _dismissedPlaceIds.
   List<PlaceToConfirm> _placesToConfirm = [];
   final Set<String> _confirmedPlaceIds = {};
+  // Preguntas de la lectura completa («¿Terminas en La Raza o regresas a Indios Verdes?»), también en
+  // «Completa tu plan» y también se contestan antes de calcular. La respuesta (índice de la opción) por
+  // id; _questionUndo guarda la etiqueta que quitó una respuesta y si estaba elegida, para devolverla
+  // si la persona cambia de respuesta.
+  List<IntentQuestion> _questions = [];
+  final Map<String, int> _questionAnswers = {};
+  final Map<String, (String, bool)> _questionUndo = {};
   TimeOfDay? _startTime;
   TimeOfDay? _endTime;
   // Campos que pide «Completa tu plan»: se fijan al leer la descripción para que no
@@ -308,6 +316,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   final Set<String> _surpriseCompanionIds = {};
   // Detectando etiquetas (aviva la aurora) e inicio/final que no se encontraron en el mapa
   bool _detecting = false;
+  // Etiquetas de intereses que leyó el motor (`interests`) y el texto que leyó. null: todavía no hay
+  // lectura o la llamada falló; entonces se buscan las palabras de utils/mood_tags.dart.
+  List<IntentInterest>? _readingInterests;
+  String? _readingInterestsText;
   // «Con indicaciones»: paso a paso del motor de Ohtli y, si hay cupo, de Google Maps (servicio
   // externo); el aviso se muestra una vez
   bool _wantsDirections = false;
@@ -630,11 +642,17 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     return b.toString();
   }
 
-  /// Etiquetas que aparecen en lo que escribió la persona, por palabra completa y sin contar los
-  /// tramos que la lectura marcó como lugar (inicio, final, zona, lugares nombrados o por confirmar):
-  /// «Metro Indios Verdes» no enciende «Naturaleza».
+  /// Etiquetas que leyó el motor en lo que escribió la persona (`interests`, con su tramo). Si no hay
+  /// lectura de este texto ni viene una en camino, o la llamada falló, se buscan sus palabras: por
+  /// palabra completa y sin contar los tramos que la lectura marcó como lugar (inicio, final, zona,
+  /// lugares nombrados o por confirmar): «Metro Indios Verdes» no enciende «Naturaleza».
   Set<String> get _detectedTags {
     final plain = _customMoodController.plainText;
+    final read = _readingInterests;
+    // La lectura vale para su texto y se queda mientras llega la siguiente
+    if (read != null && (plain == _readingInterestsText || _detectPending)) {
+      return moodTagsFor(plain, engineLabels: [for (final i in read) i.label]);
+    }
     final ranges = _customMoodController.chipRanges;
     final chips = _customMoodController.chips;
     final skip = <(int, int)>[
@@ -646,8 +664,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             foldEs(plain.substring(p.start!, p.end!)).trim() == foldEs(p.mention).trim())
           (p.start!, p.end!),
     ];
-    return detectMoodTags(plain, skip: skip);
+    return moodTagsFor(plain, skip: skip);
   }
+
+  /// Hay una lectura del texto en camino (la rápida al escribir o la completa al continuar).
+  bool get _detectPending => (_detectTimer?.isActive ?? false) || _detecting || _intentLoading;
 
   /// Etiquetas activas, en el orden del catálogo: las detectadas (salvo las que se quitaron) y las elegidas.
   List<String> get _activeTags {
@@ -3927,7 +3948,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     final plain = _customMoodController.plainText;
     final seq = ++_detectSeq;
     if (plain.trim().length < 3) {
-      setState(() => _liveConflicts = []);
+      setState(() {
+        _liveConflicts = [];
+        _readingInterests = null;
+      });
       return;
     }
     setState(() => _detecting = true);
@@ -3996,6 +4020,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     setState(() {
       _liveConflicts = conflicts;
       _people = people;
+      _readingInterests = it?.interests;
+      _readingInterestsText = plain;
       if (_customMoodController.chips.any((c) => c.kind == 'directions')) _wantsDirections = true;
       final kinds = {for (final c in _customMoodController.chips) if (!c.pinned) c.kind};
       _endpointIssues = [for (final e in _endpointIssues) if (kinds.contains(e.$1)) e];
@@ -4222,6 +4248,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           _requiredPlaces.add(pc.candidates.firstWhere((c) => c.poiId == yes));
         }
       }
+      _questions = usableQuestions(it.questions);
+      _questionAnswers.clear();
+      _questionUndo.clear();
     });
     final pinnedKinds = {for (final c in _customMoodController.chips) if (c.pinned) c.kind};
     final origin = pinnedKinds.contains('origin') ? null : await _resolveEndpoint(it.origin, _originSearchController);
@@ -4278,6 +4307,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   Set<String> _computeAskFields(TripIntent it) {
     return {
       if (_placesToConfirm.isNotEmpty) 'confirm_places',
+      if (_liveQuestions.isNotEmpty) 'questions',
       if ((_fixesOrigin && _selectedOriginCoords == null) || (_fixesDestination && _destinationCoords == null)) 'endpoints',
       if (!_prefilled.contains('travel_date')) 'travel_date',
       if (_companions == 'amigos' && _invitedIds.isEmpty) 'friends',
@@ -4315,6 +4345,58 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         _dismissedPlaceIds.removeAll(pc.ids);
         _confirmedPlaceIds.add(choice.poiId);
         _requiredPlaces.add(choice);
+      }
+    });
+  }
+
+  /// Preguntas de la lectura que siguen en pie: las que tienen mención, solo si el texto que se lee
+  /// todavía dice eso en su tramo.
+  List<IntentQuestion> get _liveQuestions {
+    final text = _customMoodController.plainText.trim();
+    return [for (final q in _questions) if (questionStillApplies(q, text)) q];
+  }
+
+  /// Respuesta a una pregunta de la lectura: cambia el formulario como dice la opción, y eso viaja
+  /// con `lectura_id` como corrección. Cambiar de respuesta devuelve la etiqueta que quitó la anterior.
+  /// «Lo corrijo en mi texto» (edit text) vuelve a la descripción, que se lee de nuevo al continuar.
+  void _answerQuestion(IntentQuestion q, int index) {
+    if (index < 0 || index >= q.options.length) return;
+    final o = q.options[index];
+    if (_questionAnswers[q.id] == index) {
+      if (o.edit == 'text') setState(() => _currentStep = PlannerStep.describe);
+      return;
+    }
+    setState(() {
+      final undo = _questionUndo.remove(q.id);
+      if (undo != null) {
+        _dismissedTags.remove(undo.$1);
+        if (undo.$2) _pickedTags.add(undo.$1);
+      }
+      _questionAnswers[q.id] = index;
+      final roundTrip = o.fields?['round_trip'];
+      if (roundTrip == true) {
+        // Regresa al inicio: el final que se leyó ya no se usa (se guarda por si cambia de respuesta)
+        _selectedTopology = 'anillo';
+        _prefilled = {..._prefilled}..remove('destination');
+      } else if (roundTrip == false) {
+        _selectedTopology = 'radio';
+        _openEnds = _intent?.origin != null ? 'ambos' : 'fin';
+        if (_destinationCoords != null) {
+          _prefilled = {..._prefilled, 'destination'};
+        } else {
+          _askFields = {..._askFields, 'endpoints'};
+        }
+      }
+      final tag = o.removeInterest;
+      if (tag != null && !_dismissedTags.contains(tag)) {
+        _questionUndo[q.id] = (tag, _pickedTags.remove(tag));
+        _dismissedTags.add(tag);
+      }
+      final edit = o.edit;
+      if (edit == 'text') {
+        _currentStep = PlannerStep.describe;
+      } else if (edit != null) {
+        _askFields = {..._askFields, edit};
       }
     });
   }
@@ -4373,6 +4455,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
   bool get _completeReady =>
       _placesToConfirm.every((pc) => _confirmAnswer(pc) != null) &&
+      _liveQuestions.every((q) => _questionAnswers.containsKey(q.id)) &&
       !_needsDate &&
       !(_fixesOrigin && _selectedOriginCoords == null) &&
       !(_fixesDestination && _destinationCoords == null) &&
@@ -4393,6 +4476,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           label(_placesToConfirm.length == 1 ? 'CONFIRMA UN LUGAR' : 'CONFIRMA ESTOS LUGARES'),
           _buildPlacesToConfirm(),
+        ]),
+      if (ask.contains('questions') && _liveQuestions.isNotEmpty)
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          label(_liveQuestions.length == 1 ? 'UNA DUDA SOBRE TU PLAN' : 'UNAS DUDAS SOBRE TU PLAN'),
+          ReadingQuestionsList(questions: _liveQuestions, answers: _questionAnswers, onAnswer: _answerQuestion),
         ]),
       if (ask.contains('shape')) _buildRouteShapeSection(),
       if (ask.contains('shape') || ask.contains('endpoints')) _buildEndpointsSection(isMobile),
