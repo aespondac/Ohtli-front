@@ -176,6 +176,17 @@ void main() {
       expect(Poi.categoryLabel(null), 'Punto de Interés');
     });
 
+    test('tiendas del chip «Compras» y ninguna clave cruda', () {
+      expect(Poi.categoryLabel('music_store'), 'Discos');
+      expect(Poi.categoryLabel('antiques'), 'Antigüedades');
+      expect(Poi.categoryLabel('crafts'), 'Artesanías');
+      expect(Poi.categoryLabel('art_design'), 'Arte y Diseño');
+      expect(Poi.categoryLabel('bazaar'), 'Bazar');
+      expect(Poi.categoryLabel('books'), 'Librería');
+      // Una clave que el front aún no conoce no sale como «Vinyl Shop»
+      expect(Poi.categoryLabel('vinyl_shop'), 'Punto de Interés');
+    });
+
     test('ninguna categoría del catálogo (snapshot del 23-nov) queda en inglés', () {
       const catalog = [
         'restaurant', 'cafe', 'park', 'fast_food', 'artwork', 'marketplace', 'community_centre', 'books', 'bakery', 'bar',

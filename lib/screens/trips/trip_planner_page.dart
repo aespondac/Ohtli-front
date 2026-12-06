@@ -6511,6 +6511,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         return Icons.local_bar_rounded;
       case 'market':
       case 'marketplace':
+      case 'music_store':
+      case 'antiques':
+      case 'crafts':
+      case 'art_design':
+      case 'bazaar':
         return Icons.storefront_rounded;
       case 'theatre':
       case 'theater':
@@ -6547,6 +6552,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         return const Color(0xFF8B5CF6);
       case 'market':
       case 'marketplace':
+      case 'music_store':
+      case 'antiques':
+      case 'crafts':
+      case 'art_design':
+      case 'bazaar':
         return OhtliColors.accent;
       default:
         return OhtliColors.stormyTeal;

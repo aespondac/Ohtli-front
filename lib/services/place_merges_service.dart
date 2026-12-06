@@ -1,3 +1,4 @@
+import '../models/poi_model.dart' show Poi;
 import 'place_candidates_service.dart' show humanizeKey, kCandidateCategories;
 import 'poi_suggestion_service.dart';
 
@@ -79,9 +80,15 @@ const Map<String, String> kMergeCategoryLabels = {
   'viewpoint': 'Mirador',
   'food_court': 'Zona de comida',
   'pub': 'Pub',
+  'music_store': 'Discos',
+  'antiques': 'Antigüedades',
+  'crafts': 'Artesanías',
+  'art_design': 'Arte y diseño',
+  'bazaar': 'Bazar',
 };
 
-String mergeCategoryLabel(String key) => kMergeCategoryLabels[key] ?? humanizeKey(key);
+/// Sin etiqueta propia se usa la de la ficha (nunca la clave cruda).
+String mergeCategoryLabel(String key) => kMergeCategoryLabels[key] ?? Poi.categoryLabel(key);
 String mergeReasonLabel(String key) => kMergeReasons[key] ?? humanizeKey(key);
 String mergeSourceLabel(String key) => kMergeSources[key] ?? (key.isEmpty ? '' : humanizeKey(key));
 String mergeFieldLabel(String key) => kMergeFieldLabels[key] ?? humanizeKey(key).toLowerCase();

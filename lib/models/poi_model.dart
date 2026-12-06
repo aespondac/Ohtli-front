@@ -514,6 +514,11 @@ class Poi {
       case 'department_store':
       case 'marketplace':
       case 'market':
+      case 'music_store':
+      case 'antiques':
+      case 'crafts':
+      case 'art_design':
+      case 'bazaar':
         return '🛍️';
       case 'attraction':
       case 'theme_park':
@@ -734,6 +739,17 @@ class Poi {
         return 'Librería';
       case 'department_store':
         return 'Tienda Departamental';
+      // Tiendas del chip «Compras» (6-dic)
+      case 'music_store':
+        return 'Discos';
+      case 'antiques':
+        return 'Antigüedades';
+      case 'crafts':
+        return 'Artesanías';
+      case 'art_design':
+        return 'Arte y Diseño';
+      case 'bazaar':
+        return 'Bazar';
       case 'hotel':
         return 'Hotel';
       case 'hostel':
@@ -790,13 +806,8 @@ class Poi {
       case 'cultural':
         return 'Cultural';
       default:
-        if (cat.isEmpty) return 'Punto de Interés';
-        // Formatear cualquier categoría en snake_case o kebab-case a palabras limpias
-        return cat
-            .split(RegExp(r'[_\-\s]+'))
-            .where((w) => w.isNotEmpty)
-            .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
-            .join(' ');
+        // Una clave sin etiqueta no se muestra cruda («Music Store»): queda el nombre genérico
+        return 'Punto de Interés';
     }
   }
 
@@ -850,6 +861,11 @@ class Poi {
         return Icons.hotel_rounded;
       case 'marketplace':
       case 'market':
+      case 'music_store':
+      case 'antiques':
+      case 'crafts':
+      case 'art_design':
+      case 'bazaar':
         return Icons.storefront_rounded;
       case 'viewpoint':
         return Icons.visibility_rounded;
@@ -901,6 +917,11 @@ class Poi {
       case 'department_store':
       case 'marketplace':
       case 'market':
+      case 'music_store':
+      case 'antiques':
+      case 'crafts':
+      case 'art_design':
+      case 'bazaar':
         return const Color(0xFF3949AB);
       case 'hotel':
       case 'hostel':

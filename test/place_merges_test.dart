@@ -57,6 +57,9 @@ void main() {
       expect(mergeSourceLabel('denue'), 'DENUE · INEGI');
       expect(mergeCategoryLabel('museum'), 'Museo');
       expect(mergeCategoryLabel('marketplace'), 'Mercado');
+      expect(mergeCategoryLabel('art_design'), 'Arte y diseño');
+      expect(mergeCategoryLabel('fast_food'), 'Comida Rápida'); // la de la ficha
+      expect(mergeCategoryLabel('vinyl_shop'), 'Punto de Interés'); // nunca la clave cruda
     });
 
     test('forma del motor: status, decision, falta, excluido y propuestas', () {
