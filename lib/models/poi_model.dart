@@ -617,7 +617,8 @@ class Poi {
   /// una estimación y no se muestra.
   bool get hasKnownPrice => priceRangeMxn != null || _priceSources.containsKey(priceSource);
 
-  /// Quién da el precio ("Google", "OpenStreetMap"…); vacío si no hay precio con dato.
+  /// Quién da el precio ("Google", "OpenStreetMap"…); vacío si no hay precio con dato. Solo de uso
+  /// interno: la app no muestra la fuente del precio (decisión del usuario, 6-dic-2026).
   String get priceSourceName => priceRangeMxn != null ? 'Google' : (_priceSources[priceSource] ?? '');
 
   /// Monto por persona en MXN que sale de un dato (rango de Google, cobro o entrada libre de

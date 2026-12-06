@@ -937,9 +937,10 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
     }
 
     final facts = [
-      // Precio solo con dato y diciendo de dónde; los estimados (categoría, LLM) no llevan cifra
-      _QuickFact(Icons.payments_rounded, poi.priceSourceName.isEmpty ? 'Precio' : 'Precio, según ${poi.priceSourceName}',
-          poi.priceLabel ?? 'Sin dato', OhtliColors.stormyTeal, muted: poi.priceLabel == null),
+      // Precio solo con dato; los estimados (categoría, LLM) no llevan cifra. La fuente (Google,
+      // Foursquare, OSM, la comunidad) es de uso interno: no se muestra (decisión del usuario, 6-dic).
+      _QuickFact(Icons.payments_rounded, 'Precio', poi.priceLabel ?? 'Sin dato', OhtliColors.stormyTeal,
+          muted: poi.priceLabel == null),
       hours,
       if (cuisine.isNotEmpty) _QuickFact(Icons.restaurant_menu_rounded, 'Cocina', cuisine, OhtliColors.accent),
     ];
