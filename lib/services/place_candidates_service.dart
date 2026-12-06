@@ -23,6 +23,19 @@ const Map<String, String> kCandidateReasons = {
   'revisar_tipo': 'Otro tipo de lugar',
 };
 
+/// Alcaldías que acepta el motor al corregir (revision.py → ALCALDIAS).
+const List<String> kCdmxAlcaldias = [
+  'Álvaro Obregón', 'Azcapotzalco', 'Benito Juárez', 'Coyoacán', 'Cuajimalpa de Morelos', 'Cuauhtémoc',
+  'Gustavo A. Madero', 'Iztacalco', 'Iztapalapa', 'La Magdalena Contreras', 'Miguel Hidalgo', 'Milpa Alta',
+  'Tláhuac', 'Tlalpan', 'Venustiano Carranza', 'Xochimilco',
+];
+
+/// Estados que se pueden elegir al aprobar (revision.py → STATUSES).
+const Map<String, String> kCandidateStatuses = {
+  'operational': 'Operando',
+  'closed_temporarily': 'Cerrado temporalmente',
+};
+
 const String kCandidatePending = 'pendiente';
 const String kCandidateApproved = 'aprobado';
 const String kCandidateRejected = 'rechazado';
@@ -52,6 +65,10 @@ class PlaceCandidate {
   final String? decidedBy;
   final String? categoryFinal;
 
+  /// Lo que dice cada fuente de cada dato (revision.py → to_verify): nombre, categoria, ubicacion,
+  /// direccion, estado y por_revisar (el dato que lo mandó a revisión).
+  final Map<String, dynamic> verify;
+
   const PlaceCandidate({
     required this.id,
     required this.name,
@@ -72,9 +89,19 @@ class PlaceCandidate {
     this.note = '',
     this.decidedBy,
     this.categoryFinal,
+    this.verify = const {},
   });
 
   bool get hasLocation => lat != null && lng != null;
+
+  /// Lo que dice cada fuente de un dato (vacío si no hay).
+  Map<String, dynamic> sources(String field) => _map(verify[field]) ?? const {};
+
+  /// El dato que hizo caer el lugar a revisión: nombre, duplicado, estado o categoria.
+  String get flagged => (verify['por_revisar'] ?? '').toString();
+
+  /// Estado con el que entraría si se aprueba sin tocarlo (Google dijo que cerró temporalmente).
+  String get initialStatus => reason == 'cerrado_temporal' ? 'closed_temporarily' : 'operational';
 
   static Map<String, dynamic>? _map(Object? v) => v is Map ? Map<String, dynamic>.from(v) : null;
 
@@ -102,6 +129,7 @@ class PlaceCandidate {
       note: (j['nota'] ?? '').toString(),
       decidedBy: j['decided_by']?.toString(),
       categoryFinal: j['category_final']?.toString(),
+      verify: _map(j['verificar']) ?? const {},
     );
   }
 }
@@ -111,6 +139,12 @@ class PlaceCandidatesResult {
   final Map<String, int> byReason;
   final Map<String, String> reasonTexts;
   const PlaceCandidatesResult({required this.places, required this.byReason, required this.reasonTexts});
+}
+
+class CandidatePreview {
+  final Map<String, dynamic> place;
+  final Map<String, dynamic> changes;
+  const CandidatePreview({required this.place, required this.changes});
 }
 
 /// Endpoints del motor: /v1/admin/place-candidates (solo superusuario).
@@ -145,9 +179,19 @@ class PlaceCandidatesService {
   /// Para el tablero: una sola lectura (el tablero la vuelve a pedir al regresar de la página).
   static Stream<int> watchPendingCount() => Stream.fromFuture(pendingCount());
 
-  static Future<Map<String, dynamic>> approve(String id, {String? category, String note = ''}) =>
+  /// La ficha que se crearía al aprobar, con las correcciones encima (la arma el motor y la guarda).
+  static Future<CandidatePreview> preview(String id, {Map<String, dynamic> fields = const {}}) async {
+    final res = await PoiSuggestionService.postAdmin('$_base/${Uri.encodeComponent(id)}/preview', {'fields': fields});
+    return CandidatePreview(
+      place: res['place'] is Map ? Map<String, dynamic>.from(res['place'] as Map) : const {},
+      changes: res['correcciones'] is Map ? Map<String, dynamic>.from(res['correcciones'] as Map) : const {},
+    );
+  }
+
+  /// Da de alta el lugar con las correcciones (solo los campos que cambiaron).
+  static Future<Map<String, dynamic>> approve(String id, {Map<String, dynamic> fields = const {}, String note = ''}) =>
       PoiSuggestionService.postAdmin('$_base/${Uri.encodeComponent(id)}/approve', {
-        'category': ?category,
+        'fields': fields,
         'note': note,
       });
 

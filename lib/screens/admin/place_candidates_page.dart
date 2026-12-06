@@ -5,13 +5,15 @@ import '../../config/admin.dart';
 import '../../services/place_candidates_service.dart';
 import '../../theme/colors.dart';
 import '../../utils/friendly_errors.dart';
+import 'place_candidate_review.dart';
 
 /// Lugares por verificar (solo superusuario).
 ///
 /// El alta desde DENUE solo da de alta lo que Google confirma con el giro correcto. Lo que puede
-/// ser real pero no se confirmó solo llega aquí con su evidencia (DENUE, Google, Overture):
-/// aprobarlo lo da de alta en el catálogo con la misma ficha del alta; rechazarlo lo deja fuera
-/// para siempre (el alta no lo vuelve a proponer).
+/// ser real pero no se confirmó solo llega aquí con su evidencia (DENUE, Google, Overture). Cada
+/// tarjeta abre la revisión (place_candidate_review.dart): la ficha completa como la verá la gente
+/// y, aparte, lo que hay que verificar, con los datos editables. Aprobar lo da de alta con esa ficha;
+/// rechazar lo deja fuera para siempre (el alta no lo vuelve a proponer).
 class PlaceCandidatesPage extends StatefulWidget {
   const PlaceCandidatesPage({super.key});
 
@@ -26,7 +28,6 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
   List<PlaceCandidate>? _places;
   Map<String, String> _reasonTexts = const {};
   Object? _error;
-  final Map<String, String> _busy = {}; // id → acción en curso
 
   @override
   void initState() {
@@ -79,123 +80,21 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
     return b.toString().trim();
   }
 
-  Future<void> _run(PlaceCandidate p, String label, Future<String> Function() action) async {
-    setState(() => _busy[p.id] = label);
-    try {
-      final msg = await action();
-      if (!mounted) return;
-      setState(() => _places?.removeWhere((x) => x.id == p.id));
-      _toast(msg);
-    } catch (e) {
-      _toast(friendlyError(e, fallback: e is StateError ? e.message : 'No se pudo completar. Intenta de nuevo.'), error: true);
-    } finally {
-      if (mounted) setState(() => _busy.remove(p.id));
-    }
-  }
-
-  Future<void> _approve(PlaceCandidate p) async {
-    String category = kCandidateCategories.containsKey(p.category) ? p.category : kCandidateCategories.keys.first;
-    final note = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: Text('¿Dar de alta "${p.name}"?', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
-          content: SizedBox(
-            width: 460,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Entra al catálogo con la ficha del alta (datos de DENUE, Google y Overture con su fuente) y '
-                  'el recomendador lo podrá usar. Queda anotado que lo aprobaste tú y por qué estaba en revisión.',
-                  style: GoogleFonts.inter(fontSize: 13, height: 1.4),
-                ),
-                if (p.reason == 'cerrado_temporal') ...[
-                  const SizedBox(height: 10),
-                  Text('Google dice que cerró temporalmente: apruébalo solo si confirmaste que ya abrió.',
-                      style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.warningText)),
-                ],
-                const SizedBox(height: 14),
-                DropdownButtonFormField<String>(
-                  initialValue: category,
-                  decoration: const InputDecoration(labelText: 'Categoría', border: OutlineInputBorder()),
-                  items: [
-                    for (final e in kCandidateCategories.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
-                  ],
-                  onChanged: (v) => setLocal(() => category = v ?? category),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: note,
-                  decoration: const InputDecoration(labelText: 'Nota (opcional): qué revisaste', border: OutlineInputBorder()),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-            ElevatedButton.icon(
-              onPressed: () => Navigator.pop(ctx, true),
-              icon: const Icon(Icons.verified_rounded, size: 18),
-              label: const Text('Dar de alta'),
-              style: ElevatedButton.styleFrom(backgroundColor: OhtliColors.stormyTeal, foregroundColor: Colors.white),
-            ),
-          ],
-        ),
-      ),
-    );
-    final text = note.text;
-    note.dispose();
-    if (ok != true) return;
-    await _run(p, 'Dando de alta…', () async {
-      await PlaceCandidatesService.approve(p.id, category: category != p.category ? category : null, note: text);
-      return '"${p.name}" ya está en el catálogo.';
-    });
-  }
-
-  Future<void> _reject(PlaceCandidate p) async {
-    final note = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('¿Rechazar "${p.name}"?', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('No entrará al catálogo y el alta no lo volverá a proponer.', style: GoogleFonts.inter(fontSize: 13)),
-            const SizedBox(height: 12),
-            TextField(
-              controller: note,
-              decoration: const InputDecoration(labelText: 'Motivo (opcional)', border: OutlineInputBorder()),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: OhtliColors.accentFill, foregroundColor: Colors.white),
-            child: const Text('Rechazar'),
-          ),
-        ],
-      ),
-    );
-    final text = note.text;
-    note.dispose();
-    if (ok != true) return;
-    await _run(p, 'Rechazando…', () async {
-      await PlaceCandidatesService.reject(p.id, note: text);
-      return '"${p.name}" quedó fuera.';
-    });
+  /// Abre la revisión del lugar; si se decidió, sale de la lista.
+  Future<void> _review(PlaceCandidate p) async {
+    final msg = await PlaceCandidateReview.open(context, p);
+    if (msg == null || !mounted) return;
+    setState(() => _places?.removeWhere((x) => x.id == p.id));
+    _toast(msg);
   }
 
   void _toast(String msg, {bool error = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg, style: GoogleFonts.inter()), backgroundColor: error ? OhtliColors.warning : OhtliColors.stormyTeal),
+      SnackBar(
+        content: Text(msg, style: GoogleFonts.inter()),
+        backgroundColor: error ? OhtliColors.warning : OhtliColors.stormyTeal,
+      ),
     );
   }
 
@@ -208,10 +107,10 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
       children: [
         Text(
           _status == kCandidatePending
-              ? 'Lugares de DENUE que Google no pudo confirmar solos. Revisa la evidencia y, si existe, dalo de alta.'
+              ? 'Lugares de DENUE que Google no pudo confirmar solos. Ábrelos para ver la ficha completa, corregir lo que no cuadre y decidir.'
               : _status == kCandidateApproved
-                  ? 'Lugares que ya diste de alta desde esta cola.'
-                  : 'Lugares que rechazaste: el alta ya no los propone.',
+              ? 'Lugares que ya diste de alta desde esta cola.'
+              : 'Lugares que rechazaste: el alta ya no los propone.',
           style: GoogleFonts.inter(fontSize: 13, height: 1.4, color: muted),
         ),
         const SizedBox(height: 12),
@@ -261,7 +160,9 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
       return Scaffold(
         backgroundColor: bg,
         appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0),
-        body: Center(child: Text('Esta sección es solo para el administrador de Ohtli.', style: GoogleFonts.inter(color: OhtliColors.onyx))),
+        body: Center(
+          child: Text('Esta sección es solo para el administrador de Ohtli.', style: GoogleFonts.inter(color: OhtliColors.onyx)),
+        ),
       );
     }
     final Widget body;
@@ -269,12 +170,18 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
       body = Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(friendlyError(_error!, fallback: 'No se pudieron cargar los lugares.'),
-                textAlign: TextAlign.center, style: GoogleFonts.inter(color: OhtliColors.onyx)),
-            const SizedBox(height: 12),
-            OutlinedButton(onPressed: _load, child: const Text('Reintentar')),
-          ]),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                friendlyError(_error!, fallback: 'No se pudieron cargar los lugares.'),
+                textAlign: TextAlign.center,
+                style: GoogleFonts.inter(color: OhtliColors.onyx),
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton(onPressed: _load, child: const Text('Reintentar')),
+            ],
+          ),
         ),
       );
     } else if (_places == null) {
@@ -293,18 +200,16 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
               separatorBuilder: (_, i) => SizedBox(height: i == 0 ? 16 : 12),
               itemBuilder: (context, i) {
                 if (i == 0) {
-                  return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    _filters(),
-                    if (items.isEmpty) _empty(),
-                  ]);
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [_filters(), if (items.isEmpty) _empty()],
+                  );
                 }
                 final p = items[i - 1];
                 return _CandidateCard(
                   place: p,
-                  busyLabel: _busy[p.id],
                   isDark: isDark,
-                  onApprove: () => _approve(p),
-                  onReject: () => _reject(p),
+                  onReview: p.status == kCandidatePending ? () => _review(p) : null,
                 );
               },
             ),
@@ -318,7 +223,10 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
         backgroundColor: Colors.transparent,
         elevation: 0,
         foregroundColor: OhtliColors.onyx,
-        title: Text('Lugares por verificar', style: GoogleFonts.outfit(fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
+        title: Text(
+          'Lugares por verificar',
+          style: GoogleFonts.outfit(fontWeight: FontWeight.w700, color: OhtliColors.onyx),
+        ),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 12),
@@ -338,13 +246,17 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
                 PopupMenuItem(value: kCandidateApproved, child: Text('Aprobados')),
                 PopupMenuItem(value: kCandidateRejected, child: Text('Rechazados')),
               ],
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Text(
-                  switch (_status) { kCandidateApproved => 'Aprobados', kCandidateRejected => 'Rechazados', _ => 'Por revisar' },
-                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.onyx),
-                ),
-                const Icon(Icons.arrow_drop_down_rounded),
-              ]),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(switch (_status) {
+                    kCandidateApproved => 'Aprobados',
+                    kCandidateRejected => 'Rechazados',
+                    _ => 'Por revisar',
+                  }, style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.onyx)),
+                  const Icon(Icons.arrow_drop_down_rounded),
+                ],
+              ),
             ),
           ),
         ],
@@ -354,35 +266,28 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
   }
 
   Widget _empty() => Padding(
-        padding: const EdgeInsets.only(top: 48),
-        child: Column(
-          children: [
-            const Icon(Icons.task_alt_rounded, size: 48, color: OhtliColors.stormyTeal),
-            const SizedBox(height: 12),
-            Text(
-              (_places ?? const []).isEmpty
-                  ? (_status == kCandidatePending ? 'No hay lugares por verificar' : 'Todavía no hay ninguno')
-                  : 'Ningún lugar coincide con el filtro',
-              style: GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w700, color: OhtliColors.onyx),
-            ),
-          ],
+    padding: const EdgeInsets.only(top: 48),
+    child: Column(
+      children: [
+        const Icon(Icons.task_alt_rounded, size: 48, color: OhtliColors.stormyTeal),
+        const SizedBox(height: 12),
+        Text(
+          (_places ?? const []).isEmpty
+              ? (_status == kCandidatePending ? 'No hay lugares por verificar' : 'Todavía no hay ninguno')
+              : 'Ningún lugar coincide con el filtro',
+          style: GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w700, color: OhtliColors.onyx),
         ),
-      );
+      ],
+    ),
+  );
 }
 
 class _CandidateCard extends StatelessWidget {
   final PlaceCandidate place;
-  final String? busyLabel;
   final bool isDark;
-  final VoidCallback onApprove, onReject;
+  final VoidCallback? onReview;
 
-  const _CandidateCard({
-    required this.place,
-    required this.busyLabel,
-    required this.isDark,
-    required this.onApprove,
-    required this.onReject,
-  });
+  const _CandidateCard({required this.place, required this.isDark, this.onReview});
 
   static String _meters(Object? v) => v is num ? '${v.round()} m' : '';
 
@@ -452,7 +357,9 @@ class _CandidateCard extends StatelessWidget {
   List<String> get _sites {
     final o = place.overture;
     final out = <String>[];
-    if (o != null && o['sitios'] is List) out.addAll((o['sitios'] as List).map((e) => e.toString()).where((s) => s.startsWith('http')));
+    if (o != null && o['sitios'] is List) {
+      out.addAll((o['sitios'] as List).map((e) => e.toString()).where((s) => s.startsWith('http')));
+    }
     final web0 = (place.denue['sitio_internet'] ?? '').toString().trim();
     if (web0.isNotEmpty) out.add(web0.startsWith('http') ? web0 : 'https://$web0');
     return out.toSet().take(3).toList();
@@ -470,134 +377,158 @@ class _CandidateCard extends StatelessWidget {
     final (Color tone, String pill) = switch (p.status) {
       kCandidateApproved => (OhtliColors.stormyTeal, 'Aprobado'),
       kCandidateRejected => (OhtliColors.warning, 'Rechazado'),
-      _ => (p.reason == 'cerrado_temporal' || p.reason == 'posible_duplicado' ? OhtliColors.warning : OhtliColors.accent,
-          kCandidateReasons[p.reason] ?? p.reason),
+      _ => (
+        p.reason == 'cerrado_temporal' || p.reason == 'posible_duplicado' ? OhtliColors.warning : OhtliColors.accent,
+        kCandidateReasons[p.reason] ?? p.reason,
+      ),
     };
     final muted = OhtliColors.onyx.withValues(alpha: 0.65);
-    final busy = busyLabel != null;
     final where = [p.colonia, p.alcaldia].where((s) => s.isNotEmpty).join(', ');
     final category = kCandidateCategories[p.categoryFinal ?? p.category] ?? p.category;
 
     Widget evidence(String source, String text) => Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 72,
-                child: Text(source, style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w700, color: OhtliColors.accentText)),
-              ),
-              Expanded(child: Text(text, style: GoogleFonts.inter(fontSize: 12, height: 1.35, color: OhtliColors.onyx))),
-            ],
-          ),
-        );
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E1E22) : Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: tone.withValues(alpha: pending ? 0.4 : 0.15)),
-      ),
-      child: Column(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          SizedBox(
+            width: 72,
+            child: Text(
+              source,
+              style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w700, color: OhtliColors.accentText),
+            ),
+          ),
+          Expanded(
+            child: Text(text, style: GoogleFonts.inter(fontSize: 12, height: 1.35, color: OhtliColors.onyx)),
+          ),
+        ],
+      ),
+    );
+
+    return Material(
+      color: isDark ? const Color(0xFF1E1E22) : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(color: tone.withValues(alpha: pending ? 0.4 : 0.15)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onReview,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: Text(p.name, style: GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w700, color: OhtliColors.onyx))),
-              const SizedBox(width: 8),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      p.name,
+                      style: GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w700, color: OhtliColors.onyx),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(color: tone.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
+                    child: Text(
+                      pill,
+                      style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w700, color: tone),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text([category, if (where.isNotEmpty) where].join(' · '), style: GoogleFonts.inter(fontSize: 12.5, color: muted)),
+              if (p.address.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(
+                  p.address,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.inter(fontSize: 12.5, color: muted),
+                ),
+              ],
+              if (p.reasonText.isNotEmpty && pending) ...[
+                const SizedBox(height: 8),
+                Text(
+                  p.reasonText,
+                  style: GoogleFonts.inter(
+                    fontSize: 12.5,
+                    fontStyle: FontStyle.italic,
+                    color: OhtliColors.onyx.withValues(alpha: 0.8),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(color: tone.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
-                child: Text(pill, style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w700, color: tone)),
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+                decoration: BoxDecoration(
+                  color: OhtliColors.stormyTeal.withValues(alpha: isDark ? 0.12 : 0.06),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    evidence('DENUE', denueText(p.denue).isEmpty ? 'Sin datos' : denueText(p.denue)),
+                    evidence('Google', googleText(p.google)),
+                    evidence('Overture', overtureText(p.overture)),
+                    if (p.similar != null)
+                      evidence(
+                        'Catálogo',
+                        'Ya tiene «${p.similar!['name']}» a ${_meters(p.similar!['distance_m'])}: revisa que no sea el mismo lugar.',
+                      ),
+                    if (_date(p.checkedAt).isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text('Consultado el ${_date(p.checkedAt)}', style: GoogleFonts.inter(fontSize: 11, color: muted)),
+                      ),
+                  ],
+                ),
+              ),
+              if (!pending && p.note.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Nota: ${p.note}',
+                  style: GoogleFonts.inter(fontSize: 12, fontStyle: FontStyle.italic, color: muted),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (p.hasLocation)
+                    TextButton.icon(
+                      onPressed: () => web.window.open(_mapsUrl, '_blank'),
+                      icon: const Icon(Icons.map_outlined, size: 16),
+                      label: const Text('Ver en Google Maps'),
+                    ),
+                  for (final s in _sites)
+                    TextButton.icon(
+                      onPressed: () => web.window.open(s, '_blank'),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                      label: Text(_host(s)),
+                    ),
+                  if (onReview != null)
+                    ElevatedButton.icon(
+                      onPressed: onReview,
+                      icon: const Icon(Icons.fact_check_rounded, size: 18),
+                      label: const Text('Revisar'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: OhtliColors.stormyTeal,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                      ),
+                    ),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          Text([category, if (where.isNotEmpty) where].join(' · '), style: GoogleFonts.inter(fontSize: 12.5, color: muted)),
-          if (p.address.isNotEmpty) ...[
-            const SizedBox(height: 2),
-            Text(p.address, maxLines: 2, overflow: TextOverflow.ellipsis, style: GoogleFonts.inter(fontSize: 12.5, color: muted)),
-          ],
-          if (p.reasonText.isNotEmpty && pending) ...[
-            const SizedBox(height: 8),
-            Text(p.reasonText, style: GoogleFonts.inter(fontSize: 12.5, fontStyle: FontStyle.italic, color: OhtliColors.onyx.withValues(alpha: 0.8))),
-          ],
-          const SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
-            decoration: BoxDecoration(
-              color: OhtliColors.stormyTeal.withValues(alpha: isDark ? 0.12 : 0.06),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                evidence('DENUE', denueText(p.denue).isEmpty ? 'Sin datos' : denueText(p.denue)),
-                evidence('Google', googleText(p.google)),
-                evidence('Overture', overtureText(p.overture)),
-                if (p.similar != null)
-                  evidence('Catálogo', 'Ya tiene «${p.similar!['name']}» a ${_meters(p.similar!['distance_m'])}: revisa que no sea el mismo lugar.'),
-                if (_date(p.checkedAt).isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text('Consultado el ${_date(p.checkedAt)}', style: GoogleFonts.inter(fontSize: 11, color: muted)),
-                  ),
-              ],
-            ),
-          ),
-          if (!pending && p.note.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text('Nota: ${p.note}', style: GoogleFonts.inter(fontSize: 12, fontStyle: FontStyle.italic, color: muted)),
-          ],
-          const SizedBox(height: 10),
-          if (busy)
-            Row(
-              children: [
-                const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-                const SizedBox(width: 10),
-                Text(busyLabel!, style: GoogleFonts.inter(fontSize: 12.5, color: muted)),
-              ],
-            )
-          else
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (p.hasLocation)
-                  TextButton.icon(
-                    onPressed: () => web.window.open(_mapsUrl, '_blank'),
-                    icon: const Icon(Icons.map_outlined, size: 16),
-                    label: const Text('Ver en Google Maps'),
-                  ),
-                for (final s in _sites)
-                  TextButton.icon(
-                    onPressed: () => web.window.open(s, '_blank'),
-                    icon: const Icon(Icons.open_in_new_rounded, size: 15),
-                    label: Text(_host(s)),
-                  ),
-                if (pending) ...[
-                  OutlinedButton(
-                    onPressed: onReject,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: OhtliColors.accent,
-                      side: BorderSide(color: OhtliColors.accent.withValues(alpha: 0.5)),
-                    ),
-                    child: const Text('Rechazar'),
-                  ),
-                  ElevatedButton.icon(
-                    onPressed: p.hasLocation ? onApprove : null,
-                    icon: const Icon(Icons.verified_rounded, size: 18),
-                    label: const Text('Aprobar'),
-                    style: ElevatedButton.styleFrom(backgroundColor: OhtliColors.stormyTeal, foregroundColor: Colors.white, elevation: 0),
-                  ),
-                ],
-              ],
-            ),
-        ],
+        ),
       ),
     );
   }

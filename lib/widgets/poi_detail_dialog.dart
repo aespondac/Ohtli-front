@@ -42,6 +42,11 @@ class PoiDetailDialog extends StatefulWidget {
   final ValueChanged<bool>? onPick;
   final bool picked;
 
+  /// Modo revisión (panel de administración): el lugar tal como lo verá la gente, sin guardar, rutas,
+  /// compartir ni reportes, y sin eventos de uso (todavía no está en el catálogo). El panel ocupa la
+  /// columna lateral en escritorio y va antes de la ficha en el celular.
+  final Widget? reviewPanel;
+
   const PoiDetailDialog({
     super.key,
     required this.poi,
@@ -52,6 +57,7 @@ class PoiDetailDialog extends StatefulWidget {
     this.surface = 'other',
     this.onPick,
     this.picked = false,
+    this.reviewPanel,
   });
 
   static void show(
@@ -112,6 +118,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
   late bool _isSaved;
   late bool _picked = widget.picked;
   bool get _pickMode => widget.onPick != null;
+  bool get _reviewMode => widget.reviewPanel != null;
 
   void _togglePick() {
     setState(() => _picked = !_picked);
@@ -164,7 +171,11 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
     _checkSavedStatus();
     // En modo elegir no se muestran viajes ni lugares cercanos: no hace falta buscarlos
     if (!_pickMode) {
-      _findMatchingPublicTrips();
+      if (_reviewMode) {
+        _isLoadingTrips = false;
+      } else {
+        _findMatchingPublicTrips();
+      }
       _findNearby();
     }
   }
@@ -301,7 +312,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
 
   @override
   void dispose() {
-    FeedbackService.dwell(widget.poi.poiId, _dwell.elapsed, surface: widget.surface);
+    if (!_reviewMode) FeedbackService.dwell(widget.poi.poiId, _dwell.elapsed, surface: widget.surface);
     _gallery.dispose();
     super.dispose();
   }
@@ -446,7 +457,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
         side: BorderSide(color: OhtliColors.cardBorder),
       ),
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: 1120, maxHeight: math.min(screenSize.height * 0.9, 860)),
+        constraints: BoxConstraints(maxWidth: _reviewMode ? 1240 : 1120, maxHeight: math.min(screenSize.height * 0.9, 860)),
         child: Stack(
           children: [
             Row(
@@ -472,7 +483,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
                     ],
                   ),
                 ),
-                SizedBox(width: asideWidth, child: _buildAside()),
+                SizedBox(width: _reviewMode ? 420 : asideWidth, child: _reviewMode ? widget.reviewPanel! : _buildAside()),
               ],
             ),
             Positioned(
@@ -536,6 +547,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
                   );
                 },
               ),
+              if (_reviewMode) SliverToBoxAdapter(child: widget.reviewPanel!),
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
                 sliver: SliverList(delegate: SliverChildListDelegate(_buildBody(isMobile: true))),
@@ -543,7 +555,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
             ],
           ),
         ),
-        _buildMobileActionBar(),
+        if (!_reviewMode) _buildMobileActionBar(),
       ],
     );
   }
@@ -794,7 +806,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
           ),
         ),
       ],
-      if (isMobile && poi.location.isValid) ...[
+      if ((isMobile || _reviewMode) && poi.location.isValid) ...[
         const SizedBox(height: 30),
         _buildTitle('UBICACIÓN', 'Cómo llegar', Icons.place_rounded, OhtliColors.stormyTeal),
         const SizedBox(height: 12),
@@ -818,15 +830,15 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
           ),
         ),
       ],
-      if (FirebaseAuth.instance.currentUser != null) ...[
+      if (FirebaseAuth.instance.currentUser != null && !_reviewMode) ...[
         const SizedBox(height: 30),
         _buildFeedbackRow(),
       ],
-      if (!_pickMode) ...[
+      if (!_pickMode && !_reviewMode) ...[
         const SizedBox(height: 30),
         _buildTripsSection(),
       ],
-      if (FirebaseAuth.instance.currentUser != null && poi.poiId.isNotEmpty) ...[
+      if (FirebaseAuth.instance.currentUser != null && poi.poiId.isNotEmpty && !_reviewMode) ...[
         const SizedBox(height: 22),
         // Algo falta o está mal: lo revisa el administrador antes de cambiarlo
         Align(
