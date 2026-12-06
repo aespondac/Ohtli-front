@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:othli_front/screens/admin/place_candidate_review.dart';
+import 'package:othli_front/screens/admin/place_fields_editor.dart';
 import 'package:othli_front/services/place_candidates_service.dart';
 
 void main() {
@@ -43,7 +44,16 @@ void main() {
 
   test('las categorías que se pueden elegir son las que acepta el motor', () {
     expect(kCandidateCategories.keys.toSet(), {
-      'restaurant', 'cafe', 'bakery', 'bar', 'nightclub', 'books', 'museum', 'theatre', 'arts_centre', 'cinema',
+      'restaurant',
+      'cafe',
+      'bakery',
+      'bar',
+      'nightclub',
+      'books',
+      'museum',
+      'theatre',
+      'arts_centre',
+      'cinema',
     });
   });
 
@@ -80,5 +90,105 @@ void main() {
     expect(cleanSpaces('  La Reina   Roma '), 'La Reina Roma');
     expect(postalCode(2490), '02490');
     expect(postalCode('06700'), '06700');
+  });
+
+  test('un lugar del catálogo que mandó un agente, con sus solicitudes y sugerencias', () {
+    final c = PlaceCandidate.fromJson({
+      'poi_id': 'osm_1',
+      'name': 'Café Tacuba',
+      'category': 'restaurant',
+      'location': {'lat': 19.43, 'lng': -99.13},
+      'tipo': 'existente',
+      'motivo': 'horario_dudoso',
+      'motivo_texto': 'Tres viajes llegaron con el lugar cerrado.',
+      'agentes': ['critico', 'evaluador'],
+      'solicitudes': [
+        {
+          'agente': 'evaluador',
+          'motivo': 'horario_dudoso',
+          'detalle': 'Tres viajes llegaron con el lugar cerrado.',
+          'evidencia': {
+            'viajes': ['a', 'b'],
+          },
+          'sugerencias': {'opening_hours': 'Tu-Su 14:00-22:00'},
+          'pedido_el': '2026-12-06T12:00:00+00:00',
+          'veces': 2,
+        },
+        {
+          'agente': 'critico',
+          'motivo': 'queja_usuarios',
+          'detalle': 'Quejas de precio.',
+          'sugerencias': {'price_level': 3},
+        },
+      ],
+      'status': 'pendiente',
+    });
+    expect(c.isExisting, isTrue);
+    expect(c.agents, ['critico', 'evaluador']);
+    expect(c.requests.first.times, 2);
+    expect(c.suggestions, {'opening_hours': 'Tu-Su 14:00-22:00', 'price_level': 3});
+    expect(c.verify, isEmpty);
+    // Los de la cola anterior al cambio son del alta y los mandó el Recolector.
+    final old = PlaceCandidate.fromJson({'poi_id': 'denue_1', 'name': 'X', 'motivo': 'probable'});
+    expect(old.isExisting, isFalse);
+    expect(old.agents, ['recolector']);
+    expect(humanizeKey('horario_dudoso'), 'Horario dudoso');
+  });
+
+  test('la vista previa trae los datos editables', () {
+    final p = CandidatePreview.fromJson({
+      'tipo': 'existente',
+      'place': {'name': 'X'},
+      'correcciones': {},
+      'campos': [
+        {'key': 'price_level', 'label': 'Nivel de precio', 'group': 'publico', 'type': 'entero', 'min': 0, 'max': 4},
+        {
+          'key': 'feedback_boost',
+          'label': 'feedback_boost',
+          'group': 'interno',
+          'type': 'numero',
+          'editable': false,
+          'why_not': 'Lo recalcula',
+        },
+      ],
+    });
+    expect(p.kind, 'existente');
+    expect((p.fields.first.isPublic, p.fields.first.max), (true, 4));
+    expect((p.fields.last.editable, p.fields.last.whyNot), (false, 'Lo recalcula'));
+  });
+
+  test('lee lo que se escribe en cada tipo de dato', () {
+    const entero = FieldSpec(key: 'price_level', label: 'Nivel', group: 'publico', type: 'entero', min: 0, max: 4);
+    expect(parseFieldText(entero, '2'), (2, null));
+    expect(parseFieldText(entero, '7').$2, isNotNull);
+    expect(parseFieldText(entero, 'dos').$2, isNotNull);
+    expect(parseFieldText(entero, ''), (null, null)); // vacío = sin dato
+    const name = FieldSpec(key: 'name', label: 'Nombre', group: 'publico', type: 'texto', min: 2, max: 120);
+    expect(parseFieldText(name, '  La  Reina ').$1, 'La Reina');
+    expect(parseFieldText(name, '').$2, isNotNull); // no puede quedar vacío
+    const mapa = FieldSpec(key: 'oep_axes', label: 'Ejes', group: 'interno', type: 'mapa');
+    expect(parseFieldText(mapa, '{"a": 1}').$1, {'a': 1});
+    expect(parseFieldText(mapa, '{no').$2, isNotNull);
+    const loc = FieldSpec(key: 'location', label: 'Ubicación', group: 'publico', type: 'ubicacion');
+    expect(parseFieldText(loc, '19.43, -99.13').$1, {'lat': 19.43, 'lng': -99.13});
+    expect(fieldText(loc, {'lat': 19.43, 'lng': -99.13}), '19.43, -99.13');
+    const url = FieldSpec(key: 'photo_url', label: 'Foto', group: 'publico', type: 'url');
+    expect(parseFieldText(url, 'http://x').$2, isNotNull);
+    expect(sameValue(2, 2.0), isTrue);
+    expect(sameValue({'a': 1, 'b': 2}, {'b': 2, 'a': 1}), isTrue);
+    expect(fieldSummary(null), 'Sin dato');
+    expect(fieldSummary(true), 'Sí');
+    const cat = FieldSpec(key: 'category', label: 'Categoría', group: 'publico', type: 'opcion');
+    expect(optionLabel(cat, 'museum'), 'Museo (museum)');
+    expect(optionLabel(cat, ''), 'Sin dato');
+  });
+
+  test('el error del motor se muestra tal cual; sin detalle, el aviso genérico', () {
+    expect(
+      engineError(StateError('Horario: no entiendo «lunes a viernes».'), 'Intenta de nuevo.'),
+      'Horario: no entiendo «lunes a viernes».',
+    );
+    expect(engineError(StateError('El servidor respondió 500.'), 'Intenta de nuevo.'), 'Intenta de nuevo.');
+    expect(engineError(Exception('boom'), 'Intenta de nuevo.'), 'Intenta de nuevo.');
   });
 }

@@ -2,18 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:web/web.dart' as web;
 import '../../config/admin.dart';
+import '../../models/poi_model.dart';
 import '../../services/place_candidates_service.dart';
 import '../../theme/colors.dart';
 import '../../utils/friendly_errors.dart';
 import 'place_candidate_review.dart';
 
-/// Lugares por verificar (solo superusuario).
+/// Lugares por verificar (solo superusuario): la revisión humana del SMA.
 ///
-/// El alta desde DENUE solo da de alta lo que Google confirma con el giro correcto. Lo que puede
-/// ser real pero no se confirmó solo llega aquí con su evidencia (DENUE, Google, Overture). Cada
-/// tarjeta abre la revisión (place_candidate_review.dart): la ficha completa como la verá la gente
-/// y, aparte, lo que hay que verificar, con los datos editables. Aprobar lo da de alta con esa ficha;
-/// rechazar lo deja fuera para siempre (el alta no lo vuelve a proponer).
+/// Llegan dos tipos de lugares:
+///  - candidatos del alta de DENUE que Google no confirmó solo, con su evidencia (DENUE, Google,
+///    Overture). Aprobar los da de alta; rechazar los deja fuera para siempre.
+///  - lugares del catálogo que un agente (Evaluador, Crítico, Curador…) pidió que viera una persona,
+///    con su motivo, evidencia y sugerencias. Aprobar guarda las correcciones y los marca
+///    verificados; rechazar los saca del catálogo.
+/// Cada tarjeta abre la revisión (place_candidate_review.dart): la ficha completa, lo que hay que
+/// verificar y todos los datos editables.
 class PlaceCandidatesPage extends StatefulWidget {
   const PlaceCandidatesPage({super.key});
 
@@ -24,6 +28,8 @@ class PlaceCandidatesPage extends StatefulWidget {
 class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
   String _status = kCandidatePending;
   String? _reason; // null = todos
+  String? _agent; // null = todos
+  Map<String, String> _agentNames = kAgentNames;
   String _query = '';
   List<PlaceCandidate>? _places;
   Map<String, String> _reasonTexts = const {};
@@ -46,6 +52,7 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
       setState(() {
         _places = res.places;
         _reasonTexts = res.reasonTexts;
+        _agentNames = res.agentNames;
       });
     } catch (e) {
       if (mounted) setState(() => _error = e);
@@ -60,9 +67,22 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
     return out;
   }
 
+  Map<String, int> get _agentCounts {
+    final out = <String, int>{};
+    for (final p in _places ?? const <PlaceCandidate>[]) {
+      for (final a in p.agents) {
+        out[a] = (out[a] ?? 0) + 1;
+      }
+    }
+    return out;
+  }
+
+  String _reasonLabel(String key) => kCandidateReasons[key] ?? humanizeKey(key);
+
   List<PlaceCandidate> get _visible {
     final q = _norm(_query);
     return (_places ?? const <PlaceCandidate>[])
+        .where((p) => _agent == null || p.agents.contains(_agent))
         .where((p) => _reason == null || p.reason == _reason)
         .where((p) => q.isEmpty || _norm('${p.name} ${p.colonia} ${p.alcaldia} ${p.address}').contains(q))
         .toList();
@@ -107,10 +127,11 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
       children: [
         Text(
           _status == kCandidatePending
-              ? 'Lugares de DENUE que Google no pudo confirmar solos. Ábrelos para ver la ficha completa, corregir lo que no cuadre y decidir.'
+              ? 'Lugares que un agente no pudo resolver solo: candidatos de DENUE que Google no confirmó y lugares del '
+                    'catálogo que un agente pidió revisar. Ábrelos para ver la ficha completa, corregir cualquier dato y decidir.'
               : _status == kCandidateApproved
-              ? 'Lugares que ya diste de alta desde esta cola.'
-              : 'Lugares que rechazaste: el alta ya no los propone.',
+              ? 'Lugares que diste de alta o verificaste desde esta cola.'
+              : 'Lugares que rechazaste: el alta ya no los propone y los del catálogo salieron de él.',
           style: GoogleFonts.inter(fontSize: 13, height: 1.4, color: muted),
         ),
         const SizedBox(height: 12),
@@ -136,18 +157,41 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
               selected: _reason == null,
               onSelected: (_) => setState(() => _reason = null),
             ),
-            for (final e in kCandidateReasons.entries)
-              if ((counts[e.key] ?? 0) > 0)
-                Tooltip(
-                  message: _reasonTexts[e.key] ?? '',
-                  child: ChoiceChip(
-                    label: Text('${e.value} · ${counts[e.key]}', style: GoogleFonts.inter(fontSize: 12.5)),
-                    selected: _reason == e.key,
-                    onSelected: (_) => setState(() => _reason = _reason == e.key ? null : e.key),
-                  ),
+            for (final key in [
+              ...kCandidateReasons.keys.where(counts.containsKey),
+              ...counts.keys.where((k) => !kCandidateReasons.containsKey(k)),
+            ])
+              Tooltip(
+                message: _reasonTexts[key] ?? '',
+                child: ChoiceChip(
+                  label: Text('${_reasonLabel(key)} · ${counts[key]}', style: GoogleFonts.inter(fontSize: 12.5)),
+                  selected: _reason == key,
+                  onSelected: (_) => setState(() => _reason = _reason == key ? null : key),
                 ),
+              ),
           ],
         ),
+        if (_agentCounts.length > 1 || _agentCounts.keys.any((a) => a != 'recolector')) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text('Lo mandó:', style: GoogleFonts.inter(fontSize: 12.5, color: muted)),
+              for (final e in _agentCounts.entries)
+                ChoiceChip(
+                  avatar: const Icon(Icons.smart_toy_outlined, size: 15),
+                  label: Text(
+                    '${_agentNames[e.key] ?? humanizeKey(e.key)} · ${e.value}',
+                    style: GoogleFonts.inter(fontSize: 12.5),
+                  ),
+                  selected: _agent == e.key,
+                  onSelected: (_) => setState(() => _agent = _agent == e.key ? null : e.key),
+                ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -161,7 +205,10 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
         backgroundColor: bg,
         appBar: AppBar(backgroundColor: Colors.transparent, elevation: 0),
         body: Center(
-          child: Text('Esta sección es solo para el administrador de Ohtli.', style: GoogleFonts.inter(color: OhtliColors.onyx)),
+          child: Text(
+            'Esta sección es solo para el administrador de Ohtli.',
+            style: GoogleFonts.inter(color: OhtliColors.onyx),
+          ),
         ),
       );
     }
@@ -238,6 +285,7 @@ class _PlaceCandidatesPageState extends State<PlaceCandidatesPage> {
                 setState(() {
                   _status = v;
                   _reason = null;
+                  _agent = null;
                 });
                 _load();
               },
@@ -378,13 +426,16 @@ class _CandidateCard extends StatelessWidget {
       kCandidateApproved => (OhtliColors.stormyTeal, 'Aprobado'),
       kCandidateRejected => (OhtliColors.warning, 'Rechazado'),
       _ => (
-        p.reason == 'cerrado_temporal' || p.reason == 'posible_duplicado' ? OhtliColors.warning : OhtliColors.accent,
-        kCandidateReasons[p.reason] ?? p.reason,
+        p.isExisting || p.reason == 'cerrado_temporal' || p.reason == 'posible_duplicado'
+            ? OhtliColors.warning
+            : OhtliColors.accent,
+        kCandidateReasons[p.reason] ?? humanizeKey(p.reason),
       ),
     };
     final muted = OhtliColors.onyx.withValues(alpha: 0.65);
     final where = [p.colonia, p.alcaldia].where((s) => s.isNotEmpty).join(', ');
-    final category = kCandidateCategories[p.categoryFinal ?? p.category] ?? p.category;
+    final category =
+        kCandidateCategories[p.categoryFinal ?? p.category] ?? Poi.categoryLabel(p.categoryFinal ?? p.category);
 
     Widget evidence(String source, String text) => Padding(
       padding: const EdgeInsets.only(top: 6),
@@ -431,7 +482,10 @@ class _CandidateCard extends StatelessWidget {
                   const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(color: tone.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
+                    decoration: BoxDecoration(
+                      color: tone.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
                     child: Text(
                       pill,
                       style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w700, color: tone),
@@ -440,7 +494,10 @@ class _CandidateCard extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 4),
-              Text([category, if (where.isNotEmpty) where].join(' · '), style: GoogleFonts.inter(fontSize: 12.5, color: muted)),
+              Text(
+                [if (p.isExisting) 'En el catálogo', category, if (where.isNotEmpty) where].join(' · '),
+                style: GoogleFonts.inter(fontSize: 12.5, color: muted),
+              ),
               if (p.address.isNotEmpty) ...[
                 const SizedBox(height: 2),
                 Text(
@@ -472,19 +529,35 @@ class _CandidateCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    evidence('DENUE', denueText(p.denue).isEmpty ? 'Sin datos' : denueText(p.denue)),
-                    evidence('Google', googleText(p.google)),
-                    evidence('Overture', overtureText(p.overture)),
-                    if (p.similar != null)
-                      evidence(
-                        'Catálogo',
-                        'Ya tiene «${p.similar!['name']}» a ${_meters(p.similar!['distance_m'])}: revisa que no sea el mismo lugar.',
-                      ),
-                    if (_date(p.checkedAt).isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text('Consultado el ${_date(p.checkedAt)}', style: GoogleFonts.inter(fontSize: 11, color: muted)),
-                      ),
+                    if (p.isExisting)
+                      for (final r in p.requests)
+                        evidence(
+                          kAgentNames[r.agent] ?? humanizeKey(r.agent),
+                          [
+                            '${humanizeKey(r.reason)}: ${r.detail}',
+                            if (r.times > 1) '(${r.times} veces)',
+                            if (r.suggestions.isNotEmpty)
+                              'Sugiere cambiar ${r.suggestions.keys.map((k) => kFieldShortLabels[k] ?? k).join(', ')}.',
+                          ].join(' '),
+                        ),
+                    if (!p.isExisting) ...[
+                      evidence('DENUE', denueText(p.denue).isEmpty ? 'Sin datos' : denueText(p.denue)),
+                      evidence('Google', googleText(p.google)),
+                      evidence('Overture', overtureText(p.overture)),
+                      if (p.similar != null)
+                        evidence(
+                          'Catálogo',
+                          'Ya tiene «${p.similar!['name']}» a ${_meters(p.similar!['distance_m'])}: revisa que no sea el mismo lugar.',
+                        ),
+                      if (_date(p.checkedAt).isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text(
+                            'Consultado el ${_date(p.checkedAt)}',
+                            style: GoogleFonts.inter(fontSize: 11, color: muted),
+                          ),
+                        ),
+                    ],
                   ],
                 ),
               ),

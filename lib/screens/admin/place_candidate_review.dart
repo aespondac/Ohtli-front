@@ -4,15 +4,19 @@ import 'package:web/web.dart' as web;
 import '../../models/poi_model.dart';
 import '../../services/place_candidates_service.dart';
 import '../../theme/colors.dart';
-import '../../utils/friendly_errors.dart';
 import '../../widgets/ohtli_ui.dart';
 import '../../widgets/poi_detail_dialog.dart';
+import 'place_fields_editor.dart';
 
-/// Revisión de un lugar candidato (solo superusuario).
+export 'place_fields_editor.dart' show parseCoords;
+
+/// Revisión humana de un lugar (solo superusuario).
 ///
-/// A la izquierda, la ficha completa tal como la verá la gente (la arma el motor igual que el alta y
-/// la guarda, así que lo que se ve es lo que se da de alta). Aparte, lo que hay que verificar: por qué
-/// cayó a revisión y qué dice cada fuente de cada dato, con los datos editables y la decisión.
+/// A la izquierda, la ficha completa tal como la verá la gente. Aparte, lo que hay que verificar:
+///  - alta (candidato de DENUE): por qué cayó a revisión y qué dice cada fuente de cada dato. La
+///    ficha la arma el motor igual que el alta y la guarda: lo que se ve es lo que se da de alta.
+///  - existente (ya en el catálogo): qué agente lo mandó, por qué, su evidencia y lo que sugiere.
+/// En los dos, «Toda la ficha» deja corregir cualquier dato, el que ve la gente y el interno.
 class PlaceCandidateReview extends StatefulWidget {
   final PlaceCandidate candidate;
   const PlaceCandidateReview({super.key, required this.candidate});
@@ -37,14 +41,6 @@ class _Src {
   const _Src(this.source, this.text, {this.agrees, this.use});
 }
 
-/// Coordenadas pegadas a mano o desde Google Maps ("19.41, -99.16" o un enlace con @19.41,-99.16).
-(double, double)? parseCoords(String text) {
-  final m = RegExp(r'(-?\d{1,2}\.\d+)\s*[,\s]\s*(-?\d{1,3}\.\d+)').firstMatch(text);
-  if (m == null) return null;
-  final lat = double.tryParse(m.group(1)!), lng = double.tryParse(m.group(2)!);
-  return lat == null || lng == null ? null : (lat, lng);
-}
-
 /// Código postal de cinco dígitos (DENUE lo guarda como número: 2490 es 02490).
 String postalCode(Object? cp) {
   final t = (cp ?? '').toString().trim();
@@ -65,8 +61,11 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
   late String _alcaldia = c.alcaldia;
   late String _status = c.initialStatus;
 
-  Map<String, dynamic>? _place; // ficha que armó el motor
+  Map<String, dynamic>? _place; // ficha que armó el motor (alta) o la del catálogo (existente)
   String? _builtKey; // nombre|categoría|ubicación con que se armó
+  List<FieldSpec> _specs = const []; // todos los datos que se pueden editar
+  final Map<String, dynamic> _edits = {}; // correcciones de «Toda la ficha» (válidas)
+  final Map<String, String> _badFields = {}; // textos que no se entienden
   bool _loadingPreview = true;
   Object? _previewError;
   String? _busy;
@@ -100,11 +99,18 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
     return '${cleanSpaces(_name.text)}|$_category|${loc?.$1.toStringAsFixed(6)}|${loc?.$2.toStringAsFixed(6)}';
   }
 
-  bool get _stale => _place != null && _builtKey != null && _builtKey != _key;
+  bool get _stale => !c.isExisting && _place != null && _builtKey != null && _builtKey != _key;
+
+  /// Datos del alta que se editan en «Por verificar» (no en «Toda la ficha»).
+  static const Set<String> _verifyKeys = {'name', 'category', 'address', 'alcaldia', 'location', 'operational_status'};
 
   /// Solo los datos que el administrador cambió (lo demás queda como lo trajeron las fuentes).
-  Map<String, dynamic> get _fields {
+  Map<String, dynamic> get _fields => {..._verifyFields, ..._edits};
+
+  /// Lo que se corrigió en «Por verificar» (solo el alta).
+  Map<String, dynamic> get _verifyFields {
     final out = <String, dynamic>{};
+    if (c.isExisting) return out;
     final name = cleanSpaces(_name.text);
     if (name != c.name) out['name'] = name;
     if (_category != c.category) out['category'] = _category;
@@ -126,9 +132,17 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
     'operational_status': 'estado',
   };
 
+  String _label(String key) {
+    final spec = _specs.where((f) => f.key == key).firstOrNull;
+    return _fieldNames[key] ?? spec?.label.toLowerCase() ?? kFieldShortLabels[key] ?? key;
+  }
+
   String? get _invalid {
-    if (cleanSpaces(_name.text).length < 2) return 'Falta el nombre.';
-    if (_location == null) return 'Las coordenadas no se entienden. Usa «19.4141, -99.1602».';
+    if (!c.isExisting) {
+      if (cleanSpaces(_name.text).length < 2) return 'Falta el nombre.';
+      if (_location == null) return 'Las coordenadas no se entienden. Usa «19.4141, -99.1602».';
+    }
+    if (_badFields.isNotEmpty) return 'Revisa: ${_badFields.keys.map(_label).join(', ')}.';
     return null;
   }
 
@@ -139,11 +153,13 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
     });
     final key = _key;
     try {
-      final res = await PlaceCandidatesService.preview(c.id, fields: _invalid == null ? _fields : const {});
+      final ok = !c.isExisting && cleanSpaces(_name.text).length >= 2 && _location != null;
+      final res = await PlaceCandidatesService.preview(c.id, fields: ok ? _verifyFields : const {});
       if (!mounted) return;
       setState(() {
         _place = res.place;
-        _builtKey = _invalid == null ? key : '${c.name}|${c.category}|${c.lat?.toStringAsFixed(6)}|${c.lng?.toStringAsFixed(6)}';
+        if (res.fields.isNotEmpty) _specs = res.fields;
+        _builtKey = ok ? key : '${c.name}|${c.category}|${c.lat?.toStringAsFixed(6)}|${c.lng?.toStringAsFixed(6)}';
         _loadingPreview = false;
       });
     } catch (e) {
@@ -159,8 +175,18 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
   /// La ficha que se ve: la del motor (o una mínima mientras llega) con las correcciones encima.
   Poi get _poi {
     final base = Map<String, dynamic>.from(
-      _place ?? {'poi_id': c.id, 'actividad_economica': (c.denue['actividad'] ?? '').toString()},
-    );
+      _place ??
+          {
+            'poi_id': c.id,
+            'name': c.name,
+            'category': c.category,
+            'address': c.address,
+            'alcaldia': c.alcaldia,
+            'location': {'lat': c.lat, 'lng': c.lng},
+            'actividad_economica': (c.denue['actividad'] ?? '').toString(),
+          },
+    )..addAll(_edits);
+    if (c.isExisting) return Poi.fromMap(base..['poi_id'] = c.id, c.id);
     final loc = _location;
     base
       ..['poi_id'] = c.id
@@ -173,35 +199,49 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
   }
 
   Future<void> _decide({required bool approve}) async {
-    final name = cleanSpaces(_name.text);
+    final name = cleanSpaces(_name.text).isEmpty ? c.name : cleanSpaces(_name.text);
+    final shownName = (_edits['name'] ?? name).toString();
     if (approve && _invalid != null) {
       _toast(_invalid!, error: true);
       return;
     }
     final fields = approve ? _fields : const <String, dynamic>{};
-    final changed = fields.keys.map((k) => _fieldNames[k] ?? k).join(', ');
+    final changed = fields.keys.map(_label).join(', ');
+    final existing = c.isExisting;
+    final String title;
+    final List<String> body;
+    if (approve) {
+      title = existing ? '¿Guardar «$shownName» como verificado?' : '¿Dar de alta «$shownName»?';
+      body = [
+        existing
+            ? (changed.isEmpty
+                  ? 'No cambias ningún dato: queda anotado que lo revisaste y que está bien.'
+                  : 'Se guardan tus correcciones en el catálogo y la gente las verá en la ficha.')
+            : 'Entra al catálogo con la ficha que estás viendo y el recomendador lo podrá usar.',
+        if (changed.isNotEmpty) 'Corriges: $changed.',
+        if (changed.isNotEmpty) 'Lo que corriges queda fijo: los refrescos automáticos ya no lo cambian.',
+        if (_edits.containsKey('semantic_description')) 'Cambiaste la receta: el vector se vuelve a calcular.',
+        if (!existing && _status == 'closed_temporarily') 'Entrará como cerrado temporalmente.',
+        if (_stale) 'Cambiaste el nombre, la categoría o la ubicación: la descripción se vuelve a armar al guardar.',
+        'Queda anotado que lo revisaste tú y quién lo mandó a revisión.',
+      ];
+    } else {
+      title = existing ? '¿Sacar «${c.name}» del catálogo?' : '¿Rechazar «${c.name}»?';
+      body = [
+        existing
+            ? 'Deja de aparecer en la app y en las recomendaciones. Queda anotado quién lo sacó y por qué; '
+                  'se puede volver a meter desde el motor.'
+            : 'No entrará al catálogo y el alta no lo volverá a proponer.',
+        if (_note.text.trim().isNotEmpty) 'Motivo: ${_note.text.trim()}',
+      ];
+    }
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(
-          approve ? '¿Dar de alta «$name»?' : '¿Rechazar «${c.name}»?',
-          style: GoogleFonts.outfit(fontWeight: FontWeight.w700),
-        ),
+        title: Text(title, style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
         content: SizedBox(
           width: 440,
-          child: Text(
-            approve
-                ? [
-                    'Entra al catálogo con la ficha que estás viendo y el recomendador lo podrá usar.',
-                    if (changed.isNotEmpty) 'Corriges: $changed.',
-                    if (_status == 'closed_temporarily') 'Entrará como cerrado temporalmente.',
-                    if (_stale) 'Cambiaste el nombre, la categoría o la ubicación: la descripción se vuelve a armar al guardar.',
-                    'Queda anotado que lo aprobaste tú y por qué estaba en revisión.',
-                  ].join('\n\n')
-                : 'No entrará al catálogo y el alta no lo volverá a proponer.'
-                      '${_note.text.trim().isEmpty ? '' : '\n\nMotivo: ${_note.text.trim()}'}',
-            style: GoogleFonts.inter(fontSize: 13.5, height: 1.45),
-          ),
+          child: Text(body.join('\n\n'), style: GoogleFonts.inter(fontSize: 13.5, height: 1.45)),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
@@ -211,7 +251,7 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
               backgroundColor: approve ? OhtliColors.stormyTeal : OhtliColors.accentFill,
               foregroundColor: Colors.white,
             ),
-            child: Text(approve ? 'Dar de alta' : 'Rechazar'),
+            child: Text(_actionLabel(approve)),
           ),
         ],
       ),
@@ -224,13 +264,22 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
       } else {
         await PlaceCandidatesService.reject(c.id, note: _note.text.trim());
       }
-      if (mounted) Navigator.of(context).pop(approve ? '«$name» ya está en el catálogo.' : '«${c.name}» quedó fuera.');
+      if (!mounted) return;
+      Navigator.of(context).pop(switch ((approve, existing)) {
+        (true, true) => '«$shownName» quedó verificado${changed.isEmpty ? '' : ' con tus correcciones'}.',
+        (true, false) => '«$shownName» ya está en el catálogo.',
+        (false, true) => '«${c.name}» salió del catálogo.',
+        (false, false) => '«${c.name}» quedó fuera.',
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() => _busy = null);
-      _toast(friendlyError(e, fallback: 'No se pudo completar. Intenta de nuevo.'), error: true);
+      _toast(engineError(e, 'No se pudo completar. Intenta de nuevo.'), error: true);
     }
   }
+
+  String _actionLabel(bool approve) =>
+      c.isExisting ? (approve ? 'Guardar y verificar' : 'Sacar del catálogo') : (approve ? 'Dar de alta' : 'Rechazar');
 
   void _toast(String msg, {bool error = false}) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -425,7 +474,11 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
                   ),
                   child: Text(
                     'Motivo de la revisión',
-                    style: GoogleFonts.inter(fontSize: 10.5, fontWeight: FontWeight.w700, color: OhtliColors.warningText),
+                    style: GoogleFonts.inter(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: OhtliColors.warningText,
+                    ),
                   ),
                 ),
             ],
@@ -451,7 +504,10 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
     onPressed: () => web.window.open(url, '_blank'),
     icon: Icon(icon, size: 15),
     label: Text(label, style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600)),
-    style: TextButton.styleFrom(foregroundColor: OhtliColors.stormyTeal, padding: const EdgeInsets.symmetric(horizontal: 6)),
+    style: TextButton.styleFrom(
+      foregroundColor: OhtliColors.stormyTeal,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+    ),
   );
 
   List<Widget> _dataItems() {
@@ -494,7 +550,12 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
         label: 'Nombre',
         icon: Icons.badge_outlined,
         flagged: c.flagged == 'nombre',
-        editor: TextField(controller: _name, enabled: _busy == null, style: _fieldStyle, decoration: _input('Nombre del lugar')),
+        editor: TextField(
+          controller: _name,
+          enabled: _busy == null,
+          style: _fieldStyle,
+          decoration: _input('Nombre del lugar'),
+        ),
         sources: [
           nameSrc('DENUE', n['denue'], title: true),
           googleName,
@@ -509,7 +570,8 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
         sources: [
           _Src('DENUE', (cat['denue'] ?? 'Sin dato').toString()),
           _Src('Google', googleType.isEmpty ? (c.google == null ? 'Sin consulta' : 'Sin dato') : googleType),
-          if (c.overture != null) _Src('Overture', _human(cat['overture']).isEmpty ? 'Sin dato' : _human(cat['overture'])),
+          if (c.overture != null)
+            _Src('Overture', _human(cat['overture']).isEmpty ? 'Sin dato' : _human(cat['overture'])),
         ],
       ),
       _item(
@@ -556,7 +618,12 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
         editor: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(controller: _address, enabled: _busy == null, style: _fieldStyle, decoration: _input('Calle y número')),
+            TextField(
+              controller: _address,
+              enabled: _busy == null,
+              style: _fieldStyle,
+              decoration: _input('Calle y número'),
+            ),
             const SizedBox(height: 8),
             _dropdown(_alcaldia, {for (final a in kCdmxAlcaldias) a: a}, (v) => _alcaldia = v),
           ],
@@ -579,9 +646,17 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
         sources: [
           _Src('DENUE', 'Es el punto de DENUE (INEGI)'),
           if (ub['google_m'] is num)
-            _Src('Google', 'Lo ubica a ${_meters(ub['google_m'])} de este punto', agrees: (ub['google_m'] as num) <= 150),
+            _Src(
+              'Google',
+              'Lo ubica a ${_meters(ub['google_m'])} de este punto',
+              agrees: (ub['google_m'] as num) <= 150,
+            ),
           if (ub['overture_m'] is num)
-            _Src('Overture', 'Lo ubica a ${_meters(ub['overture_m'])} de este punto', agrees: (ub['overture_m'] as num) <= 150),
+            _Src(
+              'Overture',
+              'Lo ubica a ${_meters(ub['overture_m'])} de este punto',
+              agrees: (ub['overture_m'] as num) <= 150,
+            ),
         ],
         hint: 'Para moverlo, en Google Maps haz clic derecho sobre el lugar, copia las coordenadas y pégalas aquí.',
         links: [_link('Ver en Google Maps', _mapsUrl, icon: Icons.map_outlined)],
@@ -602,9 +677,16 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            'POR QUÉ ESTÁ EN REVISIÓN',
-            style: OhtliUi.eyebrow(c.reason == 'probable' ? OhtliColors.accentText : OhtliColors.warningText),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'POR QUÉ ESTÁ EN REVISIÓN',
+                  style: OhtliUi.eyebrow(c.reason == 'probable' ? OhtliColors.accentText : OhtliColors.warningText),
+                ),
+              ),
+              for (final a in c.agents) agentChip(a),
+            ],
           ),
           const SizedBox(height: 6),
           Text(
@@ -618,11 +700,136 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
     );
   }
 
+  /// Pastilla con el agente que mandó el lugar a revisión.
+  static Widget agentChip(String agent) => Container(
+    margin: const EdgeInsets.only(left: 6),
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+    decoration: BoxDecoration(
+      color: OhtliColors.stormyTeal.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.smart_toy_outlined, size: 12, color: OhtliColors.stormyTeal),
+        const SizedBox(width: 4),
+        Text(
+          kAgentNames[agent] ?? humanizeKey(agent),
+          style: GoogleFonts.inter(fontSize: 10.5, fontWeight: FontWeight.w700, color: OhtliColors.stormyTeal),
+        ),
+      ],
+    ),
+  );
+
+  static String _date(String? iso) {
+    final d = iso == null ? null : DateTime.tryParse(iso);
+    return d == null ? '' : '${d.day}/${d.month}/${d.year}';
+  }
+
+  /// Evidencia que dejó un agente: un renglón por dato (o el texto, si no es un mapa).
+  List<Widget> _evidence(Object? ev) {
+    if (ev == null) return const [];
+    final rows = ev is Map
+        ? ev.entries.map((e) => _Src(humanizeKey(e.key.toString()), fieldSummary(e.value, max: 220)))
+        : [_Src('Evidencia', fieldSummary(ev, max: 400))];
+    return rows.map(_sourceRow).toList();
+  }
+
+  /// Qué agente lo mandó y por qué (lugares del catálogo).
+  Widget _requestsCard() => Container(
+    margin: const EdgeInsets.only(top: 16),
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: OhtliColors.warning.withValues(alpha: 0.1),
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: OhtliColors.warning.withValues(alpha: 0.35)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('QUIÉN LO MANDÓ Y POR QUÉ', style: OhtliUi.eyebrow(OhtliColors.warningText)),
+        if (c.requests.isEmpty) ...[
+          const SizedBox(height: 6),
+          Text(c.reasonText, style: GoogleFonts.inter(fontSize: 13, height: 1.45, color: OhtliColors.onyx)),
+        ],
+        for (final r in c.requests) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  humanizeKey(r.reason),
+                  style: GoogleFonts.outfit(fontSize: 16, fontWeight: FontWeight.w800, color: OhtliColors.onyx),
+                ),
+              ),
+              agentChip(r.agent),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(r.detail, style: GoogleFonts.inter(fontSize: 13, height: 1.45, color: OhtliColors.onyx)),
+          ..._evidence(r.evidence),
+          if (r.suggestions.isNotEmpty)
+            _sourceRow(
+              _Src(
+                'Sugiere',
+                r.suggestions.entries.map((e) => '${_label(e.key)}: ${fieldSummary(e.value, max: 80)}').join(' · '),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              [
+                if (_date(r.askedAt).isNotEmpty) 'Lo pidió el ${_date(r.askedAt)}',
+                if (r.times > 1) '${r.times} veces (la última el ${_date(r.lastAt)})',
+              ].join(' · '),
+              style: GoogleFonts.inter(fontSize: 11.5, color: OhtliColors.subtleText),
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
+
+  /// «Toda la ficha»: cualquier dato, el que ve la gente y el interno.
+  List<Widget> _allFields() => [
+    const SizedBox(height: 20),
+    Text('TODA LA FICHA', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
+    const SizedBox(height: 2),
+    Text(
+      c.isExisting
+          ? 'Corrige cualquier dato. La ficha de la izquierda cambia al momento; se guarda al verificar.'
+          : 'Cualquier otro dato de la ficha que armó el motor. Nombre, categoría, estado, dirección y ubicación se corrigen arriba.',
+      style: GoogleFonts.inter(fontSize: 12.5, height: 1.4, color: OhtliColors.subtleText),
+    ),
+    const SizedBox(height: 8),
+    if (_specs.isEmpty)
+      Text(
+        _loadingPreview ? 'Cargando los datos…' : 'Sin la ficha del motor no se pueden editar los demás datos.',
+        style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText),
+      )
+    else
+      PlaceFieldsEditor(
+        fields: _specs,
+        place: _place ?? const {},
+        edits: _edits,
+        errors: _badFields,
+        skip: c.isExisting ? const {} : _verifyKeys,
+        suggestions: c.suggestions,
+        enabled: _busy == null,
+        onEdit: (k, v) => setState(() => _edits[k] = v),
+        onReset: (k) => setState(() => _edits.remove(k)),
+        onError: (k, e) => setState(() => e == null ? _badFields.remove(k) : _badFields[k] = e),
+      ),
+  ];
+
   Widget _previewState() {
     Widget row(Widget lead, String text, {Widget? action}) => Container(
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
-      decoration: BoxDecoration(color: OhtliColors.stormyTeal.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(
+        color: OhtliColors.stormyTeal.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+      ),
       child: Row(
         children: [
           lead,
@@ -637,13 +844,13 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
     if (_loadingPreview) {
       return row(
         const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-        'Armando la ficha como quedará en el catálogo…',
+        c.isExisting ? 'Cargando la ficha del catálogo…' : 'Armando la ficha como quedará en el catálogo…',
       );
     }
     if (_previewError != null) {
       return row(
         Icon(Icons.cloud_off_rounded, size: 18, color: OhtliColors.warningText),
-        'No se pudo armar la ficha: ${friendlyError(_previewError!, fallback: 'intenta de nuevo')}. Lo que ves son solo los datos de las fuentes.',
+        'No se pudo armar la ficha: ${engineError(_previewError!, 'intenta de nuevo')}. Lo que ves son solo los datos de las fuentes.',
         action: TextButton(onPressed: _loadPreview, child: const Text('Reintentar')),
       );
     }
@@ -671,13 +878,16 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
           ],
         ),
         const SizedBox(height: 4),
-        Text('Antes de darlo de alta', style: OhtliUi.title(size: 21)),
+        Text(c.isExisting ? 'Un agente pide tu revisión' : 'Antes de darlo de alta', style: OhtliUi.title(size: 21)),
       ],
     ),
   );
 
   List<Widget> _content() {
-    final changes = _fields.keys.map((k) => _fieldNames[k] ?? k).toList();
+    final changes = _fields.keys.map(_label).toList();
+    if (c.isExisting) {
+      return [_requestsCard(), _previewState(), ..._allFields(), ..._closing(changes)];
+    }
     final d = c.denue;
     final extra = [
       if ((d['tamano'] ?? '').toString().isNotEmpty) d['tamano'].toString(),
@@ -703,30 +913,43 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
           flagged: false,
           sources: [
             if (extra.isNotEmpty) _Src('DENUE', extra),
-            if (c.overture?['fuentes'] is List) _Src('Overture', 'fuentes: ${(c.overture!['fuentes'] as List).join(', ')}'),
+            if (c.overture?['fuentes'] is List)
+              _Src('Overture', 'fuentes: ${(c.overture!['fuentes'] as List).join(', ')}'),
           ],
-          hint: checked == null ? null : 'Google y Overture se consultaron el ${checked.day}/${checked.month}/${checked.year}.',
+          hint: checked == null
+              ? null
+              : 'Google y Overture se consultaron el ${checked.day}/${checked.month}/${checked.year}.',
           links: [for (final s in _sites) _link(Uri.tryParse(s)?.host.replaceFirst('www.', '') ?? s, s)],
         ),
-      const SizedBox(height: 16),
-      TextField(
-        controller: _note,
-        enabled: _busy == null,
-        maxLines: 2,
-        minLines: 1,
-        style: GoogleFonts.inter(fontSize: 13.5, color: OhtliColors.onyx),
-        decoration: _input('Nota (opcional): qué revisaste o por qué lo rechazas'),
-      ),
-      if (changes.isNotEmpty)
-        Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: Text(
-            'Vas a corregir: ${changes.join(', ')}.',
-            style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.stormyTeal),
-          ),
-        ),
+      ..._allFields(),
+      ..._closing(changes),
     ];
   }
+
+  /// Nota y resumen de lo que se va a corregir.
+  List<Widget> _closing(List<String> changes) => [
+    const SizedBox(height: 16),
+    TextField(
+      controller: _note,
+      enabled: _busy == null,
+      maxLines: 2,
+      minLines: 1,
+      style: GoogleFonts.inter(fontSize: 13.5, color: OhtliColors.onyx),
+      decoration: _input(
+        c.isExisting
+            ? 'Nota (opcional): qué revisaste o por qué lo sacas'
+            : 'Nota (opcional): qué revisaste o por qué lo rechazas',
+      ),
+    ),
+    if (changes.isNotEmpty)
+      Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Text(
+          'Vas a corregir: ${changes.join(', ')}.',
+          style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.stormyTeal),
+        ),
+      ),
+  ];
 
   Widget _actions() => Row(
     children: [
@@ -738,7 +961,7 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
             icon: _busy == 'reject'
                 ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.block_rounded, size: 18),
-            label: const Text('Rechazar'),
+            label: Text(_actionLabel(false)),
             style: OutlinedButton.styleFrom(
               foregroundColor: OhtliColors.accent,
               side: BorderSide(color: OhtliColors.accent.withValues(alpha: 0.5)),
@@ -751,7 +974,7 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
       const SizedBox(width: 10),
       Expanded(
         child: OhtliPrimaryButton(
-          label: 'Aprobar',
+          label: c.isExisting ? 'Verificar' : 'Aprobar',
           icon: Icons.verified_rounded,
           loading: _busy == 'approve',
           onPressed: _busy != null || _invalid != null ? null : () => _decide(approve: true),
