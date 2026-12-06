@@ -1,10 +1,13 @@
 // ignore_for_file: deprecated_member_use
 
 import '../../widgets/ohtli_account_chip.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:web/web.dart' as web;
+import '../../services/app_url.dart';
 import '../../theme/colors.dart';
 import '../../widgets/ohtli_theme_toggle.dart';
 import '../../widgets/ohtli_service_icon.dart';
@@ -107,9 +110,38 @@ class _ApiLandingPageState extends State<ApiLandingPage> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    // api.ohtli.quest/?seccion=… (enlaces de la barra del apartado /estado/): abre en esa parte.
+    final seccion = AppUrl.launchUri.queryParameters['seccion'];
+    if (seccion == 'acceso') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _register());
+      return;
+    }
+    final key = {'productos': _productsKey, 'casos-de-uso': _useCasesKey, 'seguridad': _devKey}[seccion];
+    if (key != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => Future.delayed(const Duration(milliseconds: 300), () {
+            if (mounted) _scrollTo(key);
+          }));
+    }
+  }
+
+  @override
   void dispose() {
     _scrollController.dispose();
     super.dispose();
+  }
+
+  /// Apartado de estado (api.ohtli.quest/estado/): página estática fuera de la app, para que se vea
+  /// aunque la app o la API fallen. Lleva el tema elegido aquí.
+  void _openStatus() {
+    if (!kIsWeb) return;
+    final theme = switch (OhtliSettings.instance.themeMode) {
+      OhtliThemeMode.light => '?theme=light',
+      OhtliThemeMode.dark => '?theme=dark',
+      _ => '',
+    };
+    web.window.location.href = '/estado/$theme';
   }
 
   void _scrollTo(GlobalKey key) {
@@ -162,8 +194,8 @@ class _ApiLandingPageState extends State<ApiLandingPage> {
   // ───────────────────────── Navegación ─────────────────────────
 
   Widget _buildNav(bool isMobile) {
-    Widget link(String label, GlobalKey key) => TextButton(
-          onPressed: () => _scrollTo(key),
+    Widget linkTo(String label, VoidCallback onPressed) => TextButton(
+          onPressed: onPressed,
           style: TextButton.styleFrom(
             foregroundColor: OhtliColors.subtleText,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -171,6 +203,7 @@ class _ApiLandingPageState extends State<ApiLandingPage> {
           ),
           child: Text(label),
         );
+    Widget link(String label, GlobalKey key) => linkTo(label, () => _scrollTo(key));
     return Padding(
       padding: EdgeInsets.symmetric(vertical: isMobile ? 16 : 24),
       child: Row(
@@ -192,6 +225,7 @@ class _ApiLandingPageState extends State<ApiLandingPage> {
             link('Productos', _productsKey),
             link('Casos de uso', _useCasesKey),
             link('Seguridad', _devKey),
+            linkTo('Estado', _openStatus),
           ],
           const Spacer(),
           const OhtliThemeToggle(),
@@ -647,25 +681,27 @@ class _ApiLandingPageState extends State<ApiLandingPage> {
           Text('Ohtli API · © ${DateTime.now().year} Ohtli',
               style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText)),
           if (!isMobile) const Spacer(),
-          if (widget.onOpenLegal != null)
-            Wrap(
-              spacing: 4,
-              children: [
-                for (final (label, doc) in const [
-                  ('Términos de la API', LegalDocId.api),
-                  ('Privacidad', LegalDocId.privacy),
-                  ('Cookies', LegalDocId.cookies),
-                ])
-                  TextButton(
-                    onPressed: () => widget.onOpenLegal!(doc),
-                    style: TextButton.styleFrom(
-                      foregroundColor: OhtliColors.subtleText,
-                      textStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
-                    ),
-                    child: Text(label),
+          Wrap(
+            spacing: 4,
+            children: [
+              for (final (label, onTap) in [
+                ('Estado de la API', _openStatus),
+                if (widget.onOpenLegal != null) ...[
+                  ('Términos de la API', () => widget.onOpenLegal!(LegalDocId.api)),
+                  ('Privacidad', () => widget.onOpenLegal!(LegalDocId.privacy)),
+                  ('Cookies', () => widget.onOpenLegal!(LegalDocId.cookies)),
+                ],
+              ])
+                TextButton(
+                  onPressed: onTap,
+                  style: TextButton.styleFrom(
+                    foregroundColor: OhtliColors.subtleText,
+                    textStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
                   ),
-              ],
-            ),
+                  child: Text(label),
+                ),
+            ],
+          ),
         ],
       ),
     );

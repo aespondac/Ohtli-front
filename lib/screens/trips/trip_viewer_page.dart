@@ -4948,7 +4948,11 @@ class _TripViewerPageState extends State<TripViewerPage> {
       return '\$$b';
     }
 
-    facts.add((Icons.payments_rounded, costs.isEmpty ? 'Gratis' : costs.entries.map((e) => '${money(e.value)} ${e.key}').join(' + ')));
+    // Sin costos registrados no se dice «Gratis»: el precio estimado de un lugar no pasa al viaje,
+    // así que un 0 es «sin dato», no «entrada libre».
+    if (costs.isNotEmpty) {
+      facts.add((Icons.payments_rounded, costs.entries.map((e) => '${money(e.value)} ${e.key}').join(' + ')));
+    }
     return facts;
   }
 
@@ -4973,10 +4977,9 @@ class _TripViewerPageState extends State<TripViewerPage> {
 
   Widget _buildCoverHeader(bool isDark, bool isDesktop) {
     final t = _trip;
-    // Una foto de referencia de categoría como portada (viajes de la IA anteriores) hacía creer que
-    // se visita ese lugar: se cambia por una postal de la CDMX.
-    final String rawCover = t?.coverUrl ?? '';
-    final String cover = CdmxPhotos.isCategoryReference(rawCover) ? CdmxPhotos.tripCover(rawCover, t!.id.hashCode) : rawCover;
+    // Solo la portada propia del viaje: una de las fotos que se ponían por defecto (postal de la
+    // CDMX o foto de otro lugar de la categoría, viajes de antes del 6-dic-2026) no se muestra.
+    final String cover = CdmxPhotos.ownTripCover(t?.coverUrl);
     final bool onImage = cover.isNotEmpty;
     final String title = t?.title ?? 'Sin título';
     final String desc = t?.description ?? '';

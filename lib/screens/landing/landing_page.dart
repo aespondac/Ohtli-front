@@ -1162,7 +1162,8 @@ class _StoryCardState extends State<_StoryCard> {
   @override
   Widget build(BuildContext context) {
     final t = widget.trip;
-    final cover = CdmxPhotos.tripCover(t.coverUrl, t.tripId.hashCode);
+    // Solo su portada propia; sin ella, el fondo de la tarjeta (ya no una postal de la CDMX)
+    final cover = CdmxPhotos.ownTripCover(t.coverUrl);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),

@@ -1,8 +1,12 @@
-// Fotos por defecto de la Ciudad de México (Wikimedia Commons, licencias libres).
-// Todas fueron revisadas: cada imagen corresponde a un lugar real de la CDMX.
-// Se usan solo cuando un viaje, ruta o lugar no trae fotografía propia.
-
-import 'dart:math' as math;
+// Fotos de la Ciudad de México (Wikimedia Commons, licencias libres). Cada imagen corresponde a
+// un lugar real de la CDMX.
+//
+// Ya no son foto por defecto de nada (decisión del usuario, 6-dic-2026): un lugar, una parada, un
+// viaje o un perfil muestran solo su foto propia (la del catálogo o una donada y aprobada); sin
+// ella, el color de su categoría o un fondo liso. Antes un restaurante sin foto salía con tacos de
+// otro lugar y un viaje con Bellas Artes aunque no pasara por ahí.
+// Quedan para las imágenes decorativas (portada, inicio de sesión, encabezado de Lugares), el
+// viaje de ejemplo y para reconocer las que quedaron guardadas en viajes y paradas de antes.
 
 class CdmxPhotos {
   CdmxPhotos._();
@@ -93,78 +97,6 @@ class CdmxPhotos {
     ],
   };
 
-  // Palabras clave → grupo de fotos. El orden importa: la primera coincidencia gana
-  // (p. ej. "museos_arte" es museo antes que arte; "librerias_cafes" es café).
-  static const List<MapEntry<String, List<String>>> _keywords = [
-    MapEntry('market', ['mercado', 'market', 'artesania', 'tianguis']),
-    MapEntry('museum', ['museo', 'museum', 'galeria', 'gallery']),
-    MapEntry('artwork', ['mural', 'artwork', 'arte', 'art']),
-    MapEntry('bar', ['cantina', 'bar', 'pub', 'pulque', 'mezcal']),
-    MapEntry('cafe', ['cafe', 'coffee', 'bakery', 'pastry', 'panaderia', 'libreria']),
-    MapEntry('restaurant', ['restaur', 'food', 'comida', 'gastronom', 'taco', 'taquer', 'fonda', 'torta', 'antojito']),
-    MapEntry('park', ['parque', 'park', 'bosque', 'jardin', 'garden', 'lago', 'vivero']),
-    MapEntry('theatre', ['teatro', 'theat', 'cine', 'cinema', 'auditorio']),
-    MapEntry('church', ['iglesia', 'templo', 'catedral', 'cathedral', 'church', 'parroquia']),
-    MapEntry('monument', ['monument', 'arquitectura', 'plaza', 'zocalo']),
-  ];
-
-  static String _normalize(String s) => s
-      .toLowerCase()
-      .replaceAll('á', 'a')
-      .replaceAll('é', 'e')
-      .replaceAll('í', 'i')
-      .replaceAll('ó', 'o')
-      .replaceAll('ú', 'u');
-
-  /// Grupo de fotos para una categoría (inglés, español o slugs como "museos_arte").
-  static String groupFor(String? category) {
-    final raw = _normalize((category ?? '').trim());
-    if (byCategory.containsKey(raw)) return raw;
-    for (final entry in _keywords) {
-      if (entry.value.any(raw.contains)) return entry.key;
-    }
-    return 'general';
-  }
-
-  /// Foto de la CDMX para una categoría.
-  static String forCategory(String? category, [int seed = 0]) {
-    final list = byCategory[groupFor(category)]!;
-    return list[seed.abs() % list.length];
-  }
-
-  /// Portada panorámica de la CDMX para viajes y rutas sin foto.
-  static String cover([int seed = 0]) => covers[seed.abs() % covers.length];
-
-  /// Dónde está lo que muestra cada portada (mismo orden que [covers]).
-  static const List<(double, double)> _coverSpots = [
-    (19.4352, -99.1412), // Bellas Artes
-    (19.4352, -99.1412), // Bellas Artes
-    (19.4345, -99.1331), // Catedral Metropolitana
-    (19.4204, -99.1819), // Castillo de Chapultepec
-    (19.4270, -99.1677), // Ángel de la Independencia
-    (19.4342, -99.1406), // Casa de los Azulejos
-    (19.2572, -99.1030), // Xochimilco
-  ];
-
-  /// Portada de la zona del viaje: una de las postales a menos de 1 km de la más cercana a
-  /// ([lat], [lng]), elegida con [seed]. Un viaje por el Centro ya no sale con Xochimilco.
-  static String coverNear(double lat, double lng, [int seed = 0]) {
-    double km(int i) {
-      final (la, lo) = _coverSpots[i];
-      final dx = (lo - lng) * 104.9; // km por grado de longitud a la latitud de la CDMX
-      final dy = (la - lat) * 110.8;
-      return math.sqrt(dx * dx + dy * dy);
-    }
-
-    final d = [for (var i = 0; i < covers.length; i++) km(i)];
-    final nearest = d.reduce(math.min);
-    final within = [
-      for (var i = 0; i < covers.length; i++)
-        if (d[i] <= nearest + 1.0) i,
-    ];
-    return covers[within[seed.abs() % within.length]];
-  }
-
   // Archivo de Commons de una URL de miniatura (".../thumb/b/b2/Archivo.jpg/500px-Archivo.jpg"
   // → "b/b2/Archivo.jpg"): la misma foto en cualquier tamaño (el motor guarda 1280 px).
   static final RegExp _commonsFile = RegExp(r'/commons/thumb/([0-9a-f]/[0-9a-f]{2}/[^/]+)/');
@@ -175,29 +107,19 @@ class CdmxPhotos {
     for (final u in [...covers, for (final l in byCategory.values) ...l]) ?_fileOf(u),
   };
 
-  static final Set<String> _coverFiles = {for (final u in covers) ?_fileOf(u)};
-
-  /// La URL es una de estas fotos de referencia (de otro lugar de la ciudad), no una foto del
-  /// lugar. Sirve también para viajes guardados antes, que la tenían como foto de la parada.
+  /// La URL es una de estas fotos (de otro lugar de la ciudad), no una foto del lugar ni del
+  /// viaje. Sirve para viajes y paradas guardados antes, que la tenían por defecto.
   static bool isReference(String? url) {
     if (url == null || url.isEmpty) return false;
     final f = _fileOf(url);
     return f != null && _referenceFiles.contains(f);
   }
 
-  /// Foto de referencia de una categoría que no es postal de portada (p. ej. el Museo Soumaya
-  /// para cualquier museo): como portada de un viaje hacía creer que se visita ese lugar.
-  static bool isCategoryReference(String? url) {
-    if (!isReference(url)) return false;
-    return !_coverFiles.contains(_fileOf(url!));
-  }
-
-  /// Portada que se muestra para un viaje: la suya o, si no tiene o es la foto de referencia de
-  /// una categoría (viajes guardados antes de este cambio), una postal de la CDMX.
-  static String tripCover(String? coverUrl, [int seed = 0]) {
+  /// Portada propia de un viaje: vacía si no tiene o si es una de estas fotos (los viajes de
+  /// antes del 6-dic-2026 la recibían por defecto y no es foto de su recorrido).
+  static String ownTripCover(String? coverUrl) {
     final url = (coverUrl ?? '').trim();
-    if (url.isEmpty || isCategoryReference(url)) return cover(seed);
-    return url;
+    return isReference(url) ? '' : url;
   }
 
   static final RegExp _thumbWidth = RegExp(r'/(\d+)px-');

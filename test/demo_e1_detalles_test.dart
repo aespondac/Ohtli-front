@@ -61,30 +61,16 @@ void main() {
       }
     });
 
-    test('las de categoría no son postal de portada; las postales sí sirven de portada', () {
-      expect(CdmxPhotos.isCategoryReference(casaAzul), isTrue);
-      expect(CdmxPhotos.isCategoryReference(soumaya), isTrue);
+    test('portada de un viaje guardado antes con una foto por defecto: queda sin portada (6-dic-2026)', () {
+      expect(CdmxPhotos.ownTripCover(casaAzul), '');
+      expect(CdmxPhotos.ownTripCover(soumaya.replaceFirst('/500px-', '/1280px-')), '');
       for (final c in CdmxPhotos.covers) {
-        expect(CdmxPhotos.isCategoryReference(c), isFalse, reason: c);
+        expect(CdmxPhotos.ownTripCover(c), '', reason: 'una postal de la CDMX no es portada del viaje: $c');
       }
-    });
-
-    test('portada de un viaje guardado antes con la Casa Azul: se muestra una postal', () {
-      expect(CdmxPhotos.covers, contains(CdmxPhotos.tripCover(casaAzul, 3)));
-      expect(CdmxPhotos.tripCover(_own, 3), _own);
-      expect(CdmxPhotos.covers, contains(CdmxPhotos.tripCover('', 3)));
-    });
-
-    test('la postal de la zona: un recorrido por el Centro no sale con Xochimilco ni Chapultepec', () {
-      final centro = {for (var s = 0; s < 40; s++) CdmxPhotos.coverNear(19.433, -99.136, s)};
-      bool isCentro(String u) {
-        final l = u.toLowerCase();
-        return l.contains('bellas_artes') || l.contains('catedral') || l.contains('azulejos');
-      }
-
-      expect(centro.every(isCentro), isTrue,
-          reason: centro.join('\n'));
-      expect(CdmxPhotos.coverNear(19.26, -99.10), contains('Xochimilco'));
+      expect(CdmxPhotos.ownTripCover(_own), _own);
+      expect(CdmxPhotos.ownTripCover(' $_own '), _own);
+      expect(CdmxPhotos.ownTripCover(''), '');
+      expect(CdmxPhotos.ownTripCover(null), '');
     });
   });
 
@@ -114,21 +100,19 @@ void main() {
   });
 
   group('portada de la alternativa y del viaje guardado', () {
-    test('sin fotos propias: postal del Centro, no la Casa Azul ni el Soumaya', () {
-      final o = _demoOption();
-      final cover = optionCover(o, seed: optionCoverSeed(o));
-      expect(CdmxPhotos.isCategoryReference(cover), isFalse);
-      expect(CdmxPhotos.covers, contains(cover));
-      expect(cover.contains('Xochimilco') || cover.contains('Chapultepec'), isFalse, reason: cover);
+    test('sin fotos propias: sin portada (ni postal de la zona ni foto de categoría, 6-dic-2026)', () {
+      expect(optionCover(_demoOption()), '');
+      expect(optionCover({..._demoOption(), 'cover_url': CdmxPhotos.covers.first}), '',
+          reason: 'una postal que haya mandado el motor tampoco');
     });
 
     test('con foto propia en una parada, esa es la portada', () {
       expect(optionCover(_demoOption(firstPhoto: _own)), _own);
+      expect(optionCover({..._demoOption(), 'cover_url': _own}), _own);
     });
 
-    test('planificador y viaje guardado eligen la misma (misma semilla)', () {
-      final o = _demoOption();
-      expect(optionCover(o, seed: optionCoverSeed(o)), optionCover(Map.of(o), seed: optionCoverSeed(Map.of(o))));
+    test('una foto de referencia en la parada no se vuelve portada', () {
+      expect(optionCover(_demoOption(firstPhoto: CdmxPhotos.byCategory['museum']!.first)), '');
     });
   });
 

@@ -905,7 +905,7 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
         ];
         next = parts.isEmpty ? null : parts.join(' · ');
       case 'price':
-        current = poi.priceDisplay;
+        current = poi.priceLabel ?? '';
         final v = _issue('price').value;
         final n = double.tryParse(v);
         next = n == null ? null : (n == 0 ? 'Gratis' : '~\$${n.toStringAsFixed(0)} por persona');
@@ -929,7 +929,7 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
       case 'photo':
         next = d.donated ? 'Foto nueva en revisión' : (d.options.isEmpty ? null : 'Foto en revisión');
       case 'description':
-        current = poi.description;
+        current = poi.sourcedText;
         next = d.text.text.trim().isEmpty ? (d.options.isEmpty ? null : 'Descripción en revisión') : d.text.text.trim();
       default:
         next = d.text.text.trim().isEmpty ? null : d.text.text.trim();

@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:uuid/uuid.dart';
+import '../models/poi_model.dart';
 import '../models/trip_model.dart';
 import 'feedback_service.dart';
 import 'option_trip.dart';
@@ -413,8 +414,8 @@ class ItineraryBlackboardService {
       ];
       String stopDesc = parts.join('\n\n');
       if (stopDesc.isEmpty) {
-        final own = (stop['description'] ?? '').toString().trim();
-        stopDesc = own.isNotEmpty && !own.startsWith('[EJE') ? own : '';
+        // Sin narración, el texto del lugar con fuente y su cita (nunca la receta del LLM)
+        stopDesc = PoiSourcedText.fromMap(Map<String, dynamic>.from(stop))?.forTrip ?? '';
       }
 
       double? lat = (stop['lat'] as num?)?.toDouble();
@@ -501,7 +502,7 @@ class ItineraryBlackboardService {
       );
     }
     // La misma portada que mostró el planificador: foto propia de una parada o postal de la zona.
-    final coverUrl = optionCover(chosenOption, seed: optionCoverSeed(chosenOption));
+    final coverUrl = optionCover(chosenOption);
 
     // Qué propuso el motor (retroalimentación: el editor compara contra esto)
     final recommended = FeedbackService.stopIds(chosenOption);

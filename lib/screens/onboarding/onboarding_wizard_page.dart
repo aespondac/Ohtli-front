@@ -1426,8 +1426,14 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     }
     // Sin gustos todavía (Lugares va antes): una mezcla variada de la ciudad.
     if (cats.isEmpty) cats.addAll(["museum", "cafe", "park", "marketplace", "theatre", "viewpoint", "restaurant", "gallery", "bar", "bakery"]);
+    // Primero los que tienen foto propia; los demás salen con el color de su categoría (antes
+    // todos tenían «foto», porque a los que no la tenían se les ponía la de otro lugar)
     final byCat = <String, List<Poi>>{
-      for (final c in cats) c: _catalog.where((p) => p.category == c && p.imageUrl.isNotEmpty).toList(),
+      for (final c in cats)
+        c: [
+          ..._catalog.where((p) => p.category == c && p.hasOwnPhoto),
+          ..._catalog.where((p) => p.category == c && !p.hasOwnPhoto),
+        ],
     };
     final out = <Poi>[];
     var round = 0;
@@ -2539,15 +2545,21 @@ class _SeedPlaceTile extends StatelessWidget {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      Container(color: OhtliColors.stormyTeal.withValues(alpha: 0.2)),
-                      LayoutBuilder(
-                        builder: (context, c) => Image.network(
-                          CdmxPhotos.sized(poi.imageUrl, c.maxWidth, MediaQuery.devicePixelRatioOf(context)),
-                          fit: BoxFit.cover,
-                          excludeFromSemantics: true,
-                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                        ),
+                      // Sin foto propia: el color y el ícono de su categoría
+                      Container(
+                        color: poi.categoryColor.withValues(alpha: 0.2),
+                        alignment: Alignment.center,
+                        child: Icon(poi.categoryIcon, size: 34, color: poi.categoryColor.withValues(alpha: 0.75)),
                       ),
+                      if (poi.hasOwnPhoto)
+                        LayoutBuilder(
+                          builder: (context, c) => Image.network(
+                            CdmxPhotos.sized(poi.photoUrl, c.maxWidth, MediaQuery.devicePixelRatioOf(context)),
+                            fit: BoxFit.cover,
+                            excludeFromSemantics: true,
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          ),
+                        ),
                       Positioned(
                         top: 8,
                         right: 8,

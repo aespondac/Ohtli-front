@@ -947,9 +947,10 @@ class _TripsDashboardPageState extends State<TripsDashboardPage> {
     // Primera foto de cada ruta
     final photos = <String>[];
     for (var i = 0; i < options.length && photos.length < 3; i++) {
-      // La portada de cada alternativa, igual que en el planificador y en el viaje guardado.
-      final option = options[i];
-      photos.add(optionCover(option, seed: optionCoverSeed(option)));
+      // La portada de cada alternativa, igual que en el planificador y en el viaje guardado
+      // (solo si alguna parada tiene foto propia).
+      final cover = optionCover(options[i]);
+      if (cover.isNotEmpty) photos.add(cover);
     }
 
     void open() {

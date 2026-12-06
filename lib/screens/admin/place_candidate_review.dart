@@ -730,9 +730,16 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
   List<Widget> _evidence(Object? ev) {
     if (ev == null) return const [];
     final rows = ev is Map
-        ? ev.entries.map((e) => _Src(humanizeKey(e.key.toString()), fieldSummary(e.value, max: 220)))
-        : [_Src('Evidencia', fieldSummary(ev, max: 400))];
+        ? ev.entries.map((e) => _Src(_evidenceLabel(e.key.toString()), evidenceSummary(e.value)))
+        : [_Src('Evidencia', evidenceSummary(ev, max: 400))];
     return rows.map(_sourceRow).toList();
+  }
+
+  /// Nombre de un dato de la evidencia: el del campo de la ficha si lo es («Horario», no «Opening hours»).
+  String _evidenceLabel(String key) {
+    final spec = _specs.where((f) => f.key == key).firstOrNull;
+    final short = kFieldShortLabels[key];
+    return spec?.label ?? humanizeKey(short ?? key);
   }
 
   /// Qué agente lo mandó y por qué (lugares del catálogo).

@@ -42,7 +42,6 @@ import 'trip_sample.dart' show TripSample, kSampleMyUid, kSampleMyName;
 import '../../services/trip_branches.dart';
 import '../../services/route_paths.dart';
 import '../../widgets/transfer_mode_picker.dart';
-import '../../theme/cdmx_photos.dart';
 import '../../config/editorial.dart';
 import '../../services/poi_suggestion_service.dart';
 import '../../widgets/place_details_form.dart';
@@ -1909,10 +1908,12 @@ class _TripEditorPageState extends State<TripEditorPage> {
       sectionId,
       (p) => p.copyWith(
         title: poi.name,
-        description: p.description.trim().isEmpty ? poi.cleanNarrative : null,
-        // Solo la foto propia del lugar (imageUrl cae en una de referencia de otro lugar).
+        // Solo texto con fuente, con su cita (nunca la receta del LLM)
+        description: p.description.trim().isEmpty ? (poi.sourcedDescription?.forTrip ?? '') : null,
+        // Solo la foto propia del lugar (sin ella, ninguna).
         mainPhotoUrl: p.mainPhotoUrl.isEmpty && poi.hasOwnPhoto ? poi.photoUrl : null,
-        cost: p.cost <= 0 ? (poi.priceMxnAvg ?? (poi.priceLevel * 60.0)) : null,
+        // Solo un precio con dato; la estimación (categoría, LLM, nivel × $60) no pasa al viaje
+        cost: p.cost <= 0 ? (poi.knownPriceMxn ?? 0.0) : null,
         lat: poi.location.isValid ? poi.location.lat : null,
         lng: poi.location.isValid ? poi.location.lng : null,
         poiId: poi.poiId,
@@ -4152,11 +4153,11 @@ class _TripEditorPageState extends State<TripEditorPage> {
     );
   }
 
-  /// Portada de la parada: la elegida, o una de referencia (tenue) para invitar a elegirla.
+  /// Portada de la parada: la elegida o, sin ella, un recuadro liso que invita a elegirla (hasta
+  /// el 6-dic-2026 salía tenue la foto de referencia de otro lugar de su tipo).
   Widget _buildPlaceCoverStrip(PlaceSection p, bool isDark) {
     final bool has = (p.coverUrl ?? '').isNotEmpty;
-    final seed = p.id.codeUnits.fold<int>(0, (a, c) => a + c);
-    final String url = has ? p.coverUrl! : CdmxPhotos.forCategory(p.title, seed);
+    final Widget plain = ColoredBox(color: isDark ? const Color(0xFF26343A) : OhtliColors.cantera.withValues(alpha: 0.4));
     return ClipRRect(
       borderRadius: BorderRadius.circular(14),
       child: SizedBox(
@@ -4164,24 +4165,17 @@ class _TripEditorPageState extends State<TripEditorPage> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            Opacity(
-              opacity: has ? 1 : 0.45,
-              child: Image(
-                image: _getImageProvider(url),
+            if (has)
+              Image(
+                image: _getImageProvider(p.coverUrl!),
                 fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => ColoredBox(color: isDark ? const Color(0xFF26343A) : OhtliColors.cantera.withValues(alpha: 0.4)),
-              ),
-            ),
-            if (!has)
-              Positioned(
-                left: 10,
-                top: 10,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(8)),
-                  child: Text('Foto de referencia', style: GoogleFonts.inter(fontSize: 10.5, fontWeight: FontWeight.w600, color: Colors.white)),
-                ),
-              ),
+                errorBuilder: (_, __, ___) => plain,
+              )
+            else
+              Stack(fit: StackFit.expand, children: [
+                plain,
+                Center(child: Icon(Icons.image_outlined, size: 30, color: isDark ? Colors.white24 : OhtliColors.onyx.withValues(alpha: 0.25))),
+              ]),
             Positioned(
               right: 8,
               bottom: 8,
@@ -5463,12 +5457,13 @@ class _TripEditorPageState extends State<TripEditorPage> {
       cand = ProposalCandidate(
         id: id,
         title: poi.name,
-        description: poi.cleanNarrative,
-        // Solo la foto del lugar (imageUrl cae en una de referencia de otro lugar).
+        description: poi.sourcedDescription?.forTrip ?? '',
+        // Solo la foto propia del lugar (sin ella, ninguna).
         photoUrl: poi.hasOwnPhoto ? poi.photoUrl : '',
         lat: poi.location.isValid ? poi.location.lat : null,
         lng: poi.location.isValid ? poi.location.lng : null,
-        cost: poi.priceMxnAvg ?? (poi.priceLevel * 60.0),
+        // Solo un precio con dato (antes nivel × $60 si no había monto)
+        cost: poi.knownPriceMxn ?? 0.0,
         poiId: poi.poiId,
         poiSource: kPlaceSourceCatalog,
         proposedBy: _voterUid,
@@ -7162,9 +7157,9 @@ class _CatalogPickerDialogState extends State<_CatalogPickerDialog> {
                             child: SizedBox(
                               width: 48,
                               height: 48,
-                              child: p.imageUrl.isNotEmpty
+                              child: p.hasOwnPhoto
                                   ? Image.network(
-                                      p.imageUrl,
+                                      p.photoUrl,
                                       fit: BoxFit.cover,
                                       errorBuilder: (_, __, ___) => const Icon(Icons.place_rounded, color: OhtliColors.stormyTeal),
                                     )

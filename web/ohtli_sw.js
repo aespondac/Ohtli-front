@@ -61,6 +61,8 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
+  // El apartado de estado de la API (/estado/) no es la app: sin esto, su HTML se guardaba como /index.html.
+  if (url.origin === self.location.origin && /^\/estado(\/|$)/.test(url.pathname)) return;
 
   if (request.mode === 'navigate') {
     // Toda navegación (incluidas rutas con parámetros, p. ej. ?tripId=...) sirve index.html sin red
