@@ -154,13 +154,12 @@ h1, h2, h3 { font-family: Outfit, Inter, sans-serif; margin: 0; }
   .lg { display: none; } .sm { display: inline; }
 }
 
-/* Portada: texto a la izquierda y el resumen real en una ventana de código a la derecha */
+/* Portada */
 .eyebrow {
   margin: 0; font-family: "Fira Code", ui-monospace, Menlo, monospace; font-size: 12px; font-weight: 700;
   letter-spacing: 1.4px; text-transform: uppercase; color: var(--accent-text);
 }
-.hero { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 10fr); gap: 48px; align-items: center; padding-top: 40px; }
-.hero.solo { grid-template-columns: 1fr; }
+.hero { padding-top: 40px; }
 .hero h1 { margin-top: 18px; font-size: clamp(40px, 4.4vw, 60px); font-weight: 800; line-height: 1.02; letter-spacing: -2px; }
 .hero h1 .hl { color: var(--ink); }
 .lead { margin: 20px 0 0; max-width: 560px; font-size: 17px; line-height: 1.6; color: var(--subtle); }
@@ -174,41 +173,11 @@ h1, h2, h3 { font-family: Outfit, Inter, sans-serif; margin: 0; }
 .chip svg { width: 14px; height: 14px; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
 @media (max-width: 799px) {
-  .hero { grid-template-columns: minmax(0, 1fr); gap: 36px; padding-top: 16px; }
+  .hero { padding-top: 16px; }
   .hero h1 { font-size: 38px; letter-spacing: -1px; }
   .lead { font-size: 15.5px; }
   .actions { gap: 10px; }
-  .code pre { font-size: 11.5px; padding: 16px 16px 18px; }
   .actions .btn { flex: 1 1 0; min-width: 0; padding: 15px 14px; font-size: 15px; }
-}
-
-.code {
-  min-width: 0; overflow: hidden; color: #E6E4DF; background: #0E0F12; border-radius: 22px;
-  border: 1px solid rgba(255, 255, 255, .08); box-shadow: 0 20px 40px rgba(0, 0, 0, .25);
-}
-.code-head { display: flex; align-items: center; gap: 7px; padding: 10px 8px 10px 16px; border-bottom: 1px solid rgba(255, 255, 255, .08); }
-.code-head i { width: 11px; height: 11px; border-radius: 50%; flex: none; }
-.code-head .t {
-  flex: 1; min-width: 0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-family: "Fira Code", ui-monospace, Menlo, monospace; font-size: 12px; color: rgba(255, 255, 255, .55);
-}
-.code-head a { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 50%; color: rgba(255, 255, 255, .6); }
-.code-head a:hover { background: rgba(255, 255, 255, .08); color: #fff; }
-.code-head a svg { width: 17px; height: 17px; }
-.code pre {
-  margin: 0; padding: 18px 20px 22px; overflow-x: auto; font-family: "Fira Code", ui-monospace, Menlo, monospace;
-  font-size: 13px; line-height: 1.65; tab-size: 2;
-}
-.tk-s { color: #FFC97A; } .tk-n { color: #9AB8FF; } .tk-c { color: #7EE0C3; }
-
-/* Cifras, como las de la página de la API */
-.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 64px; }
-.stat { padding: 22px; background: var(--card); border: 1px solid var(--border); border-radius: 22px; }
-.stat b { display: block; font-family: Outfit, Inter, sans-serif; font-size: 34px; font-weight: 800; letter-spacing: -.8px; line-height: 1.15; }
-.stat span { display: block; margin-top: 4px; font-size: 13px; line-height: 1.4; color: var(--subtle); }
-@media (max-width: 799px) {
-  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 40px; }
-  .stat { padding: 18px; } .stat b { font-size: 26px; }
 }
 
 .notice {
@@ -370,10 +339,9 @@ footer { margin-top: 48px; padding-bottom: 28px; }
 </header>
 
 <main>
-  <section class="hero solo" id="hero" aria-live="polite"><div class="skeleton"></div></section>
+  <section class="hero" id="hero" aria-live="polite"><div class="skeleton"></div></section>
   <noscript><p class="notice s-no_data">Esta página necesita JavaScript para leer las mediciones.</p></noscript>
   <div id="notices"></div>
-  <div class="stats" id="stats" hidden></div>
   <div id="servicios"></div>
   <section class="section" id="incidentes" hidden>
     <div class="sec-head">
@@ -426,7 +394,6 @@ footer { margin-top: 48px; padding-bottom: 28px; }
     ok: '<path d="M20 6 9 17l-5-5"/>',
     degraded: '<path d="M12 8v5"/><path d="M12 16.5h.01"/><path d="M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z"/>',
     down: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
-    maintenance: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9l-3.8 3.8Z"/>',
     no_data: '<path d="M5 12h14"/>',
     clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     chev: '<path d="m6 9 6 6 6-6"/>',
@@ -435,7 +402,6 @@ footer { margin-top: 48px; padding-bottom: 28px; }
     system: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     arrowDown: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
     braces: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
-    ext: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   };
   // Ícono y color de cada servicio, como los productos de api.ohtli.quest (OhtliServiceIcon suave)
   const SVC_ICON = {
@@ -615,34 +581,10 @@ footer { margin-top: 48px; padding-bottom: 28px; }
     return h('span', { class: `state s-${st}` }, h('i'), label || LABELS[st]);
   }
 
-  // El resumen tal cual (status.json), en la ventana de código de la página de la API
-  function codeWindow() {
-    const lines = [];
-    const str = (v) => h('span', { class: 'tk-s' }, JSON.stringify(v));
-    const numt = (v) => h('span', { class: 'tk-n' }, String(v));
-    const val = (v) => (typeof v === 'number' ? numt(v) : str(v));
-    const line = (indent, key, v, comma) => lines.push(['  '.repeat(indent), key != null ? [JSON.stringify(key), ': '] : '', v, comma ? ',' : '']);
-    lines.push(['{']);
-    line(1, 'generated_at', val(data.generated_at), true);
-    line(1, 'overall', val(data.overall.state), true);
-    line(1, 'interval_min', val(data.interval_min), true);
-    lines.push(['  "services": {']);
-    data.services.forEach((sv, i) => line(2, sv.id, val(sv.state), i < data.services.length - 1));
-    lines.push(['  }']);
-    lines.push(['}']);
-    const pre = h('pre', {}, lines.map((l) => [l, '\n']));
-    return h('div', { class: 'code' },
-      h('div', { class: 'code-head' },
-        h('i', { style: 'background:#FF5F57' }), h('i', { style: 'background:#FEBC2E' }), h('i', { style: 'background:#28C840' }),
-        h('span', { class: 't' }, h('span', { class: 'tk-c' }, 'GET'), ' status.json'),
-        h('a', { href: DATA_URL, target: '_blank', rel: 'noopener', title: 'Abrir status.json', 'aria-label': 'Abrir status.json', html: svg('ext') })),
-      pre);
-  }
-
   function renderHero(now, stale) {
     const hero = document.getElementById('hero');
     if (!data) {
-      hero.className = 'hero solo s-no_data';
+      hero.className = 'hero s-no_data';
       hero.replaceChildren(h('div', {},
         h('p', { class: 'eyebrow' }, 'Ohtli API · Estado del servicio'),
         h('h1', {}, loadError ? 'No se pudo cargar ' : 'Cargando ', h('span', { class: 'hl' }, 'el estado.')),
@@ -668,31 +610,7 @@ footer { margin-top: 48px; padding-bottom: 28px; }
           h('span', { class: 'chip' }, data.source_label)),
         h('div', { class: 'actions' },
           h('a', { class: 'btn btn-teal', href: '#servicios', html: svg('arrowDown') }, 'Ver servicios'),
-          h('a', { class: 'btn btn-outline', href: DATA_URL, target: '_blank', rel: 'noopener', html: svg('braces') }, 'status.json'))),
-      codeWindow());
-  }
-
-  // Cifras de la portada, todas medidas: nada se rellena
-  function renderStats(now, stale) {
-    const box = document.getElementById('stats');
-    box.hidden = false;
-    const total = data.services.length;
-    const okN = data.services.filter((sv) => sv.state === 'ok').length;
-    let up = 0, measured = 0;
-    const days = new Set();
-    for (const sv of data.services) for (const d of sv.days || []) {
-      up += d.ok + d.degraded; measured += d.ok + d.degraded + d.down;
-      if (d.checks > 0) days.add(d.date);
-    }
-    const incs = (data.incidents || []).filter((inc) => inc.kind !== 'maintenance');
-    const open = incs.filter((inc) => !inc.resolved_at).length;
-    const items = [
-      [stale ? '—' : `${okN}/${total}`, stale ? 'servicios: sin datos recientes' : 'servicios operando ahora'],
-      [measured ? pct(100 * up / measured) : '—', measured ? `disponibilidad medida · ${days.size} ${days.size === 1 ? 'día' : 'días'} con datos` : 'disponibilidad: sin mediciones válidas'],
-      [`${data.interval_min} min`, 'entre una medición y otra'],
-      [num(incs.length), open ? `${incs.length === 1 ? 'incidente' : 'incidentes'} en 30 días · ${open} ${open === 1 ? 'abierto' : 'abiertos'}` : `${incs.length === 1 ? 'incidente' : 'incidentes'} de servicio en 30 días`],
-    ];
-    box.replaceChildren(...items.map(([v, l]) => h('div', { class: 'stat' }, h('b', {}, v), h('span', {}, l))));
+          h('a', { class: 'btn btn-outline', href: DATA_URL, target: '_blank', rel: 'noopener', html: svg('braces') }, 'status.json'))));
   }
 
   function renderNotices(now, stale) {
@@ -702,15 +620,6 @@ footer { margin-top: 48px; padding-bottom: 28px; }
       items.push(h('div', { class: 'notice s-degraded' }, h('span', { class: 'ic', html: svg('clock') }),
         h('p', {}, h('b', {}, 'El monitor no ha reportado '), `desde las ${fTime.format(new Date(data.generated_at))} (${ago(data.generated_at, now)}). `,
           'El estado actual se muestra como «sin datos» hasta la siguiente medición.')));
-    }
-    if (data.maintenance && data.maintenance.active) {
-      const since = data.maintenance.since;
-      const atStart = data.first_check_at && Math.abs(new Date(since) - new Date(data.first_check_at)) < 60000;
-      items.push(h('div', { class: 'notice s-maintenance' }, h('span', { class: 'ic', html: svg('maintenance') }),
-        h('p', {}, h('b', {}, 'Mantenimiento en curso. '),
-          'La API pública solo atiende al equipo de Ohtli; la app no está disponible para el público. ',
-          atStart ? `Ya estaba activo cuando empezamos a medir (${when(since)}).` : `Detectado desde ${when(since)}.`,
-          ' Los demás servicios se miden directo en el motor.')));
     }
     box.replaceChildren(...items);
   }
@@ -858,7 +767,6 @@ footer { margin-top: 48px; padding-bottom: 28px; }
     const stale = now - new Date(data.generated_at).getTime() > 3 * data.interval_min * 60000;
     renderHero(now, stale);
     renderNotices(now, stale);
-    renderStats(now, stale);
     renderGroups(now, stale);
     renderIncidents(now);
     renderHow();
