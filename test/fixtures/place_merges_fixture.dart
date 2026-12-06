@@ -1,20 +1,25 @@
-// Respuesta de ejemplo de GET /v1/admin/place-merges con la forma del contrato (nota compartida
-// front-senales-contratos.md §B). Es para pruebas y la vista previa: los pares salen del plan del
+// Respuesta de ejemplo de GET /v1/admin/place-merges con la forma que arma el motor
+// (recolector/agente-pleno d8917b7, fusiones.public_group y lugar; nota compartida §B). Es para pruebas y la vista previa: los pares salen del plan del
 // Recolector (6-dic: MODO a 14 m; Galería de Historia y Museo del Caracol a 2 m), pero los demás
 // datos (direcciones, campos, señales) son de ejemplo, no del catálogo.
 import 'package:othli_front/services/place_merges_service.dart';
 
 const Map<String, dynamic> kMergesExample = {
+  'status': 'ok',
   'pendientes': 3,
   'por_confianza': {'seguro': 2, 'quiza': 1},
   'grupos': [
     {
       'id': 'dup_modo',
+      'status': 'pendiente',
       'confianza': 'seguro',
       'motivo': 'nombre_parecido',
       'detalle': 'Nombre parecido a 14 m, misma categoría y una palabra propia en común.',
       'propuesto_por': 'recolector',
       'propuesto_el': '2026-12-06T18:00:00Z',
+      'propuestas': [
+        {'agente': 'recolector', 'motivo': 'nombre_parecido', 'detalle': 'Nombre parecido a 14 m, misma categoría y una palabra propia en común.', 'veces': 1, 'el': '2026-12-06T18:00:00Z'},
+      ],
       'sugerido_queda': 'sic_museo_1469',
       'parecido_nombre': 0.91,
       'distancias_m': [
@@ -32,6 +37,7 @@ const Map<String, dynamic> kMergesExample = {
           'location': {'lat': 19.4187, 'lng': -99.1601},
           'verificado': false,
           'retro': 6,
+          'excluido': false,
           'datos': ['opening_hours', 'cultural_description', 'photo_url'],
         },
         {
@@ -43,17 +49,23 @@ const Map<String, dynamic> kMergesExample = {
           'location': {'lat': 19.4188, 'lng': -99.1602},
           'wikidata': 'Q5966302',
           'retro': 0,
+          'excluido': false,
           'datos': ['wikidata', 'website'],
         },
       ],
     },
     {
       'id': 'dup_caracol',
+      'status': 'pendiente',
       'confianza': 'quiza',
       'motivo': 'mismo_punto',
       'detalle': 'Mismo punto (2 m) entre museos; la regla los separa porque uno dice «museo» y el otro «galería».',
       'propuesto_por': 'recolector',
       'propuesto_el': '2026-12-06T18:00:00Z',
+      'propuestas': [
+        {'agente': 'recolector', 'motivo': 'mismo_punto', 'detalle': 'Mismo punto (2 m) entre museos; la regla los separa porque uno dice «museo» y el otro «galería».', 'veces': 1},
+        {'agente': 'evaluador', 'motivo': 'en_una_alternativa', 'detalle': 'El juez los vio juntos en una alternativa y dice que son el mismo museo.', 'veces': 2},
+      ],
       'distancias_m': [
         {'a': 'sic_museo_212', 'b': 'osm_457000001', 'm': 2.0},
       ],
@@ -81,6 +93,7 @@ const Map<String, dynamic> kMergesExample = {
     },
     {
       'id': 'dup_mercado',
+      'status': 'pendiente',
       'confianza': 'seguro',
       'motivo': 'nombre_parecido',
       'detalle': 'Tres registros del mismo mercado: se fusiona por grupo, no por pares.',
@@ -107,6 +120,9 @@ class FakeMergesApi implements PlaceMergesApi {
   final List<(String, Map<String, dynamic>)> decided = [];
   Object? failWith;
 
+  /// Respuesta de decide (por omisión, la del motor sin grupos cerrados).
+  Map<String, dynamic>? decideResult;
+
   FakeMergesApi([this.response = kMergesExample]);
 
   @override
@@ -118,6 +134,13 @@ class FakeMergesApi implements PlaceMergesApi {
   @override
   Future<Map<String, dynamic>> decide(String id, MergeDecision decision) async {
     decided.add((id, decision.toJson()));
-    return {'ok': true, 'estado': decision.action == kMergeActionMerge ? kMergeMerged : kMergeDistinct};
+    return decideResult ??
+        {
+          'status': 'ok',
+          'ok': true,
+          'estado': decision.action == kMergeActionMerge ? kMergeMerged : kMergeDistinct,
+          'excluidos': decision.merge,
+          'grupos_cerrados': <String>[],
+        };
   }
 }

@@ -59,6 +59,49 @@ void main() {
       expect(mergeCategoryLabel('marketplace'), 'Mercado');
     });
 
+    test('forma del motor: status, decision, falta, excluido y propuestas', () {
+      final res = PlaceMergesService.parseList({
+        'status': 'ok',
+        'grupos': [
+          {
+            'id': 'dup_1',
+            'status': 'fusionado',
+            'confianza': 'seguro',
+            'parecido_nombre': 0.0,
+            'sugerido_queda': 'b',
+            'propuestas': [
+              {'agente': 'recolector', 'veces': 1},
+              {'agente': 'evaluador', 'veces': 3, 'detalle': 'El juez dice que es el mismo.'},
+              {'veces': 1},
+            ],
+            'decision': {'accion': 'fusionar', 'queda': 'a', 'fusiona': ['b'], 'nota': 'el de SIC', 'el': '2026-12-07T10:00:00Z'},
+            'lugares': [
+              {'poi_id': 'a', 'name': 'A', 'excluido': false},
+              {'poi_id': 'b', 'name': 'B', 'excluido': true},
+              {'poi_id': 'c', 'falta': true},
+            ],
+          },
+        ],
+      });
+      final g = res.groups.single;
+      expect(g.status, kMergeMerged);
+      expect(g.kept, 'a');
+      expect(g.note, 'el de SIC');
+      expect(g.decidedAt, '2026-12-07T10:00:00Z');
+      expect(g.nameSimilarity, isNull); // el 0 del motor es sin dato
+      expect(g.suggestedKeep, isNull); // «b» ya salió del catálogo
+      expect(g.proposals.map((p) => (p.agent, p.times)), [('recolector', 1), ('evaluador', 3)]);
+      expect(g.place('b')!.isOut, isTrue);
+      expect(g.place('c')!.missing, isTrue);
+      expect(g.alive.map((p) => p.poiId), ['a']);
+      expect(g.hasMissing, isTrue);
+    });
+
+    test('grupos que el motor cerró al fusionar', () {
+      expect(PlaceMergesService.closedGroups({'grupos_cerrados': ['dup_x', '', null]}), ['dup_x']);
+      expect(PlaceMergesService.closedGroups({}), isEmpty);
+    });
+
     test('decisión: fusionar manda queda y fusiona; distintos, solo la acción', () {
       expect(const MergeDecision.merge(keep: 'a', merge: ['b']).toJson(),
           {'accion': 'fusionar', 'queda': 'a', 'fusiona': ['b'], 'nota': ''});
@@ -67,11 +110,12 @@ void main() {
   });
 
   group('pantalla', () {
-    Future<FakeMergesApi> pump(WidgetTester tester, {bool admin = true, Size size = const Size(1200, 2400)}) async {
+    Future<FakeMergesApi> pump(WidgetTester tester,
+        {bool admin = true, Size size = const Size(1200, 2400), Map<String, dynamic>? response}) async {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
-      final api = FakeMergesApi();
+      final api = response == null ? FakeMergesApi() : FakeMergesApi(response);
       await tester.pumpWidget(MaterialApp(home: PlaceMergesPage(api: api, isAdmin: () => admin, openUrl: (_) {})));
       await tester.pumpAndSettle();
       return api;
@@ -133,6 +177,94 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.decided.single.$2['queda'], 'osm_mercado_a');
       expect(api.decided.single.$2['fusiona'], ['osm_mercado_b']);
+    });
+
+    testWidgets('varios agentes: quién lo propuso y lo que dijo cada uno', (tester) async {
+      await pump(tester);
+      final card = find.byKey(const ValueKey('merge_dup_caracol'));
+      expect(find.descendant(of: card, matching: find.textContaining('Lo propusieron: Recolector, Evaluador (2 veces)')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: card,
+              matching: find.text('Evaluador: El juez los vio juntos en una alternativa y dice que son el mismo museo.')),
+          findsOneWidget);
+    });
+
+    testWidgets('al fusionar se quitan también los grupos que el motor cerró', (tester) async {
+      final api = await pump(tester);
+      api.decideResult = {'ok': true, 'estado': kMergeMerged, 'grupos_cerrados': ['dup_caracol']};
+      final card = find.byKey(const ValueKey('merge_dup_modo'));
+      await tester.tap(find.descendant(of: card, matching: find.byKey(const ValueKey('merge_confirm'))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fusionar'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('merge_dup_modo')), findsNothing);
+      expect(find.byKey(const ValueKey('merge_dup_caracol')), findsNothing);
+      expect(find.byKey(const ValueKey('merge_dup_mercado')), findsOneWidget);
+      expect(find.textContaining('Se cerró otro grupo que lo incluía.'), findsOneWidget);
+    });
+
+    testWidgets('un lugar que ya salió no se elige ni se fusiona; si falta uno, no se decide', (tester) async {
+      final api = await pump(tester, response: {
+        'grupos': [
+          {
+            'id': 'g_fuera',
+            'status': 'pendiente',
+            'confianza': 'seguro',
+            'sugerido_queda': 'a',
+            'lugares': [
+              {'poi_id': 'a', 'name': 'Uno'},
+              {'poi_id': 'b', 'name': 'Dos'},
+              {'poi_id': 'c', 'name': 'Tres', 'excluido': true},
+            ],
+          },
+          {
+            'id': 'g_falta',
+            'status': 'pendiente',
+            'confianza': 'quiza',
+            'lugares': [
+              {'poi_id': 'd', 'name': 'Cuatro'},
+              {'poi_id': 'e', 'falta': true},
+            ],
+          },
+        ],
+      });
+      final card = find.byKey(const ValueKey('merge_g_fuera'));
+      await tester.tap(find.byKey(const ValueKey('merge_place_c')));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: card, matching: find.text('Se queda «Uno»')), findsOneWidget);
+      expect(find.text('Ya salió del catálogo'), findsOneWidget);
+      expect(find.byKey(const ValueKey('merge_same_c')), findsNothing);
+      await tester.tap(find.descendant(of: card, matching: find.byKey(const ValueKey('merge_confirm'))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fusionar'));
+      await tester.pumpAndSettle();
+      expect(api.decided.single.$2['fusiona'], ['b']);
+
+      final blocked = find.byKey(const ValueKey('merge_g_falta'));
+      expect(find.descendant(of: blocked, matching: find.byKey(const ValueKey('merge_blocked'))), findsOneWidget);
+      expect(find.descendant(of: blocked, matching: find.byKey(const ValueKey('merge_confirm'))), findsNothing);
+      expect(find.descendant(of: blocked, matching: find.byKey(const ValueKey('merge_distinct'))), findsNothing);
+      expect(find.text('Ya no está en el catálogo'), findsOneWidget);
+    });
+
+    testWidgets('los ya decididos dicen qué se decidió, cuándo y la nota', (tester) async {
+      await pump(tester, response: {
+        'grupos': [
+          {
+            'id': 'g_hecho',
+            'status': 'fusionado',
+            'decision': {'accion': 'fusionar', 'queda': 'a', 'fusiona': ['b'], 'nota': 'el de SIC', 'el': '2026-12-07T10:00:00Z'},
+            'lugares': [
+              {'poi_id': 'a', 'name': 'Uno'},
+              {'poi_id': 'b', 'name': 'Dos', 'excluido': true},
+            ],
+          },
+        ],
+      });
+      expect(find.text('Fusionado: se quedó «Uno». · 7/12/2026 · Nota: el de SIC'), findsOneWidget);
+      expect(find.byKey(const ValueKey('merge_confirm')), findsNothing);
     });
 
     testWidgets('en móvil los lugares van uno debajo de otro', (tester) async {

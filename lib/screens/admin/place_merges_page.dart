@@ -90,14 +90,18 @@ class _PlaceMergesPageState extends State<PlaceMergesPage> {
     }
     setState(() => _busy.add(g.id));
     try {
-      await widget.api.decide(g.id, d);
+      final res = await widget.api.decide(g.id, d);
       if (!mounted) return;
+      // Al fusionar, el motor cierra otros grupos que se quedaron con menos de dos lugares
+      final closed = {g.id, ...PlaceMergesService.closedGroups(res)};
       setState(() {
         _busy.remove(g.id);
-        _groups?.removeWhere((x) => x.id == g.id);
+        _groups?.removeWhere((x) => closed.contains(x.id));
       });
+      final others = closed.length - 1;
+      final extra = others == 0 ? '' : (others == 1 ? ' Se cerró otro grupo que lo incluía.' : ' Se cerraron $others grupos que lo incluían.');
       _toast(d.action == kMergeActionMerge
-          ? 'Listo: se queda «${g.place(d.keep!)?.name ?? d.keep}».'
+          ? 'Listo: se queda «${g.place(d.keep!)?.name ?? d.keep}».$extra'
           : 'Listo: no son el mismo; no se volverá a proponer.');
     } catch (e) {
       if (!mounted) return;
@@ -288,7 +292,7 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
   MergeGroup get g => widget.group;
   bool get _decided => widget.onDecide == null;
 
-  List<String> get _merge => [for (final p in g.places) if (p.poiId != _keep && !_notSame.contains(p.poiId)) p.poiId];
+  List<String> get _merge => [for (final p in g.alive) if (p.poiId != _keep && !_notSame.contains(p.poiId)) p.poiId];
 
   /// Datos que tienen los que se fusionan y el que se queda no.
   List<String> _wouldGain(String keep) {
@@ -346,10 +350,31 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
         ),
       );
 
+  /// Un lugar que ya no está en el catálogo: solo su id (el motor no manda más).
+  Widget _missingTile(MergePlace p) => OhtliSurface(
+        key: ValueKey('merge_place_${p.poiId}'),
+        padding: const EdgeInsets.all(16),
+        radius: 20,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(Icons.block_rounded, size: 18, color: OhtliColors.subtleText),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('Ya no está en el catálogo',
+                  style: GoogleFonts.outfit(fontSize: 15.5, fontWeight: FontWeight.w800, color: OhtliColors.subtleText)),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          SelectableText(p.poiId, style: GoogleFonts.robotoMono(fontSize: 11, color: OhtliColors.subtleText)),
+        ]),
+      );
+
   Widget _placeTile(MergePlace p) {
+    if (p.missing) return _missingTile(p);
     final isKeep = _keep == p.poiId;
-    final excluded = _notSame.contains(p.poiId);
-    final canPick = !_decided && !widget.busy;
+    final out = p.isOut;
+    final excluded = out || _notSame.contains(p.poiId);
+    final canPick = !_decided && !widget.busy && !out;
     final gain = isKeep ? _wouldGain(p.poiId) : const <String>[];
     final dist = _distanceTo(p);
     final meta = [
@@ -387,6 +412,7 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
           const SizedBox(height: 10),
           Wrap(spacing: 6, runSpacing: 6, children: [
             if (source.isNotEmpty) EvidencePill(icon: Icons.source_outlined, label: source),
+            if (out) EvidencePill(icon: Icons.block_rounded, label: 'Ya salió del catálogo'),
             if (p.verified == true) EvidencePill(icon: Icons.how_to_reg_outlined, label: 'Verificado por una persona'),
             if (p.feedback != null) EvidencePill(icon: Icons.touch_app_outlined, label: '${p.feedback} señales de uso'),
           ]),
@@ -425,7 +451,7 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
           ]),
           const SizedBox(height: 4),
           SelectableText(p.poiId, style: GoogleFonts.robotoMono(fontSize: 11, color: OhtliColors.subtleText)),
-          if (g.places.length > 2 && !isKeep && !_decided) ...[
+          if (g.alive.length > 2 && !isKeep && !out && !_decided) ...[
             const SizedBox(height: 4),
             Row(mainAxisSize: MainAxisSize.min, children: [
               SizedBox(
@@ -447,9 +473,41 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
     );
   }
 
+  static String _agent(String key) => kAgentNames[key] ?? humanizeKey(key);
+
+  /// «Lo propuso: Recolector» o «Lo propusieron: Recolector, Evaluador (2 veces)».
+  String _proposers() {
+    if (g.proposals.isEmpty) {
+      final one = _agent(g.proposedBy);
+      return one.isEmpty ? '' : 'Lo propuso: $one';
+    }
+    final times = <String, int>{};
+    for (final p in g.proposals) {
+      times[p.agent] = (times[p.agent] ?? 0) + p.times;
+    }
+    final names = [for (final e in times.entries) e.value > 1 ? '${_agent(e.key)} (${e.value} veces)' : _agent(e.key)];
+    return '${times.length == 1 ? 'Lo propuso' : 'Lo propusieron'}: ${names.join(', ')}';
+  }
+
+  /// Lo que dijo cada agente además del detalle del grupo (p. ej. el juez del Evaluador).
+  List<String> get _otherDetails => [
+        for (final p in g.proposals)
+          if (p.detail.isNotEmpty && p.detail != g.detail) '${_agent(p.agent)}: ${p.detail}',
+      ];
+
+  String _decisionText(String? keepName) {
+    final base = switch (g.status) {
+      kMergeMerged => 'Fusionado: se quedó «${keepName ?? 'sin dato'}».',
+      kMergeDistinct => 'No son el mismo lugar.',
+      _ => '',
+    };
+    final date = _date(g.decidedAt);
+    return [base, date, if (g.note.isNotEmpty) 'Nota: ${g.note}'].where((x) => x.isNotEmpty).join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) {
-    final proposer = kAgentNames[g.proposedBy] ?? humanizeKey(g.proposedBy);
+    final proposer = _proposers();
     final date = _date(g.proposedAt);
     final evidence = <Widget>[
       if (g.maxDistance != null)
@@ -480,9 +538,14 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
         ],
         if (proposer.isNotEmpty || date.isNotEmpty) ...[
           const SizedBox(height: 4),
-          Text([if (proposer.isNotEmpty) 'Lo propuso: $proposer', if (date.isNotEmpty) date].join(' · '),
+          Text([if (proposer.isNotEmpty) proposer, if (date.isNotEmpty) date].join(' · '),
               style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.subtleText)),
         ],
+        for (final d in _otherDetails)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(d, style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.subtleText, fontStyle: FontStyle.italic)),
+          ),
         if (evidence.isNotEmpty) ...[
           const SizedBox(height: 10),
           Wrap(spacing: 6, runSpacing: 6, children: evidence),
@@ -507,12 +570,16 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
         const SizedBox(height: 14),
         if (_decided)
           Text(
-            switch (g.status) {
-              kMergeMerged => 'Fusionado: se quedó «${keepName ?? 'sin dato'}».',
-              kMergeDistinct => 'No son el mismo lugar.',
-              _ => '',
-            },
+            _decisionText(keepName),
+            key: const ValueKey('merge_decision'),
             style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: OhtliColors.onyx),
+          )
+        else if (g.hasMissing)
+          // El motor responde 409 a cualquier decisión mientras falte un lugar
+          Text(
+            'Un lugar de este grupo ya no está en el catálogo, así que el motor no deja decidirlo todavía.',
+            key: const ValueKey('merge_blocked'),
+            style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.warning),
           )
         else
           Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -521,11 +588,13 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
               compact: true,
               icon: Icons.merge_type_rounded,
               loading: widget.busy,
-              label: keepName == null
-                  ? 'Elige cuál se queda'
-                  : merge.isEmpty
-                      ? 'Marca al menos otro como el mismo'
-                      : 'Se queda «$keepName»',
+              label: g.alive.length < 2
+                  ? 'Solo uno sigue en el catálogo'
+                  : keepName == null
+                      ? 'Elige cuál se queda'
+                      : merge.isEmpty
+                          ? 'Marca al menos otro como el mismo'
+                          : 'Se queda «$keepName»',
               onPressed: keepName == null || merge.isEmpty || widget.busy
                   ? null
                   : () => widget.onDecide!(MergeDecision.merge(keep: _keep!, merge: merge)),

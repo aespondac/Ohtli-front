@@ -10,6 +10,8 @@ import 'poi_suggestion_service.dart';
 ///   GET  /v1/admin/place-merges/count
 ///   POST /v1/admin/place-merges/{id}/decide
 /// Todo con require_superuser. Lo que no llega queda sin dato: el panel no lo muestra ni lo rellena.
+/// Implementado en el motor en recolector/agente-pleno d8917b7 (api/admin_merges.py y
+/// agents/recolector/fusiones.py: public_group, lugar y decide).
 
 const String kMergePending = 'pendiente';
 const String kMergeMerged = 'fusionado';
@@ -44,6 +46,7 @@ const Map<String, String> kMergeFieldLabels = {
   'price_range_mxn': 'rango de precio',
   'price_level': 'nivel de precio',
   'cultural_description': 'descripción con fuente',
+  'description': 'descripción',
   'editorial_summary': 'resumen',
   'wikidata': 'Wikidata',
   'photo_url': 'foto',
@@ -52,6 +55,7 @@ const Map<String, String> kMergeFieldLabels = {
   'address': 'dirección',
   'operational_status': 'estado',
   'wheelchair_level': 'accesibilidad',
+  'musica_en_vivo': 'música en vivo',
   'musica_en_vivo_nivel': 'música en vivo',
   'musica_generos': 'géneros de música',
   'rating': 'calificación',
@@ -110,6 +114,12 @@ class MergePlace {
   /// Datos que sí tiene (claves de la ficha).
   final List<String> fields;
 
+  /// Ya no está en el catálogo (el motor manda solo el poi_id con `falta: true`).
+  final bool missing;
+
+  /// Ya salió del catálogo (excluido por otra fusión o a mano); null sin dato.
+  final bool? excluded;
+
   const MergePlace({
     required this.poiId,
     required this.name,
@@ -125,9 +135,14 @@ class MergePlace {
     this.verified,
     this.feedback,
     this.fields = const [],
+    this.missing = false,
+    this.excluded,
   });
 
   bool get hasLocation => lat != null && lng != null;
+
+  /// No puede quedarse ni fusionarse: el motor lo rechaza (409).
+  bool get isOut => missing || excluded == true;
 
   /// Fuente: la que manda el motor o, sin ella, el prefijo del id (osm_…, sic_…).
   String get sourceKey {
@@ -153,6 +168,8 @@ class MergePlace {
       verified: _b(j['verificado']),
       feedback: _i(j['retro']),
       fields: [for (final f in (j['datos'] is List ? j['datos'] as List : const [])) if (_s(f).isNotEmpty) _s(f)],
+      missing: j['falta'] == true,
+      excluded: _b(j['excluido']),
     );
   }
 }
@@ -163,6 +180,26 @@ class MergeDistance {
   final String b;
   final double meters;
   const MergeDistance(this.a, this.b, this.meters);
+}
+
+/// Quién propuso el grupo y por qué (un grupo junta las propuestas de varios agentes).
+class MergeProposal {
+  final String agent;
+  final String reason;
+  final String detail;
+
+  /// Cuántas veces lo propuso ese agente por ese motivo.
+  final int times;
+  final String? at;
+  const MergeProposal({required this.agent, this.reason = '', this.detail = '', this.times = 1, this.at});
+
+  factory MergeProposal.fromJson(Map<String, dynamic> j) => MergeProposal(
+        agent: _s(j['agente']),
+        reason: _s(j['motivo']),
+        detail: _s(j['detalle']),
+        times: (_i(j['veces']) ?? 1).clamp(1, 1 << 20),
+        at: _s(j['el']).isEmpty ? null : _s(j['el']),
+      );
 }
 
 /// Grupo de lugares que podrían ser el mismo (dos o más).
@@ -181,10 +218,12 @@ class MergeGroup {
   final int? inAlternatives;
   final List<MergePlace> places;
   final String status;
+  final List<MergeProposal> proposals;
 
-  /// Ya decidido: cuál se quedó y una nota.
+  /// Ya decidido (`decision` del motor): cuál se quedó, una nota y cuándo.
   final String? kept;
   final String note;
+  final String? decidedAt;
 
   const MergeGroup({
     required this.id,
@@ -199,9 +238,17 @@ class MergeGroup {
     this.distances = const [],
     this.inAlternatives,
     this.status = kMergePending,
+    this.proposals = const [],
     this.kept,
     this.note = '',
+    this.decidedAt,
   });
+
+  /// Lugares que siguen en el catálogo (los únicos que pueden quedarse o fusionarse).
+  List<MergePlace> get alive => [for (final p in places) if (!p.isOut) p];
+
+  /// Algún lugar ya no existe: el motor no deja decidir el grupo (409) mientras falte.
+  bool get hasMissing => places.any((p) => p.missing);
 
   bool get isSure => confidence == 'seguro';
 
@@ -222,8 +269,11 @@ class MergeGroup {
         if (p is Map) MergePlace.fromJson(Map<String, dynamic>.from(p)),
     ].where((p) => p.poiId.isNotEmpty).toList();
     final ids = {for (final p in places) p.poiId};
+    final aliveIds = {for (final p in places) if (!p.isOut) p.poiId};
     final suggested = _s(j['sugerido_queda']);
-    final kept = _s(j['queda']);
+    final decision = j['decision'] is Map ? Map<String, dynamic>.from(j['decision'] as Map) : const <String, dynamic>{};
+    final kept = _s(decision['queda']);
+    final status = _s(j['status']).isNotEmpty ? _s(j['status']) : _s(j['estado']);
     return MergeGroup(
       id: _s(j['id']),
       places: places,
@@ -232,17 +282,23 @@ class MergeGroup {
       detail: _s(j['detalle']),
       proposedBy: _s(j['propuesto_por']),
       proposedAt: _s(j['propuesto_el']).isEmpty ? null : _s(j['propuesto_el']),
-      // Solo si es uno de los lugares del grupo
-      suggestedKeep: ids.contains(suggested) ? suggested : null,
-      nameSimilarity: _d(j['parecido_nombre']),
+      // Solo si es uno de los lugares del grupo y sigue en el catálogo
+      suggestedKeep: aliveIds.contains(suggested) ? suggested : null,
+      // El motor manda 0 cuando ningún par tenía parecido (p. ej. mismo Wikidata): eso es sin dato
+      nameSimilarity: (_d(j['parecido_nombre']) ?? 0) > 0 ? _d(j['parecido_nombre']) : null,
       distances: [
         for (final d in (j['distancias_m'] is List ? j['distancias_m'] as List : const []))
           if (d is Map && _d(d['m']) != null) MergeDistance(_s(d['a']), _s(d['b']), _d(d['m'])!),
       ],
       inAlternatives: _i(j['en_alternativas']),
-      status: _s(j['estado']).isEmpty ? kMergePending : _s(j['estado']),
+      status: status.isEmpty ? kMergePending : status,
+      proposals: [
+        for (final p in (j['propuestas'] is List ? j['propuestas'] as List : const []))
+          if (p is Map && _s(p['agente']).isNotEmpty) MergeProposal.fromJson(Map<String, dynamic>.from(p)),
+      ],
       kept: ids.contains(kept) ? kept : null,
-      note: _s(j['nota']),
+      note: _s(decision['nota']),
+      decidedAt: _s(decision['el']).isEmpty ? null : _s(decision['el']),
     );
   }
 }
@@ -305,6 +361,12 @@ class PlaceMergesService implements PlaceMergesApi {
     ].where((g) => g.id.isNotEmpty && g.places.length >= 2).toList();
     return PlaceMergesResult(groups, pending: _i(res['pendientes']));
   }
+
+  /// Otros grupos pendientes que el motor cerró al fusionar (se quedaron con menos de dos lugares).
+  static List<String> closedGroups(Map<String, dynamic> res) => [
+        for (final g in (res['grupos_cerrados'] is List ? res['grupos_cerrados'] as List : const []))
+          if (_s(g).isNotEmpty) _s(g),
+      ];
 
   @override
   Future<Map<String, dynamic>> decide(String id, MergeDecision decision) =>
