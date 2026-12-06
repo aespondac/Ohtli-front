@@ -55,6 +55,7 @@ import 'trip_viewer_page.dart';
 import 'trip_editor_page.dart';
 import 'group_trip_page.dart';
 import '../../services/engine_poi_lookup.dart';
+import '../../utils/mood_tags.dart';
 
 /// Valor para «Como venga» en las opciones de administrador (quita la opción).
 class _AdminReset {
@@ -615,29 +616,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     },
   ];
 
-  /// Etiquetas del estilo del día y las palabras que las delatan en el texto (sin acentos).
-  static const Map<String, List<String>> _moodTagKeywords = {
-    'Cafés': ['cafe', 'cafeter', 'espresso', 'capuch', 'cafe de olla'],
-    'Murales': ['mural', 'rivera', 'orozco', 'siqueiros'],
-    'Historia': ['historia', 'histori', 'colonial', 'prehispan', 'centro historico', 'palacio'],
-    'Museos': ['museo'],
-    'Arquitectura': ['arquitect', 'edificio', 'barragan'],
-    'Arte': ['arte', 'galeria', 'exposic', 'artist'],
-    'Librerías': ['libreri', 'libro', 'leer', 'lectura'],
-    'Cantinas': ['cantina', 'botana'],
-    'Mezcal y pulque': ['mezcal', 'pulque', 'pulqueria', 'tequila', 'cerveza', 'trago'],
-    'Mercados': ['mercado', 'tianguis'],
-    'Antojitos': ['antojit', 'taco', 'torta', 'quesadill', 'tamal', 'garnacha', 'fonda', 'comida', 'comer'],
-    'Postres': ['postre', 'pan dulce', 'helado', 'nieve', 'dulce', 'churro'],
-    'Naturaleza': ['parque', 'bosque', 'jardin', 'lago', 'naturaleza', 'vivero', 'aire libre', 'verde'],
-    'Miradores': ['mirador', 'vista', 'terraza', 'azotea', 'rooftop'],
-    'Música en vivo': ['musica', 'concierto', 'jazz', 'mariachi', 'en vivo', 'son jarocho'],
-    'Compras': ['compra', 'tienda', 'boutique', 'vinilo', 'diseño', 'artesan'],
-    'Vida nocturna': ['noche', 'nocturn', 'bar ', 'bares', 'antro', 'fiesta'],
-    'Tranquilo': ['tranquil', 'calma', 'relaj', 'sin prisa', 'desconect', 'pausa'],
-    'Fotografía': ['foto', 'instagram'],
-    'En familia': ['niño', 'nino', 'familia', 'hijos'],
-  };
+  /// Etiquetas del estilo del día y las palabras que las delatan en el texto (utils/mood_tags.dart).
+  static const Map<String, List<String>> _moodTagKeywords = kMoodTagKeywords;
 
   static String _fold(String s) {
     const from = 'áéíóúüñÁÉÍÓÚÜÑ';
@@ -650,14 +630,23 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     return b.toString();
   }
 
-  /// Etiquetas que aparecen en lo que escribió la persona.
+  /// Etiquetas que aparecen en lo que escribió la persona, por palabra completa y sin contar los
+  /// tramos que la lectura marcó como lugar (inicio, final, zona, lugares nombrados o por confirmar):
+  /// «Metro Indios Verdes» no enciende «Naturaleza».
   Set<String> get _detectedTags {
-    final text = ' ${_fold(_customMoodController.plainText)} ';
-    if (text.trim().isEmpty) return {};
-    return {
-      for (final e in _moodTagKeywords.entries)
-        if (e.value.any((k) => text.contains(_fold(k)))) e.key,
-    };
+    final plain = _customMoodController.plainText;
+    final ranges = _customMoodController.chipRanges;
+    final chips = _customMoodController.chips;
+    final skip = <(int, int)>[
+      for (var i = 0; i < ranges.length && i < chips.length; i++)
+        if (kPlaceChipKinds.contains(chips[i].kind)) ranges[i],
+      // Por confirmar: solo si el tramo sigue diciendo lo mismo (el texto pudo cambiar después)
+      for (final p in _placesToConfirm)
+        if (p.start != null && p.end != null && p.end! <= plain.length && p.start! < p.end! &&
+            foldEs(plain.substring(p.start!, p.end!)).trim() == foldEs(p.mention).trim())
+          (p.start!, p.end!),
+    ];
+    return detectMoodTags(plain, skip: skip);
   }
 
   /// Etiquetas activas, en el orden del catálogo: las detectadas (salvo las que se quitaron) y las elegidas.
@@ -6266,7 +6255,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         ? all
         : all.where((idea) {
             final f = _fold(idea);
-            return _activeTags.any((t) => _moodTagKeywords[t]!.any((k) => f.contains(_fold(k))));
+            return _activeTags.any((t) => _moodTagKeywords[t]!.any((k) => keywordIn(f, k)));
           }).toList();
     final pool = related.isEmpty ? all : related;
     return pool[_ideaIndex++ % pool.length];
