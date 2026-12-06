@@ -1,0 +1,649 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Estado de Ohtli</title>
+<meta name="description" content="Estado de la API de Ohtli: cómo está cada servicio ahora, su disponibilidad diaria en los últimos 90 días y los incidentes recientes.">
+<!-- De dónde sale el resumen que escribe cron_status_probe (motor, core/status_probe.py).
+     En local (localhost) se usa status.json junto a esta página; ?data=URL lo cambia. -->
+<meta name="ohtli-status-data" content="https://storage.googleapis.com/yollotl-engine-api-status/status.json">
+<meta name="theme-color" content="#F0EEE9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121214" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap">
+<style>
+/* Colores de lib/theme/colors.dart (OhtliColors) y kit lib/widgets/ohtli_ui.dart. */
+:root {
+  color-scheme: light;
+  --bg: #F0EEE9;          /* cloudDancer */
+  --card: #FFFFFF;        /* cardBg */
+  --inner: #F7F5F1;       /* innerCardBg */
+  --border: rgba(10, 9, 12, .08);
+  --text: #0A090C;        /* onyx */
+  --subtle: rgba(10, 9, 12, .65);
+  --faint: rgba(10, 9, 12, .45);
+  --accent-text: #2C666E; /* stormyTeal */
+  --accent: #6C3953;      /* xoconostle */
+  --header: rgba(240, 238, 233, .92);
+  --shadow: 0 6px 14px -4px rgba(0, 0, 0, .05);
+  --shadow-raised: 0 16px 30px -4px rgba(0, 0, 0, .14);
+
+  --ok: #2C666E;        --ok-ink: #2C666E;       --ok-soft: rgba(44, 102, 110, .11);
+  --degraded: #E3A72F;  --degraded-ink: #8A5A00; --degraded-soft: rgba(227, 167, 47, .17);
+  --down: #E2711D;      --down-ink: #A34B0B;     --down-soft: rgba(226, 113, 29, .14);
+  --maint: #6C3953;     --maint-ink: #6C3953;    --maint-soft: rgba(108, 57, 83, .11);
+  --nodata: #D1CDC4;    --nodata-ink: rgba(10, 9, 12, .6); --nodata-soft: rgba(10, 9, 12, .06);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121214; --card: #1E1E22; --inner: #151518; --border: #2E2E34;
+  --text: #F0EEE9; --subtle: rgba(240, 238, 233, .65); --faint: rgba(240, 238, 233, .45);
+  --accent-text: #6FB6BF; --accent: #D3A3BD; --header: rgba(18, 18, 20, .92);
+  --shadow: 0 6px 14px -4px rgba(0, 0, 0, .35); --shadow-raised: 0 16px 30px -4px rgba(0, 0, 0, .55);
+  --ok: #5FA8B1;       --ok-ink: #6FB6BF;       --ok-soft: rgba(111, 182, 191, .14);
+  --degraded: #F2C14E; --degraded-ink: #F2C14E; --degraded-soft: rgba(242, 193, 78, .14);
+  --down: #F0703A;     --down-ink: #F29A55;     --down-soft: rgba(240, 112, 58, .16);
+  --maint: #D3A3BD;    --maint-ink: #D3A3BD;    --maint-soft: rgba(211, 163, 189, .14);
+  --nodata: #34343B;   --nodata-ink: rgba(240, 238, 233, .6); --nodata-soft: rgba(240, 238, 233, .07);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #121214; --card: #1E1E22; --inner: #151518; --border: #2E2E34;
+    --text: #F0EEE9; --subtle: rgba(240, 238, 233, .65); --faint: rgba(240, 238, 233, .45);
+    --accent-text: #6FB6BF; --accent: #D3A3BD; --header: rgba(18, 18, 20, .92);
+    --shadow: 0 6px 14px -4px rgba(0, 0, 0, .35); --shadow-raised: 0 16px 30px -4px rgba(0, 0, 0, .55);
+    --ok: #5FA8B1;       --ok-ink: #6FB6BF;       --ok-soft: rgba(111, 182, 191, .14);
+    --degraded: #F2C14E; --degraded-ink: #F2C14E; --degraded-soft: rgba(242, 193, 78, .14);
+    --down: #F0703A;     --down-ink: #F29A55;     --down-soft: rgba(240, 112, 58, .16);
+    --maint: #D3A3BD;    --maint-ink: #D3A3BD;    --maint-soft: rgba(211, 163, 189, .14);
+    --nodata: #34343B;   --nodata-ink: rgba(240, 238, 233, .6); --nodata-soft: rgba(240, 238, 233, .07);
+  }
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 15px; line-height: 1.55; -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent-text); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; border-radius: 8px; }
+
+/* Barra superior: como la de Labs (logotipo + etiqueta en píldora) */
+.top {
+  position: sticky; top: 0; z-index: 10; height: 72px;
+  display: flex; align-items: center; gap: 12px; padding: 0 var(--pad);
+  background: var(--header); border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.brand { display: flex; align-items: center; gap: 8px; color: var(--text); }
+.brand:hover { text-decoration: none; }
+.brand svg { height: 24px; width: auto; display: block; }
+.tag {
+  font-family: Outfit, Inter, sans-serif; font-weight: 800; font-size: 11.5px; letter-spacing: 1px;
+  color: #fff; background: #2C666E; border-radius: 8px; padding: 3px 8px;
+}
+.spacer { flex: 1; }
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 40px; min-width: 40px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--card); cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--text);
+}
+.icon-btn:hover { box-shadow: var(--shadow); }
+.icon-btn svg { width: 18px; height: 18px; }
+.pill-link {
+  display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border-radius: 999px;
+  background: #6C3953; color: #fff; font-weight: 700; font-size: 13.5px;
+}
+.pill-link:hover { text-decoration: none; filter: brightness(1.08); }
+
+:root { --pad: clamp(16px, 4.5vw, 120px); }
+@media (max-width: 699px) { :root { --pad: 16px; } }
+.page { max-width: 1040px; margin: 0 auto; padding: 36px var(--pad) 64px; }
+@media (min-width: 1100px) { .page { padding-left: 0; padding-right: 0; } }
+
+.eyebrow {
+  display: flex; align-items: center; gap: 6px; margin: 0 0 8px;
+  font-size: 11.5px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: var(--accent-text);
+}
+h1, h2, h3 { font-family: Outfit, Inter, sans-serif; letter-spacing: -.6px; line-height: 1.1; margin: 0; }
+h2 { font-size: 24px; font-weight: 800; }
+.sub { color: var(--subtle); margin: 6px 0 0; font-size: 14px; }
+
+.surface {
+  background: var(--card); border: 1px solid var(--border); border-radius: 24px; box-shadow: var(--shadow);
+}
+
+/* Estado general */
+.hero { display: flex; gap: 18px; align-items: center; padding: 26px 28px; border-radius: 28px; }
+.hero .badge {
+  flex: none; width: 56px; height: 56px; border-radius: 18px; display: grid; place-items: center;
+  background: var(--soft); color: var(--ink);
+}
+.hero .badge svg { width: 28px; height: 28px; }
+.hero h1 { font-size: clamp(24px, 4.4vw, 34px); font-weight: 800; }
+.hero .meta { margin: 8px 0 0; color: var(--subtle); font-size: 13.5px; }
+.hero .meta span + span::before { content: "·"; margin: 0 7px; color: var(--faint); }
+@media (max-width: 559px) {
+  .hero { align-items: flex-start; gap: 14px; padding: 20px; border-radius: 24px; }
+  .hero .badge { width: 44px; height: 44px; border-radius: 14px; }
+  .hero .badge svg { width: 22px; height: 22px; }
+  .top .pill-link { padding: 0 14px; }
+}
+
+.notice {
+  display: flex; gap: 12px; align-items: flex-start; margin-top: 14px; padding: 16px 20px; border-radius: 20px;
+  background: var(--soft); color: var(--text); border: 1px solid var(--border);
+}
+.notice svg { flex: none; width: 20px; height: 20px; color: var(--ink); margin-top: 2px; }
+.notice b { color: var(--ink); }
+
+/* Grupos y servicios */
+.group { margin-top: 40px; }
+.group-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.group .surface { padding: 4px 24px; }
+@media (max-width: 559px) { .group .surface { padding: 2px 16px; } }
+.svc { padding: 20px 0 18px; }
+.svc + .svc { border-top: 1px solid var(--border); }
+.svc-head {
+  width: 100%; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none;
+  cursor: pointer; text-align: left;
+}
+.svc-name { font-weight: 700; font-size: 15.5px; flex: 1; min-width: 0; }
+.chev { width: 18px; height: 18px; color: var(--faint); transition: transform .2s ease; flex: none; }
+.svc-head[aria-expanded="true"] .chev { transform: rotate(180deg); }
+
+.state {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap;
+  padding: 4px 11px 4px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+  background: var(--soft); color: var(--ink);
+}
+.state svg { width: 14px; height: 14px; }
+
+.s-ok { --c: var(--ok); --ink: var(--ok-ink); --soft: var(--ok-soft); }
+.s-degraded { --c: var(--degraded); --ink: var(--degraded-ink); --soft: var(--degraded-soft); }
+.s-down { --c: var(--down); --ink: var(--down-ink); --soft: var(--down-soft); }
+.s-maintenance { --c: var(--maint); --ink: var(--maint-ink); --soft: var(--maint-soft); }
+.s-no_data { --c: var(--nodata); --ink: var(--nodata-ink); --soft: var(--nodata-soft); }
+
+.bars { display: flex; gap: 2px; height: 34px; margin-top: 14px; border-radius: 6px; touch-action: pan-y; }
+.bar { flex: 1; min-width: 0; border-radius: 3px; background: var(--c); transition: opacity .15s ease, transform .15s ease; }
+.bars:hover .bar { opacity: .72; }
+.bars .bar.on { opacity: 1; transform: scaleY(1.08); }
+.bars-legend {
+  display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px;
+  font-size: 12.5px; color: var(--faint);
+}
+.bars-legend .up { color: var(--subtle); font-weight: 600; text-align: center; }
+
+.svc-detail { margin-top: 14px; padding: 14px 16px; border-radius: 16px; background: var(--inner); font-size: 13.5px; }
+.svc-detail dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+.svc-detail dt { color: var(--subtle); }
+.svc-detail dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 559px) { .svc-detail dl { grid-template-columns: 1fr; gap: 0; } .svc-detail dd { margin-bottom: 8px; } }
+
+/* Incidentes */
+.incidents { margin-top: 48px; }
+.inc { padding: 20px 24px; margin-top: 12px; }
+.inc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.inc h3 { font-size: 18px; font-weight: 700; letter-spacing: -.3px; flex: 1 1 260px; }
+.inc .when { margin: 6px 0 0; color: var(--subtle); font-size: 13.5px; }
+.timeline { list-style: none; margin: 14px 0 0; padding: 0 0 0 16px; border-left: 2px solid var(--border); }
+.timeline li { position: relative; padding: 0 0 10px 6px; font-size: 13.5px; }
+.timeline li::before {
+  content: ""; position: absolute; left: -23px; top: 6px; width: 10px; height: 10px; border-radius: 50%;
+  background: var(--c); box-shadow: 0 0 0 3px var(--card);
+}
+.timeline time { color: var(--subtle); font-variant-numeric: tabular-nums; margin-right: 6px; }
+.timeline b { color: var(--ink); margin-right: 6px; }
+.empty { padding: 28px 24px; text-align: center; color: var(--subtle); margin-top: 12px; }
+.empty b { display: block; color: var(--text); font-family: Outfit, Inter, sans-serif; font-size: 18px; margin-bottom: 4px; }
+
+/* Cómo medimos */
+.how { margin-top: 48px; padding: 24px 28px; }
+.how ul { margin: 12px 0 0; padding-left: 18px; color: var(--subtle); font-size: 14px; }
+.how li { margin: 6px 0; }
+.how li b { color: var(--text); font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+
+footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: var(--faint); font-size: 12.5px; }
+@media (min-width: 1100px) { footer { padding-left: 0; padding-right: 0; } }
+
+/* Tarjeta flotante de cada día */
+.tip {
+  position: fixed; z-index: 20; max-width: 280px; padding: 12px 14px; border-radius: 16px; pointer-events: none;
+  background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow-raised); font-size: 13px;
+}
+.tip .d { font-weight: 700; font-family: Outfit, Inter, sans-serif; font-size: 15px; letter-spacing: -.2px; }
+.tip .l { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--ink); font-weight: 600; }
+.tip .l i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); display: inline-block; }
+.tip p { margin: 4px 0 0; color: var(--subtle); }
+
+.skeleton { height: 120px; border-radius: 28px; background: var(--card); opacity: .6; }
+.visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="https://ohtli.quest" aria-label="Ohtli">
+    <svg viewBox="0 0 177 53" fill="currentColor" aria-hidden="true"><path d="M25.88,0.01C60.43,-1.03 60.12,53.07 25.88,52.23C-8.74,53.38 -8.51,-0.87 25.88,0.01ZM32.64,24.01C17.2,-1.04 18.91,3.21 19.69,28.98C34.3,52.46 33,49.06 32.64,24.02L32.64,24.01Z"/><path d="M25.85,23.32C29.52,23.11 29.49,29.11 25.85,28.93C22.17,29.15 22.2,23.13 25.85,23.32Z"/><g transform="translate(43 0)"><path d="M70.79,50.67C67.12,50.67 64.22,49.82 62.1,48.11C59.98,46.4 58.93,43.61 58.93,39.75L58.93,25.73C58.93,24.81 58.73,24.12 58.32,23.67C57.91,23.22 57.44,22.85 56.9,22.56C56.36,22.27 55.89,21.92 55.48,21.5C55.07,21.08 54.87,20.44 54.87,19.58C54.87,18.72 55.18,18.01 55.8,17.5C56.42,17 57.15,16.74 57.99,16.74L59.44,16.74C60.06,16.74 60.68,16.42 61.29,15.79C61.9,15.16 62.52,14.37 63.16,13.42C63.79,12.47 64.46,11.53 65.16,10.6C65.86,9.67 66.6,8.88 67.4,8.25C68.19,7.62 69.07,7.3 70.01,7.3C71.08,7.3 71.92,7.6 72.52,8.2C73.12,8.8 73.42,9.64 73.42,10.71L73.42,16.74L80.74,16.74C81.56,16.74 82.25,16.93 82.83,17.32C83.41,17.71 83.7,18.35 83.7,19.25C83.7,20.45 83.32,21.37 82.56,21.99C81.8,22.61 80.88,23.03 79.8,23.23C78.73,23.43 77.72,23.54 76.77,23.54L73.42,23.54L73.42,36.3C73.42,37.35 73.62,38.35 74.03,39.28C74.44,40.21 75.28,40.68 76.54,40.68C77.38,40.68 78.09,40.44 78.68,39.95C79.27,39.47 79.83,38.99 80.36,38.52C80.89,38.05 81.45,37.81 82.05,37.81C82.61,37.81 83,38.08 83.23,38.62C83.46,39.16 83.57,39.64 83.57,40.07C83.57,42.24 82.91,44.12 81.6,45.71C80.29,47.3 78.65,48.52 76.69,49.38C74.72,50.24 72.75,50.67 70.78,50.67L70.79,50.67Z"/></g><g transform="translate(-33 0)"><path d="M101.67,1.27C102.55,1.27 103.23,1.58 103.7,2.19C104.17,2.8 104.41,3.52 104.41,4.33L104.41,21.76C106.13,20.19 108.01,18.79 110.07,17.55C112.12,16.31 114.18,15.7 116.24,15.7C118.3,15.7 120.07,16.21 121.48,17.23C122.89,18.25 123.94,19.59 124.65,21.24C125.36,22.89 125.71,24.69 125.71,26.62L125.71,40.03C125.71,40.78 125.73,41.36 125.77,41.77C125.81,42.18 125.95,42.55 126.17,42.88C126.39,43.21 126.77,43.67 127.28,44.25C127.71,44.72 128.01,45.1 128.18,45.38C128.35,45.66 128.44,46.13 128.44,46.8C128.44,47.75 128.15,48.47 127.57,48.97C126.99,49.47 126.24,49.73 125.31,49.73L111.71,49.73C110.81,49.73 110.11,49.46 109.62,48.92C109.13,48.38 108.88,47.67 108.88,46.79C108.88,45.97 109.07,45.35 109.46,44.92C109.85,44.49 110.23,44.01 110.62,43.49C111.01,42.96 111.2,42.18 111.2,41.15L111.2,30.1C111.2,29.05 110.99,28.05 110.57,27.1C110.15,26.15 109.31,25.68 108.04,25.68C107.27,25.68 106.59,25.83 106.01,26.12C105.43,26.41 104.89,26.78 104.4,27.23L104.4,40.86C104.4,41.85 104.52,42.6 104.75,43.1C104.99,43.6 105.26,44.01 105.57,44.31C105.88,44.61 106.16,44.93 106.39,45.28C106.62,45.63 106.74,46.13 106.74,46.79C106.74,47.67 106.49,48.38 106,48.92C105.51,49.46 104.81,49.73 103.91,49.73L90.31,49.73C89.39,49.73 88.63,49.48 88.04,48.99C87.45,48.5 87.15,47.77 87.15,46.8C87.15,46.07 87.29,45.51 87.57,45.11C87.85,44.71 88.17,44.36 88.52,44.05C88.87,43.74 89.19,43.34 89.47,42.84C89.75,42.35 89.89,41.64 89.89,40.71L89.89,14.32C89.89,13.35 89.73,12.63 89.42,12.14C89.11,11.66 88.74,11.28 88.32,11C87.9,10.72 87.53,10.41 87.22,10.07C86.91,9.73 86.75,9.2 86.75,8.49C86.75,7.65 87.03,6.99 87.59,6.51C88.15,6.03 88.77,5.65 89.46,5.37L96.49,2.57C97.31,2.25 98.14,1.95 99,1.68C99.86,1.41 100.74,1.28 101.64,1.28L101.67,1.27Z"/></g><path d="M146.75,1.27C147.63,1.27 148.31,1.57 148.8,2.17C149.28,2.77 149.52,3.49 149.52,4.33L149.52,40.04C149.52,40.66 149.55,41.27 149.62,41.86C149.68,42.45 149.95,42.98 150.43,43.46C151.01,44.04 151.51,44.51 151.93,44.86C152.35,45.21 152.56,45.86 152.56,46.81C152.56,47.76 152.26,48.51 151.66,49C151.06,49.49 150.3,49.74 149.37,49.74L135.19,49.74C134.27,49.74 133.5,49.49 132.9,49C132.3,48.51 132,47.78 132,46.81C132,45.99 132.15,45.4 132.45,45.02C132.75,44.64 133.11,44.32 133.51,44.04C133.92,43.76 134.27,43.37 134.57,42.86C134.87,42.36 135.02,41.55 135.02,40.46L135.02,14.32C135.02,13.29 134.85,12.54 134.5,12.06C134.16,11.59 133.75,11.23 133.29,10.98C132.83,10.73 132.43,10.44 132.08,10.11C131.74,9.78 131.56,9.23 131.56,8.48C131.56,7.62 131.84,6.95 132.4,6.48C132.96,6.01 133.59,5.63 134.3,5.35L141.49,2.55C142.35,2.21 143.21,1.91 144.07,1.65C144.93,1.39 145.82,1.26 146.74,1.26L146.75,1.27Z"/><path d="M170.53,15.7C171.41,15.7 172.09,16 172.58,16.6C173.06,17.2 173.3,17.92 173.3,18.76L173.3,40.03C173.3,40.63 173.33,41.24 173.38,41.85C173.43,42.46 173.68,42.99 174.11,43.45C174.67,44.05 175.14,44.52 175.51,44.87C175.88,45.22 176.07,45.86 176.07,46.8C176.07,47.74 175.77,48.47 175.18,48.97C174.59,49.47 173.83,49.73 172.91,49.73L159.21,49.73C158.29,49.73 157.53,49.48 156.94,48.99C156.35,48.5 156.05,47.77 156.05,46.8C156.05,45.83 156.23,45.23 156.6,44.85C156.97,44.47 157.44,44.01 158.02,43.45C158.45,43.02 158.69,42.48 158.74,41.84C158.79,41.2 158.82,40.59 158.82,40.04L158.82,28.79C158.82,28.36 158.79,27.91 158.72,27.45C158.66,26.99 158.47,26.6 158.17,26.27C158.08,26.16 157.98,26.08 157.86,26.01C157.74,25.95 157.64,25.87 157.55,25.78C157.08,25.29 156.64,24.88 156.25,24.57C155.85,24.26 155.65,23.71 155.65,22.91C155.65,22.05 155.92,21.38 156.46,20.91C157,20.44 157.63,20.06 158.36,19.78L165.32,16.98C166.14,16.66 166.99,16.36 167.87,16.09C168.75,15.82 169.63,15.69 170.51,15.69L170.53,15.7ZM165.7,15.57C164.32,15.57 162.94,15.37 161.54,14.96C160.14,14.55 158.98,13.87 158.04,12.91C157.11,11.95 156.64,10.66 156.64,9.03C156.64,7.4 157.11,6.11 158.06,5.18C159.01,4.25 160.18,3.58 161.57,3.2C162.96,2.82 164.34,2.62 165.69,2.62C167.04,2.62 168.42,2.81 169.83,3.2C171.24,3.59 172.42,4.25 173.37,5.18C174.32,6.11 174.8,7.4 174.8,9.03C174.8,10.66 174.33,11.99 173.38,12.95C172.43,13.91 171.26,14.58 169.85,14.98C168.44,15.38 167.05,15.58 165.68,15.58L165.7,15.57Z"/></svg>
+    <span class="tag">ESTADO</span>
+  </a>
+  <span class="spacer"></span>
+  <button class="icon-btn" id="theme" type="button" aria-label="Tema: sistema"></button>
+  <a class="pill-link" href="https://ohtli.quest">Ir a Ohtli</a>
+</header>
+
+<main class="page">
+  <p class="eyebrow">Estado de la API · api.ohtli.quest</p>
+  <section id="hero" aria-live="polite"><div class="skeleton"></div></section>
+  <div id="notices"></div>
+  <div id="groups"></div>
+  <section class="incidents" id="incidents" hidden>
+    <div class="group-head"><div><p class="eyebrow">Historial</p><h2>Incidentes recientes</h2>
+      <p class="sub" id="inc-sub">Detectados por las mediciones de los últimos 30 días.</p></div></div>
+    <div id="inc-list"></div>
+  </section>
+  <section class="how surface" id="how" hidden>
+    <p class="eyebrow">Cómo medimos</p>
+    <h2>Solo lo que medimos</h2>
+    <ul>
+      <li>Cada <span data-interval>5</span> minutos un proceso del motor hace peticiones ligeras a cada servicio y lee el estado de los crons. No usa Google ni Gemini ni crea trabajos de verdad.</li>
+      <li><b>Operando</b>: respondió lo esperado y a tiempo. <b>Degradado</b>: respondió lento, al segundo intento o solo en parte. <b>Caído</b>: no respondió o respondió con error. <b>En mantenimiento</b>: la API pública solo atiende al equipo. <b>Sin datos</b>: no hubo medición o el monitor no pudo leer el servicio.</li>
+      <li>La disponibilidad cuenta solo las mediciones hechas: operando y degradado cuentan como disponible; el mantenimiento y lo que no se midió no cuentan. Un día sin mediciones se ve gris: no se rellena.</li>
+      <li>Un incidente se abre solo después de dos mediciones malas seguidas y se cierra después de dos buenas.</li>
+      <li id="source-line"></li>
+    </ul>
+    <div class="legend" id="legend"></div>
+  </section>
+</main>
+<footer id="footer"></footer>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+
+<script>
+(() => {
+  'use strict';
+  const TZ = 'America/Mexico_City';
+  const REFRESH_MS = 60 * 1000;
+  const params = new URLSearchParams(location.search);
+  const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) || location.hostname.endsWith('.localhost');
+  const DATA_URL = params.get('data') || (isLocal ? 'status.json'
+    : document.querySelector('meta[name="ohtli-status-data"]').content);
+
+  const LABELS = { ok: 'Operando', degraded: 'Degradado', down: 'Caído', maintenance: 'En mantenimiento', no_data: 'Sin datos' };
+  const ICONS = {
+    ok: '<path d="M20 6 9 17l-5-5"/>',
+    degraded: '<path d="M12 8v5"/><path d="M12 16.5h.01"/><path d="M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z"/>',
+    down: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    maintenance: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9l-3.8 3.8Z"/>',
+    no_data: '<path d="M5 12h14"/>',
+    clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    chev: '<path d="m6 9 6 6 6-6"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    moon: '<path d="M20.5 14.1A8.5 8.5 0 1 1 9.9 3.5a7 7 0 0 0 10.6 10.6Z"/>',
+    system: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  };
+  const svg = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+
+  // Construye nodos sin innerHTML para el texto que viene del resumen.
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'html') el.innerHTML = v;  // solo íconos propios
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : String(kid));
+    return el;
+  }
+
+  // ---------- Tema (Sistema → Claro → Oscuro), como OhtliThemeToggle ----------
+  const THEME_KEY = 'ohtli_status_theme';
+  const themeBtn = document.getElementById('theme');
+  let theme = 'system';
+  try { theme = localStorage.getItem(THEME_KEY) || 'system'; } catch (_) {}
+  function applyTheme() {
+    if (theme === 'system') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', theme);
+    const label = { system: 'Sistema', light: 'Claro', dark: 'Oscuro' }[theme];
+    themeBtn.innerHTML = svg({ system: 'system', light: 'sun', dark: 'moon' }[theme]);
+    themeBtn.setAttribute('aria-label', `Tema: ${label.toLowerCase()} (cambiar)`);
+    themeBtn.title = `Tema: ${label}`;
+  }
+  themeBtn.addEventListener('click', () => {
+    theme = { system: 'light', light: 'dark', dark: 'system' }[theme];
+    try { localStorage.setItem(THEME_KEY, theme); } catch (_) {}
+    applyTheme();
+  });
+  if (params.get('theme') === 'dark' || params.get('theme') === 'light') theme = params.get('theme');
+  applyTheme();
+
+  // ---------- Fechas en hora de la CDMX ----------
+  const fmt = (opts) => new Intl.DateTimeFormat('es-MX', { timeZone: TZ, ...opts });
+  const fTime = fmt({ hour: '2-digit', minute: '2-digit', hour12: false });
+  const fDay = fmt({ weekday: 'short', day: 'numeric', month: 'short' });
+  const fDayLong = fmt({ weekday: 'long', day: 'numeric', month: 'long' });
+  const fYmd = fmt({ year: 'numeric', month: '2-digit', day: '2-digit' });
+  const ymd = (d) => { const p = Object.fromEntries(fYmd.formatToParts(d).map((x) => [x.type, x.value])); return `${p.year}-${p.month}-${p.day}`; };
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const when = (iso) => `${cap(fDay.format(new Date(iso)))}, ${fTime.format(new Date(iso))}`;
+  function ago(iso, now = Date.now()) {
+    const m = Math.round((now - new Date(iso).getTime()) / 60000);
+    if (m < 1) return 'hace un momento';
+    if (m < 60) return `hace ${m} min`;
+    const hh = Math.floor(m / 60), mm = m % 60;
+    if (hh < 24) return mm && hh < 6 ? `hace ${hh} h ${mm} min` : `hace ${hh} h`;
+    const d = Math.round(hh / 24);
+    return `hace ${d} ${d === 1 ? 'día' : 'días'}`;
+  }
+  function duration(fromIso, toIso) {
+    const m = Math.max(0, Math.round((new Date(toIso) - new Date(fromIso)) / 60000));
+    if (m < 60) return `${m} min`;
+    const hh = Math.floor(m / 60), mm = m % 60;
+    if (hh < 48) return mm ? `${hh} h ${mm} min` : `${hh} h`;
+    return `${Math.round(hh / 24)} días`;
+  }
+  // Fecha AAAA-MM-DD (día de la CDMX) sin corrimiento por zona horaria
+  const dateOf = (key) => new Date(`${key}T18:00:00Z`);
+  function dayKeys(n, now) {
+    const today = ymd(new Date(now));
+    const base = new Date(`${today}T12:00:00Z`);
+    const out = [];
+    for (let i = n - 1; i >= 0; i--) out.push(new Date(base.getTime() - i * 86400000).toISOString().slice(0, 10));
+    return out;
+  }
+  const pct = (p) => (p >= 99.995 ? '100' : p.toFixed(2)) + ' %';
+  const num = (n) => n.toLocaleString('es-MX');
+
+  // ---------- Estado de un día ----------
+  function dayState(row) {
+    if (!row) return 'no_data';
+    const up = row.ok + row.degraded, bad = row.down, measured = up + bad;
+    if (measured === 0) return row.maintenance > 0 ? 'maintenance' : 'no_data';
+    const avail = up / measured;
+    if (bad > 0 && avail < 0.95) return 'down';
+    if (bad > 0 || row.degraded > 0) return 'degraded';
+    return 'ok';
+  }
+  // Intervalos de medición posibles ese día (el primero y hoy van incompletos)
+  function possibleChecks(key, data, now) {
+    const per = 24 * 60 / data.interval_min;
+    const today = ymd(new Date(now));
+    const first = data.first_check_at ? new Date(data.first_check_at) : null;
+    const minutesOfDay = (d) => { const [hh, mm] = fTime.format(d).split(':').map(Number); return hh * 60 + mm; };
+    let start = 0, end = 24 * 60;
+    if (key === today) end = minutesOfDay(new Date(now));
+    if (first && ymd(first) === key) start = minutesOfDay(first);
+    return Math.min(per, Math.max(1, Math.floor((end - start) / data.interval_min) + 1));
+  }
+
+  // ---------- Tarjeta flotante ----------
+  const tip = document.getElementById('tip');
+  let tipFor = null;
+  function showTip(barEl, content, x) {
+    tip.replaceChildren(...content);
+    tip.className = `tip ${barEl.dataset.cls}`;
+    tip.hidden = false;
+    const r = barEl.getBoundingClientRect();
+    const tw = tip.offsetWidth, th = tip.offsetHeight;
+    let left = (x ?? (r.left + r.width / 2)) - tw / 2;
+    left = Math.max(8, Math.min(left, window.innerWidth - tw - 8));
+    let top = r.top - th - 10;
+    if (top < 80) top = r.bottom + 10;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+  }
+  function hideTip() { tip.hidden = true; if (tipFor) tipFor.classList.remove('on'); tipFor = null; }
+  window.addEventListener('scroll', hideTip, { passive: true });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.bars')) hideTip(); });
+
+  function tipContent(key, row, svc, data, now) {
+    const st = dayState(row);
+    const out = [h('div', { class: 'd' }, cap(fDayLong.format(dateOf(key))))];
+    const first = data.first_check_at ? ymd(new Date(data.first_check_at)) : null;
+    if (!row || row.checks === 0) {
+      out.push(h('div', { class: 'l' }, h('i'), 'Sin datos'));
+      out.push(h('p', {}, first && key < first ? 'Todavía no medíamos este servicio.' : 'No hubo mediciones este día.'));
+      return out;
+    }
+    const measured = row.ok + row.degraded + row.down;
+    let line;
+    if (st === 'no_data') line = 'Sin datos';
+    else if (st === 'maintenance') line = 'En mantenimiento';
+    else if (st === 'ok') line = 'Operando en todo lo medido';
+    else line = `${pct(100 * (row.ok + row.degraded) / measured)} disponible`;
+    out.push(h('div', { class: 'l' }, h('i'), line));
+    const parts = ['ok', 'degraded', 'down', 'maintenance', 'no_data'].filter((k) => row[k] > 0)
+      .map((k) => `${num(row[k])} ${LABELS[k].toLowerCase()}`);
+    const possible = possibleChecks(key, data, now);
+    const of = row.checks <= possible ? ` de ${num(possible)} posibles` : '';
+    out.push(h('p', {}, `${num(row.checks)} ${row.checks === 1 ? 'medición' : 'mediciones'}${of}: ${parts.join(' · ')}.`));
+    if (row.lat_avg != null) out.push(h('p', {}, `Respuesta media: ${num(row.lat_avg)} ms`));
+    return out;
+  }
+
+  // ---------- Pintar ----------
+  let data = null, openSvc = new Set(), loadError = null;
+
+  function visibleDays() {
+    const w = window.innerWidth;
+    return w < 600 ? 30 : w < 900 ? 60 : 90;
+  }
+
+  function stateTag(st, label) {
+    return h('span', { class: `state s-${st}`, html: svg(st) }, label || LABELS[st]);
+  }
+
+  function renderHero(now, stale) {
+    const hero = document.getElementById('hero');
+    if (!data) {
+      hero.replaceChildren(h('div', { class: 'hero surface s-no_data' },
+        h('div', { class: 'badge', html: svg('no_data') }),
+        h('div', {}, h('h1', {}, loadError ? 'No se pudo cargar el estado' : 'Cargando…'),
+          loadError ? h('p', { class: 'meta' }, `${loadError}. Se reintenta cada minuto.`) : null)));
+      return;
+    }
+    let st = data.overall.state, title = data.overall.label;
+    if (stale) { st = 'no_data'; title = 'Sin datos recientes'; }
+    const meta = h('p', { class: 'meta' },
+      h('span', {}, `Actualizado ${ago(data.generated_at, now)} (${fTime.format(new Date(data.generated_at))})`),
+      h('span', {}, `Medición cada ${data.interval_min} min`),
+      h('span', {}, data.source_label));
+    const lines = [];
+    if (!stale && data.overall.services && data.overall.services.length && st !== 'maintenance') lines.push(data.overall.services.join(', '));
+    if (!stale && data.overall.no_data && data.overall.no_data.length) lines.push(`Sin datos ahora: ${data.overall.no_data.join(', ')}`);
+    hero.replaceChildren(h('div', { class: `hero surface s-${st}` },
+      h('div', { class: 'badge', html: svg(st) }),
+      h('div', {}, h('h1', {}, title), lines.length ? h('p', { class: 'meta' }, lines.join(' · ')) : null, meta)));
+  }
+
+  function renderNotices(now, stale) {
+    const box = document.getElementById('notices');
+    const items = [];
+    if (stale) {
+      items.push(h('div', { class: 'notice s-degraded', html: svg('clock') },
+        h('div', {}, h('b', {}, 'El monitor no ha reportado '), `desde las ${fTime.format(new Date(data.generated_at))} (${ago(data.generated_at, now)}). `,
+          'El estado actual se muestra como «sin datos» hasta la siguiente medición.')));
+    }
+    if (data.maintenance && data.maintenance.active) {
+      const since = data.maintenance.since;
+      const atStart = data.first_check_at && Math.abs(new Date(since) - new Date(data.first_check_at)) < 60000;
+      items.push(h('div', { class: 'notice s-maintenance', html: svg('maintenance') },
+        h('div', {}, h('b', {}, 'Mantenimiento en curso. '),
+          'La API pública solo atiende al equipo de Ohtli; la app no está disponible para el público. ',
+          atStart ? `Ya estaba activo cuando empezamos a medir (${when(since)}).` : `Detectado desde ${when(since)}.`,
+          ' Los demás servicios se miden directo en el motor.')));
+    }
+    box.replaceChildren(...items);
+  }
+
+  function renderService(svc, now, stale, keys) {
+    const byDate = Object.fromEntries((svc.days || []).map((d) => [d.date, d]));
+    const st = stale ? 'no_data' : svc.state;
+    const id = `svc-${svc.id}`;
+    const expanded = openSvc.has(svc.id);
+    const head = h('button', { class: 'svc-head', type: 'button', 'aria-expanded': String(expanded), 'aria-controls': `${id}-d`,
+      onclick: () => { expanded ? openSvc.delete(svc.id) : openSvc.add(svc.id); render(); } },
+      h('span', { class: 'svc-name' }, svc.name), stateTag(st), h('span', { class: 'chev', html: svg('chev') }));
+
+    const bars = h('div', { class: 'bars', tabindex: '0', role: 'img' });
+    const barEls = keys.map((k) => {
+      const row = byDate[k];
+      const ds = dayState(row);
+      const el = h('span', { class: `bar s-${ds}`, 'data-key': k, 'data-cls': `s-${ds}` });
+      return el;
+    });
+    bars.append(...barEls);
+    const up = svc.uptime || {};
+    const maintChecks = (svc.days || []).reduce((n, d) => n + (d.maintenance || 0), 0);
+    const upText = up.pct != null
+      ? `${pct(up.pct)} disponible · ${up.days_measured} ${up.days_measured === 1 ? 'día' : 'días'} con mediciones`
+      : maintChecks ? 'En mantenimiento en todo lo medido' : 'Sin datos de disponibilidad';
+    bars.setAttribute('aria-label', `${svc.name}, últimos ${keys.length} días: ${upText}. Usa las flechas para ver cada día.`);
+    const pick = (el, x) => {
+      if (tipFor) tipFor.classList.remove('on');
+      tipFor = el; el.classList.add('on');
+      showTip(el, tipContent(el.dataset.key, byDate[el.dataset.key], svc, data, now), x);
+    };
+    bars.addEventListener('pointermove', (e) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (el && el.classList.contains('bar') && el !== tipFor) pick(el);
+    });
+    bars.addEventListener('pointerdown', (e) => {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (el && el.classList.contains('bar')) pick(el);
+    });
+    bars.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hideTip(); });
+    bars.addEventListener('focus', () => pick(barEls[barEls.length - 1]));
+    bars.addEventListener('blur', hideTip);
+    bars.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      const i = Math.max(0, Math.min(barEls.length - 1, barEls.indexOf(tipFor) + (e.key === 'ArrowLeft' ? -1 : 1)));
+      pick(barEls[i]);
+    });
+
+    const legend = h('div', { class: 'bars-legend' },
+      h('span', {}, `hace ${keys.length} días`), h('span', { class: 'up' }, upText), h('span', {}, 'Hoy'));
+
+    const node = h('div', { class: 'svc', id }, head, bars, legend);
+    if (expanded) {
+      const rows = [['Cómo se mide', svc.how]];
+      if (svc.checked_at) rows.push(['Última medición', `${when(svc.checked_at)} (${ago(svc.checked_at, now)})`]);
+      if (svc.since && !stale) rows.push([`${LABELS[svc.state]} desde`, when(svc.since)]);
+      if (svc.latency_ms != null) rows.push(['Tiempo de respuesta', `${num(svc.latency_ms)} ms`]);
+      if (svc.http_status != null) rows.push(['Código HTTP', String(svc.http_status)]);
+      if (svc.detail) rows.push(['Resultado', svc.detail]);
+      if (svc.error && svc.state !== 'ok') rows.push(['Error', svc.error]);
+      node.append(h('div', { class: 'svc-detail', id: `${id}-d` }, h('dl', {}, rows.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))));
+    }
+    return node;
+  }
+
+  function renderGroups(now, stale) {
+    const keys = dayKeys(visibleDays(), now);
+    const groups = data.groups.map((g) => {
+      const svcs = data.services.filter((s) => s.group === g.id);
+      return h('section', { class: 'group' },
+        h('div', { class: 'group-head' }, h('div', {}, h('h2', {}, g.name),
+          h('p', { class: 'sub' }, g.id === 'api' ? 'Lo que responde la API a la app.' : 'Trabajos y crons que mantienen al día los datos.'))),
+        h('div', { class: 'surface' }, svcs.map((s) => renderService(s, now, stale, keys))));
+    });
+    document.getElementById('groups').replaceChildren(...groups);
+  }
+
+  function incTitle(inc) {
+    if (inc.kind === 'maintenance') return 'Mantenimiento de la API pública';
+    return `${inc.service_name}: ${inc.kind === 'outage' ? 'caído' : 'degradado'}`;
+  }
+
+  function renderIncidents(now) {
+    const sec = document.getElementById('incidents');
+    sec.hidden = false;
+    const list = document.getElementById('inc-list');
+    const first = data.first_check_at ? new Date(data.first_check_at) : null;
+    const sub = document.getElementById('inc-sub');
+    sub.textContent = first && now - first < 30 * 86400000
+      ? `Detectados por las mediciones desde ${when(data.first_check_at)} (todavía no hay 30 días de historia).`
+      : 'Detectados por las mediciones de los últimos 30 días.';
+    const incs = data.incidents || [];
+    if (!incs.length) {
+      list.replaceChildren(h('div', { class: 'empty surface' }, h('b', {}, 'Sin incidentes'),
+        'Ninguna medición abrió un incidente en este periodo.'));
+      return;
+    }
+    list.replaceChildren(...incs.map((inc) => {
+      const open = !inc.resolved_at;
+      const st = inc.kind === 'maintenance' ? 'maintenance' : (open ? inc.state : inc.worst);
+      const atStart = first && Math.abs(new Date(inc.started_at) - first) < 60000;
+      const whenText = open
+        ? (atStart ? `Ya estaba activo en la primera medición (${when(inc.started_at)}); no sabemos desde cuándo`
+          : `Desde ${when(inc.started_at)} · ${duration(inc.started_at, new Date(now).toISOString())} hasta ahora`)
+        : `${when(inc.started_at)} – ${fTime.format(new Date(inc.resolved_at))} · ${duration(inc.started_at, inc.resolved_at)}`;
+      const updates = (inc.updates || []).slice().reverse();
+      return h('article', { class: `inc surface s-${st}` },
+        h('div', { class: 'inc-head' }, h('h3', {}, incTitle(inc)),
+          open ? stateTag(st, inc.kind === 'maintenance' ? 'En curso' : `En curso · ${LABELS[inc.state].toLowerCase()}`) : stateTag('ok', 'Resuelto')),
+        h('p', { class: 'when' }, whenText),
+        updates.length ? h('ol', { class: 'timeline' }, updates.map((u) =>
+          h('li', { class: `s-${u.state}` }, h('time', { datetime: u.at }, fTime.format(new Date(u.at))),
+            h('b', {}, u.state === 'ok' ? 'Resuelto' : LABELS[u.state]), u.text || ''))) : null);
+    }));
+  }
+
+  function renderHow() {
+    document.getElementById('how').hidden = false;
+    document.querySelector('[data-interval]').textContent = data.interval_min;
+    const src = document.getElementById('source-line');
+    src.replaceChildren(h('b', {}, 'Origen: '), `${data.source_label}. `,
+      data.first_check_at ? `Primera medición: ${when(data.first_check_at)}. ` : '',
+      'Resumen en ', h('a', { href: DATA_URL }, 'status.json'), '.');
+    document.getElementById('legend').replaceChildren(...['ok', 'degraded', 'down', 'maintenance', 'no_data'].map((s) => stateTag(s)));
+    document.getElementById('footer').textContent = `Ohtli · Estado de la API · Horas de la Ciudad de México`;
+  }
+
+  function render() {
+    const now = Date.now();
+    hideTip();
+    if (!data) { renderHero(now, false); return; }
+    const stale = now - new Date(data.generated_at).getTime() > 3 * data.interval_min * 60000;
+    renderHero(now, stale);
+    renderNotices(now, stale);
+    renderGroups(now, stale);
+    renderIncidents(now);
+    renderHow();
+  }
+
+  async function load() {
+    try {
+      const res = await fetch(DATA_URL, { cache: 'no-cache' });
+      if (!res.ok) throw new Error(`El resumen respondió HTTP ${res.status}`);
+      const json = await res.json();
+      if (!json || json.version !== 1 || !Array.isArray(json.services)) throw new Error('Resumen con un formato que esta página no conoce');
+      data = json; loadError = null;
+    } catch (e) {
+      loadError = e.message || 'Error de red';
+      // Si ya había un resumen se conserva: el aviso de «sin datos recientes» aparece solo cuando envejece.
+    }
+    render();
+  }
+
+  let lastW = window.innerWidth;
+  window.addEventListener('resize', () => { if (visibleDays() !== (lastW < 600 ? 30 : lastW < 900 ? 60 : 90)) render(); lastW = window.innerWidth; });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  load();
+  setInterval(load, REFRESH_MS);
+})();
+</script>
+</body>
+</html>
