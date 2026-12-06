@@ -418,7 +418,8 @@ class TripPdfBuilder {
                     pw.Row(children: [
                       _coverStat('${places.length}', places.length == 1 ? 'parada' : 'paradas'),
                       if (time != null) _coverStat(time, 'horario'),
-                      _coverStat(total > 0 ? money(total) : 'Gratis', 'por persona'),
+                      // Costo 0 = sin costo registrado (el precio estimado no pasa al viaje): no es «Gratis»
+                      if (total > 0) _coverStat(money(total), 'por persona'),
                       if (km != null) _coverStat('${km.toStringAsFixed(1)} km', 'recorrido', last: true),
                     ]),
                   ],
@@ -465,7 +466,7 @@ class TripPdfBuilder {
                   ),
                   pw.Text(_title(places[i]), maxLines: 1, style: _t(8.5)),
                   pw.Text(places[i].lat != null ? _gridOf(places[i]) : '', style: _t(8, font: fonts.bodyBold, color: muted)),
-                  pw.Text(places[i].cost > 0 ? money(places[i].cost) : 'Libre',
+                  pw.Text(places[i].cost > 0 ? money(places[i].cost) : '—',
                       textAlign: pw.TextAlign.right, style: _t(8.5)),
                 ],
               ),
@@ -527,9 +528,8 @@ class TripPdfBuilder {
                 pw.Wrap(children: [
                   if (time.isNotEmpty) _chip(time, fill: color, color: PdfColors.white, font: fonts.bodyBold),
                   if (grid.isNotEmpty) _chip('Mapa $grid'),
-                  _chip(p.cost > 0 ? '${money(p.cost)} ${p.currency}' : 'Entrada libre',
-                      color: p.cost > 0 ? onyx : PdfColor.fromHex('#2E6B3A'),
-                      fill: p.cost > 0 ? cream : PdfColor.fromHex('#E3F1E2')),
+                  // Sin costo registrado no hay ficha: un 0 no dice que la entrada sea libre
+                  if (p.cost > 0) _chip('${money(p.cost)} ${p.currency}', color: onyx, fill: cream),
                 ]),
                 if (description.isNotEmpty)
                   pw.Text(description, maxLines: 3, style: _t(8.5, color: PdfColor.fromHex('#2C2A27'), height: 1.8)),
@@ -830,8 +830,8 @@ class TripPdfBuilder {
                       if (time != null) _coverStat(time, 'horario'),
                       if (_realSpent != null)
                         _coverStat(money(_realSpent!), 'gastado')
-                      else
-                        _coverStat(total > 0 ? money(total) : 'Gratis', 'por persona'),
+                      else if (total > 0)
+                        _coverStat(money(total), 'por persona'),
                       if (km != null) _coverStat('${km.toStringAsFixed(1)} km', 'recorrido', last: true),
                     ]),
                     pw.SizedBox(height: 14),
@@ -1125,9 +1125,8 @@ class TripPdfBuilder {
                                 if (spent != null)
                                   _chip('Gastaron ${money(spent)}')
                                 else
-                                  _chip(p.cost > 0 ? '${money(p.cost)} ${p.currency}' : 'Entrada libre',
-                                      color: p.cost > 0 ? onyx : PdfColor.fromHex('#2E6B3A'),
-                                      fill: p.cost > 0 ? cream : PdfColor.fromHex('#E3F1E2')),
+                                  // Sin costo registrado no hay ficha: un 0 no dice que la entrada sea libre
+                                  if (p.cost > 0) _chip('${money(p.cost)} ${p.currency}', color: onyx, fill: cream),
                               ]),
                               pw.SizedBox(height: 3),
                               pw.Text(_title(p), style: _t(16, font: fonts.heading, height: 1.5)),
@@ -1405,7 +1404,7 @@ class TripPdfBuilder {
                       style: _t(8.5, color: muted),
                     ),
                     pw.Text(places[i].lat != null ? _gridOf(places[i]) : '—', style: _t(8.5, font: fonts.bodyBold, color: muted)),
-                    pw.Text(places[i].cost > 0 ? money(places[i].cost) : 'Libre', textAlign: pw.TextAlign.right, style: _t(8.5)),
+                    pw.Text(places[i].cost > 0 ? money(places[i].cost) : '—', textAlign: pw.TextAlign.right, style: _t(8.5)),
                   ],
                 ),
             ],
@@ -1436,7 +1435,7 @@ class TripPdfBuilder {
                       pw.Row(children: [
                         pw.Text('Total aproximado', style: _t(10, font: fonts.bodyBold)),
                         pw.Spacer(),
-                        pw.Text(total > 0 ? money(total) : 'Gratis', style: _t(16, font: fonts.heading, color: teal)),
+                        pw.Text(total > 0 ? money(total) : '—', style: _t(16, font: fonts.heading, color: teal)),
                       ]),
                     ],
                   ),

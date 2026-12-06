@@ -4948,7 +4948,11 @@ class _TripViewerPageState extends State<TripViewerPage> {
       return '\$$b';
     }
 
-    facts.add((Icons.payments_rounded, costs.isEmpty ? 'Gratis' : costs.entries.map((e) => '${money(e.value)} ${e.key}').join(' + ')));
+    // Sin costos registrados no se dice «Gratis»: el precio estimado de un lugar no pasa al viaje,
+    // así que un 0 es «sin dato», no «entrada libre».
+    if (costs.isNotEmpty) {
+      facts.add((Icons.payments_rounded, costs.entries.map((e) => '${money(e.value)} ${e.key}').join(' + ')));
+    }
     return facts;
   }
 
