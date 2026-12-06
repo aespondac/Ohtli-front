@@ -72,6 +72,9 @@ class ItineraryBlackboardService {
     Map<String, dynamic>? adminOptions,
     // Lo que la persona definió (descripción o a mano); lo demás lo eligen los agentes.
     List<String>? definedFields,
+    // Id de la lectura del planificador (/v1/trip-intent) que prellenó este plan: el Intérprete
+    // compara lo que entendió con lo que la persona mandó (sus correcciones por campo).
+    String? intentReadingId,
     // Accesibilidad (silla de ruedas): true/false si se eligió; null deja que el motor decida
     // (texto y perfil del onboarding).
     bool? accessibility,
@@ -137,6 +140,7 @@ class ItineraryBlackboardService {
       'wants_directions': ?wantsDirections,
       'with_kids': ?withKids,
       'defined_fields': ?definedFields,
+      'lectura_id': ?intentReadingId,
       'accessibility': ?accessibility,
       'layers': ?layers,
       'zone_name': ?zoneName,

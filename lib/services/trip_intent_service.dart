@@ -205,6 +205,11 @@ class TripIntent {
   final List<IntentSpan> spans;
   final List<IntentConflict> conflicts;
 
+  /// Id de esta lectura en el motor (`lectura_id`, solo en la lectura completa). El front lo devuelve
+  /// al generar para que el Intérprete compare lo que entendió con lo que la persona mandó (sus
+  /// correcciones por campo). null si el motor no lo dio: entonces no se manda nada.
+  final String? readingId;
+
   const TripIntent({
     this.origin,
     this.destination,
@@ -224,7 +229,16 @@ class TripIntent {
     this.missing = const [],
     this.spans = const [],
     this.conflicts = const [],
+    this.readingId,
   });
+
+  static final RegExp _readingIdRe = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+
+  /// El id solo si tiene la forma acordada (opaco, hasta 64 caracteres [A-Za-z0-9_-]).
+  static String? readingIdFrom(Object? raw) {
+    final s = (raw ?? '').toString().trim();
+    return _readingIdRe.hasMatch(s) ? s : null;
+  }
 
   /// Sin los datos de las etiquetas que la persona dejó como texto (no se aplican al plan).
   TripIntent withoutKinds(Set<String> kinds) {
@@ -259,6 +273,7 @@ class TripIntent {
       }.toList(),
       spans: spans,
       conflicts: conflicts,
+      readingId: readingId,
     );
   }
 
@@ -313,6 +328,7 @@ class TripIntent {
             IntentConflict((c['kind'] ?? '').toString(), (c['message'] ?? '').toString(),
                 start: (c['start'] as num?)?.toInt(), end: (c['end'] as num?)?.toInt()),
       ],
+      readingId: readingIdFrom(j['lectura_id']),
     );
   }
 }

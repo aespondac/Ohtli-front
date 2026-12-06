@@ -1313,6 +1313,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         accessibility: _accessibilityTouched || _accessibility != null ? _accessibility : null,
         layers: _layers.isEmpty ? null : _layers.toList(),
         definedFields: _definedFields(),
+        // Solo si el plan salió de una lectura de la descripción y el motor le dio id
+        intentReadingId: _intent?.readingId,
       );
 
       _activeJobId = jobId;
