@@ -211,8 +211,10 @@ class TripPdfBuilder {
   }
 
   String get _coverUrl {
-    // Una foto de referencia de categoría (viajes de la IA anteriores) no es portada del viaje.
-    if (trip.coverUrl.isNotEmpty && !CdmxPhotos.isCategoryReference(trip.coverUrl)) return trip.coverUrl;
+    // Una de las fotos que se ponían por defecto (viajes de antes del 6-dic-2026) no es portada
+    // del viaje: la primera foto propia de una parada o ninguna.
+    final own = CdmxPhotos.ownTripCover(trip.coverUrl);
+    if (own.isNotEmpty) return own;
     for (final p in places) {
       final u = (p.coverUrl?.isNotEmpty ?? false) ? p.coverUrl! : p.ownMainPhotoUrl;
       if (u.isNotEmpty) return u;

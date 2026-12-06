@@ -137,7 +137,8 @@ class _PoiCardState extends State<PoiCard> {
     return closedTone(poi.isClosedPermanently, Stack(
       fit: StackFit.expand,
       children: [
-        // Fondo de respaldo con el color de la categoría
+        // Color e ícono de la categoría: lo que se ve si el lugar no tiene foto propia (desde el
+        // 6-dic-2026 ya no se pone la foto de otro lugar de su categoría)
         DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -148,6 +149,7 @@ class _PoiCardState extends State<PoiCard> {
           ),
           child: Center(child: Icon(poi.categoryIcon, size: 42, color: Colors.white.withValues(alpha: 0.55))),
         ),
+        if (poi.hasOwnPhoto)
         AnimatedScale(
           scale: _isHovered ? zoom : 1.0,
           duration: const Duration(milliseconds: 700),
@@ -155,7 +157,7 @@ class _PoiCardState extends State<PoiCard> {
           child: LayoutBuilder(builder: (context, c) => Image.network(
             // El ancho real de la tarjeta (antes, sin ancho fijo se pedía como si midiera 640)
             CdmxPhotos.sized(
-              poi.imageUrl,
+              poi.photoUrl,
               widget.width ?? (c.maxWidth.isFinite ? c.maxWidth : 330),
               MediaQuery.devicePixelRatioOf(context),
             ),
@@ -173,25 +175,6 @@ class _PoiCardState extends State<PoiCard> {
             errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
           )),
         ),
-        // Abajo a la izquierda: a la derecha va el botón de crear ruta
-        if (!poi.hasOwnPhoto)
-          Positioned(
-            left: 10,
-            bottom: 10,
-            child: IgnorePointer(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  'Foto de referencia',
-                  style: GoogleFonts.inter(fontSize: 9.5, fontWeight: FontWeight.w600, color: Colors.white),
-                ),
-              ),
-            ),
-          ),
       ],
     ));
   }

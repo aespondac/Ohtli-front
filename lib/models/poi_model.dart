@@ -1,7 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../theme/colors.dart';
-import '../theme/cdmx_photos.dart';
 import '../utils/opening_hours.dart';
 
 class PoiLocation {
@@ -454,14 +453,10 @@ class Poi {
     return !isClosedPermanently && isValidPoiNameAndId(name, poiId, category);
   }
 
-  /// El lugar tiene foto propia. Si no, [imageUrl] es una foto de referencia de su categoría
-  /// (de otro lugar de la ciudad): hay que decirlo para no confundir.
+  /// El lugar tiene foto propia: la del catálogo o una donada y aprobada (las dos llegan en
+  /// [photoUrl]). Sin ella no se pone foto de otro lugar (6-dic-2026): se muestra el color y el
+  /// ícono de su categoría.
   bool get hasOwnPhoto => photoUrl.isNotEmpty;
-
-  String get imageUrl {
-    if (photoUrl.isNotEmpty) return photoUrl;
-    return CdmxPhotos.forCategory(category, poiId.hashCode);
-  }
 
   String get categoryEmoji {
     final cat = category.toLowerCase().trim();

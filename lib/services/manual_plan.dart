@@ -43,7 +43,7 @@ List<TripSection> manualPlanSections({
         title: poi.name,
         description: poi.sourcedDescription?.forTrip ?? '',
         rating: 0,
-        // Solo la foto propia: imageUrl cae en una de referencia de otro lugar.
+        // Solo la foto propia del lugar (sin ella, ninguna).
         mainPhotoUrl: poi.photoUrl,
         secondaryPhotoUrls: const [],
         // Solo un precio con dato (antes nivel × $60 si no había monto)

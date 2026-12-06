@@ -143,4 +143,42 @@ void main() {
       expect(startAt(Poi.fromMap(_place(name: 'Museo', category: 'museum', source: 'osm_charge', mxn: 90, isEstimate: false))).cost, 90);
     });
   });
+
+  // Sin foto propia no se pone la de otro lugar (decisión del usuario, 6-dic-2026). En prod:
+  // 155 de 13,855 lugares con foto propia; los otros 13,700 salían con tacos, el Soumaya, etc.
+  group('Foto', () {
+    const own = 'https://firebasestorage.googleapis.com/v0/b/x/o/donada.jpg?alt=media';
+    final networkImage = find.byWidgetPredicate((w) => w is Image && w.image is NetworkImage);
+
+    for (final variant in PoiCardVariant.values) {
+      testWidgets('${variant.name}: sin foto propia, color e ícono de la categoría', (tester) async {
+        final poi = Poi.fromMap(_place(name: 'Taquería sin foto'));
+        expect(poi.hasOwnPhoto, isFalse);
+        await tester.pumpWidget(_host(PoiCard(poi: poi, variant: variant, width: 360, height: variant == PoiCardVariant.compact ? 96 : 480)));
+        expect(networkImage, findsNothing);
+        expect(find.text('Foto de referencia'), findsNothing);
+        expect(find.byIcon(poi.categoryIcon), findsWidgets);
+      });
+
+      testWidgets('${variant.name}: con foto propia (del catálogo o donada), esa', (tester) async {
+        final poi = Poi.fromMap({..._place(name: 'Taquería con foto'), 'photo_url': own, 'photo_source': 'community'});
+        expect(poi.hasOwnPhoto, isTrue);
+        await tester.pumpWidget(_host(PoiCard(poi: poi, variant: variant, width: 360, height: variant == PoiCardVariant.compact ? 96 : 480)));
+        final img = tester.widget<Image>(networkImage);
+        expect((img.image as NetworkImage).url, own);
+      });
+    }
+
+    test('al agregarlo a un viaje solo pasa su foto propia', () {
+      PlaceSection startAt(Map<String, dynamic> m) => manualPlanSections(
+            routeShape: 'inicio',
+            originName: m['name'] as String,
+            origin: const {'lat': 19.30, 'lng': -99.10},
+            originPoi: Poi.fromMap(m),
+            newId: (tag) => 'f_$tag',
+          ).whereType<PlaceSection>().first;
+      expect(startAt(_place(name: 'Sin foto')).mainPhotoUrl, '');
+      expect(startAt({..._place(name: 'Con foto'), 'photo_url': own}).mainPhotoUrl, own);
+    });
+  });
 }

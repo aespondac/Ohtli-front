@@ -502,7 +502,7 @@ class ItineraryBlackboardService {
       );
     }
     // La misma portada que mostró el planificador: foto propia de una parada o postal de la zona.
-    final coverUrl = optionCover(chosenOption, seed: optionCoverSeed(chosenOption));
+    final coverUrl = optionCover(chosenOption);
 
     // Qué propuso el motor (retroalimentación: el editor compara contra esto)
     final recommended = FeedbackService.stopIds(chosenOption);

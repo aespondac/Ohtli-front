@@ -1225,12 +1225,19 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    Image.network(p.imageUrl,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Container(
-                              color: p.categoryColor.withValues(alpha: 0.2),
-                              child: Icon(p.categoryIcon, color: p.categoryColor),
-                            )),
+                    // Sin foto propia, el color de su categoría (no la foto de otro lugar)
+                    if (p.hasOwnPhoto)
+                      Image.network(p.photoUrl,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
+                                color: p.categoryColor.withValues(alpha: 0.2),
+                                child: Icon(p.categoryIcon, color: p.categoryColor),
+                              ))
+                    else
+                      Container(
+                        color: p.categoryColor.withValues(alpha: 0.2),
+                        child: Icon(p.categoryIcon, color: p.categoryColor),
+                      ),
                     Positioned(
                       left: 8,
                       top: 8,
