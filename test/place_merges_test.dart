@@ -100,6 +100,28 @@ void main() {
       expect(g.hasMissing, isTrue);
     });
 
+    test('usos y dentro_de de cada lugar', () {
+      final g = PlaceMergesService.parseList({
+        'grupos': [
+          {
+            'id': 'g',
+            'lugares': [
+              {'poi_id': 'muac', 'name': 'MUAC', 'category': 'museum', 'usos': ['cafe']},
+              {'poi_id': 'rest', 'name': 'Restaurante del MUAC', 'category': 'restaurant', 'dentro_de': 'muac'},
+              {'poi_id': 'otro', 'name': 'Otro', 'category': 'museum'},
+            ],
+          },
+        ],
+      }).groups.single;
+      expect(g.place('muac')!.usos, ['cafe']);
+      expect(g.place('rest')!.dentroDe, 'muac');
+      expect(g.place('otro')!.dentroDe, '');
+      expect(g.nested('rest', 'muac'), isTrue);
+      expect(g.nested('muac', 'rest'), isTrue);
+      expect(g.nested('otro', 'muac'), isFalse);
+      expect(g.onlyNested, isFalse);
+    });
+
     test('grupos que el motor cerró al fusionar', () {
       expect(PlaceMergesService.closedGroups({'grupos_cerrados': ['dup_x', '', null]}), ['dup_x']);
       expect(PlaceMergesService.closedGroups({}), isEmpty);
@@ -250,6 +272,54 @@ void main() {
       expect(find.descendant(of: blocked, matching: find.byKey(const ValueKey('merge_confirm'))), findsNothing);
       expect(find.descendant(of: blocked, matching: find.byKey(const ValueKey('merge_distinct'))), findsNothing);
       expect(find.text('Ya no está en el catálogo'), findsOneWidget);
+    });
+
+    testWidgets('un recinto y su restaurante no se ofrecen como fusión', (tester) async {
+      final api = await pump(tester, response: {
+        'grupos': [
+          {
+            'id': 'g_muac',
+            'status': 'pendiente',
+            'confianza': 'quiza',
+            'sugerido_queda': 'muac',
+            'lugares': [
+              {'poi_id': 'muac', 'name': 'MUAC', 'category': 'museum', 'usos': ['cafe']},
+              {'poi_id': 'rest', 'name': 'Restaurante del MUAC', 'category': 'restaurant', 'dentro_de': 'muac'},
+            ],
+          },
+          {
+            'id': 'g_tres',
+            'status': 'pendiente',
+            'confianza': 'seguro',
+            'sugerido_queda': 'a',
+            'lugares': [
+              {'poi_id': 'a', 'name': 'Museo A', 'category': 'museum'},
+              {'poi_id': 'b', 'name': 'Museo A (OSM)', 'category': 'museum'},
+              {'poi_id': 'c', 'name': 'Café de A', 'category': 'cafe', 'dentro_de': 'a'},
+            ],
+          },
+        ],
+      });
+      final pair = find.byKey(const ValueKey('merge_g_muac'));
+      expect(find.descendant(of: pair, matching: find.byKey(const ValueKey('merge_only_nested'))), findsOneWidget);
+      expect(find.descendant(of: pair, matching: find.byKey(const ValueKey('merge_confirm'))), findsNothing);
+      expect(find.text('Está dentro de «MUAC»'), findsOneWidget);
+      expect(find.text('Museo · Cafetería'), findsOneWidget);
+
+      // Grupo de tres: el café dentro del que se queda no va en «fusiona»
+      final trio = find.byKey(const ValueKey('merge_g_tres'));
+      expect(find.byKey(const ValueKey('merge_nested_c')), findsOneWidget);
+      expect(find.byKey(const ValueKey('merge_same_c')), findsNothing);
+      await tester.tap(find.descendant(of: trio, matching: find.byKey(const ValueKey('merge_confirm'))));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fusionar'));
+      await tester.pumpAndSettle();
+      expect(api.decided.single.$2['fusiona'], ['b']);
+
+      await tester.tap(find.descendant(of: pair, matching: find.byKey(const ValueKey('merge_distinct'))));
+      await tester.pumpAndSettle();
+      expect(api.decided.last.$1, 'g_muac');
+      expect(api.decided.last.$2, {'accion': 'distintos', 'nota': ''});
     });
 
     testWidgets('los ya decididos dicen qué se decidió, cuándo y la nota', (tester) async {

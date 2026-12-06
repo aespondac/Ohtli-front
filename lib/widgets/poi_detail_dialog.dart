@@ -637,17 +637,25 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
               children: [
                 Row(
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(color: poi.categoryColor, borderRadius: BorderRadius.circular(30)),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(poi.categoryIcon, size: 13, color: Colors.white),
-                          const SizedBox(width: 5),
-                          Text(poi.categoryDisplay.toUpperCase(),
-                              style: GoogleFonts.inter(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
-                        ],
+                    // Con los usos del recinto la etiqueta puede ser larga: se corta en vez de desbordarse
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(color: poi.categoryColor, borderRadius: BorderRadius.circular(30)),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(poi.categoryIcon, size: 13, color: Colors.white),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(poi.categoryWithUsesDisplay.toUpperCase(),
+                                  key: const ValueKey('poi_category_uses'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.inter(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800, letterSpacing: 0.8)),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                     if (poi.isClosedTemporarily || poi.isClosedPermanently) ...[

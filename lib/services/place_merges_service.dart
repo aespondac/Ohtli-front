@@ -127,6 +127,12 @@ class MergePlace {
   /// Ya salió del catálogo (excluido por otra fusión o a mano); null sin dato.
   final bool? excluded;
 
+  /// Otros usos del recinto (categorías del catálogo); sin dato, vacío.
+  final List<String> usos;
+
+  /// poi_id del recinto que lo contiene (el restaurante del MUAC dentro del MUAC); sin dato, ''.
+  final String dentroDe;
+
   const MergePlace({
     required this.poiId,
     required this.name,
@@ -144,6 +150,8 @@ class MergePlace {
     this.fields = const [],
     this.missing = false,
     this.excluded,
+    this.usos = const [],
+    this.dentroDe = '',
   });
 
   bool get hasLocation => lat != null && lng != null;
@@ -177,6 +185,8 @@ class MergePlace {
       fields: [for (final f in (j['datos'] is List ? j['datos'] as List : const [])) if (_s(f).isNotEmpty) _s(f)],
       missing: j['falta'] == true,
       excluded: _b(j['excluido']),
+      usos: Poi.usosFrom(j['usos'], _s(j['category'])),
+      dentroDe: _s(j['dentro_de']),
     );
   }
 }
@@ -253,6 +263,20 @@ class MergeGroup {
 
   /// Lugares que siguen en el catálogo (los únicos que pueden quedarse o fusionarse).
   List<MergePlace> get alive => [for (final p in places) if (!p.isOut) p];
+
+  /// Uno está dentro del otro (recinto y su restaurante): son lugares distintos, no se fusionan.
+  bool nested(String a, String b) => a != b && (place(a)?.dentroDe == b || place(b)?.dentroDe == a);
+
+  /// Ningún par de los que siguen en el catálogo se puede fusionar: todos son recinto y lo de adentro.
+  bool get onlyNested {
+    final ids = [for (final p in alive) p.poiId];
+    for (var i = 0; i < ids.length; i++) {
+      for (var j = i + 1; j < ids.length; j++) {
+        if (!nested(ids[i], ids[j])) return false;
+      }
+    }
+    return ids.length >= 2;
+  }
 
   /// Algún lugar ya no existe: el motor no deja decidir el grupo (409) mientras falte.
   bool get hasMissing => places.any((p) => p.missing);

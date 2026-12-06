@@ -212,6 +212,13 @@ class Poi {
   final String address;
   final String openingHours;
 
+  /// Otros usos del recinto, como categorías del catálogo (Lago Algo: centro cultural y
+  /// restaurante). Sin dato, vacío.
+  final List<String> usos;
+
+  /// poi_id del recinto que lo contiene (el restaurante del MUAC dentro del MUAC). Sin dato, ''.
+  final String dentroDe;
+
   const Poi({
     required this.poiId,
     required this.name,
@@ -256,6 +263,8 @@ class Poi {
     this.ctrScore,
     this.hasVector = false,
     this.embeddingVector = const [],
+    this.usos = const [],
+    this.dentroDe = '',
   });
 
   factory Poi.fromFirestore(DocumentSnapshot doc) {
@@ -391,7 +400,20 @@ class Poi {
       ctrScore: (data['ctr_score'] as num?)?.toDouble(),
       hasVector: hasEmbedding || vectorList.isNotEmpty,
       embeddingVector: vectorList,
+      usos: usosFrom(data['usos'], poiCat),
+      dentroDe: (data['dentro_de'] ?? '').toString().trim(),
     );
+  }
+
+  /// Usos del recinto: claves del catálogo, sin repetir y sin la categoría principal.
+  static List<String> usosFrom(Object? raw, String category) {
+    final main = category.toLowerCase().trim();
+    final out = <String>[];
+    for (final u in (raw is List ? raw : const [])) {
+      final k = (u ?? '').toString().toLowerCase().trim();
+      if (k.isNotEmpty && k != main && !out.contains(k)) out.add(k);
+    }
+    return out;
   }
 
   static const Set<String> _blockedPoiIds = {
@@ -681,6 +703,19 @@ class Poi {
   String get openingHoursDisplay => formatOpeningHours(openingHours);
 
   String get categoryDisplay => categoryLabel(category);
+
+  /// La categoría y los otros usos del recinto («Galería de Arte · Restaurante»). Un uso sin etiqueta
+  /// no se muestra, y una etiqueta no se repite.
+  String get categoryWithUsesDisplay => categoryWithUses(category, usos);
+
+  static String categoryWithUses(String category, List<String> usos) {
+    final labels = [categoryLabel(category)];
+    for (final u in usos) {
+      final l = categoryLabel(u);
+      if (l != 'Punto de Interés' && !labels.contains(l)) labels.add(l);
+    }
+    return labels.join(' · ');
+  }
 
   /// Nombre en español de una categoría del catálogo ("museum" → "Museo"). Lo usan la ficha del
   /// lugar y la cronología del planificador, que antes mostraba la clave en inglés ("ARTS_CENTRE").

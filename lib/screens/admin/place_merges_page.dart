@@ -292,7 +292,25 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
   MergeGroup get g => widget.group;
   bool get _decided => widget.onDecide == null;
 
-  List<String> get _merge => [for (final p in g.alive) if (p.poiId != _keep && !_notSame.contains(p.poiId)) p.poiId];
+  List<String> get _merge => [
+        for (final p in g.alive)
+          if (p.poiId != _keep && !_notSame.contains(p.poiId) && !(_keep != null && g.nested(p.poiId, _keep!))) p.poiId,
+      ];
+
+  String _nameOf(String poiId) {
+    final p = g.place(poiId);
+    return p == null || p.name.isEmpty ? poiId : p.name;
+  }
+
+  /// Categoría y usos del recinto, sin repetir.
+  static String _kinds(MergePlace p) {
+    final labels = <String>[if (p.category.isNotEmpty) mergeCategoryLabel(p.category)];
+    for (final u in p.usos) {
+      final l = mergeCategoryLabel(u);
+      if (l != 'Punto de Interés' && !labels.contains(l)) labels.add(l);
+    }
+    return labels.join(' · ');
+  }
 
   /// Datos que tienen los que se fusionan y el que se queda no.
   List<String> _wouldGain(String keep) {
@@ -377,10 +395,13 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
     final canPick = !_decided && !widget.busy && !out;
     final gain = isKeep ? _wouldGain(p.poiId) : const <String>[];
     final dist = _distanceTo(p);
+    final kinds = _kinds(p);
     final meta = [
-      if (p.category.isNotEmpty) mergeCategoryLabel(p.category),
+      if (kinds.isNotEmpty) kinds,
       if (p.alcaldia.isNotEmpty) p.alcaldia,
     ].join(' · ');
+    // Recinto y lo de adentro (el restaurante del MUAC): no se fusiona con el que se queda
+    final nestedWithKeep = !isKeep && _keep != null && g.nested(p.poiId, _keep!);
     final source = mergeSourceLabel(p.sourceKey);
     return Opacity(
       opacity: excluded ? 0.55 : 1,
@@ -416,6 +437,18 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
             if (p.verified == true) EvidencePill(icon: Icons.how_to_reg_outlined, label: 'Verificado por una persona'),
             if (p.feedback != null) EvidencePill(icon: Icons.touch_app_outlined, label: '${p.feedback} señales de uso'),
           ]),
+          if (p.dentroDe.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text('Está dentro de «${_nameOf(p.dentroDe)}»',
+                key: ValueKey('merge_inside_${p.poiId}'),
+                style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.onyx, fontWeight: FontWeight.w600, height: 1.4)),
+          ],
+          if (nestedWithKeep) ...[
+            const SizedBox(height: 4),
+            Text('Uno está dentro del otro: no se fusiona',
+                key: ValueKey('merge_nested_${p.poiId}'),
+                style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.accentText, fontWeight: FontWeight.w600, height: 1.4)),
+          ],
           if (dist.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text(dist, style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.subtleText, height: 1.4)),
@@ -451,7 +484,7 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
           ]),
           const SizedBox(height: 4),
           SelectableText(p.poiId, style: GoogleFonts.robotoMono(fontSize: 11, color: OhtliColors.subtleText)),
-          if (g.alive.length > 2 && !isKeep && !out && !_decided) ...[
+          if (g.alive.length > 2 && !isKeep && !out && !nestedWithKeep && !_decided) ...[
             const SizedBox(height: 4),
             Row(mainAxisSize: MainAxisSize.min, children: [
               SizedBox(
@@ -581,6 +614,20 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
             key: const ValueKey('merge_blocked'),
             style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.warning),
           )
+        else if (g.onlyNested)
+          // Un recinto y lo que está dentro (dentro_de) no se ofrecen como fusión: solo «No son el mismo»
+          Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Text('Uno está dentro del otro: son lugares distintos.',
+                key: const ValueKey('merge_only_nested'),
+                style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.onyx)),
+            OhtliSecondaryButton(
+              key: const ValueKey('merge_distinct'),
+              compact: true,
+              icon: Icons.call_split_rounded,
+              label: 'No son el mismo',
+              onPressed: widget.busy ? null : () => widget.onDecide!(const MergeDecision.distinct()),
+            ),
+          ])
         else
           Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
             OhtliPrimaryButton(
