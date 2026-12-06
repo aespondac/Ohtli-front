@@ -191,4 +191,21 @@ void main() {
     expect(engineError(StateError('El servidor respondió 500.'), 'Intenta de nuevo.'), 'Intenta de nuevo.');
     expect(engineError(Exception('boom'), 'Intenta de nuevo.'), 'Intenta de nuevo.');
   });
+
+  test('la evidencia de un agente se lee: días en orden, listas de mapas en renglones', () {
+    // Como la manda el Comparador (horario_imposible, 6-dic): el mapa llega sin orden
+    final lectura = {'viernes': 'cerrado', 'domingo': 'cerrado', 'lunes': 'cerrado', 'martes': '09:00–18:00'};
+    expect(evidenceSummary(lectura), 'Lunes: cerrado · Martes: 09:00–18:00 · Viernes: cerrado · Domingo: cerrado');
+    expect(evidenceSummary({'veces': 3, 'pedido': 'jazz'}), 'Veces: 3 · Pedido: jazz');
+    expect(
+      evidenceSummary([
+        {'job': 'j1', 'dia': 0},
+        {'job': 'j2'},
+      ]),
+      'Job: j1 · Dia: 0 | Job: j2',
+    );
+    expect(evidenceSummary({'lat': 19.4, 'lng': -99.1}), '19.4, -99.1');
+    expect(evidenceSummary(null), 'Sin dato');
+    expect(evidenceSummary({'a': 'x' * 300}).length, lessThanOrEqualTo(221));
+  });
 }
