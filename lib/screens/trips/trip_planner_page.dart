@@ -70,6 +70,22 @@ class _PromptConflict {
   const _PromptConflict(this.kind, this.message, {this.start, this.end});
 }
 
+/// `dismissed_tags` para el motor: las etiquetas que se detectaron en el texto y la persona quitó, en el
+/// orden del catálogo. No van las que eligió a mano y luego quitó (el texto no las menciona) ni las que
+/// volvió a elegir. null si no hay ninguna.
+List<String>? dismissedDetectedTags(
+  Iterable<String> catalog, {
+  required Set<String> detected,
+  required Set<String> dismissed,
+  required Set<String> picked,
+}) {
+  final out = [
+    for (final t in catalog)
+      if (detected.contains(t) && dismissed.contains(t) && !picked.contains(t)) t,
+  ];
+  return out.isEmpty ? null : out;
+}
+
 enum PlannerStep {
   bifurcation,
   // «Describe tu viaje»: la descripción libre prellena el formulario (plan con IA)
@@ -1315,6 +1331,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         definedFields: _definedFields(),
         // Solo si el plan salió de una lectura de la descripción y el motor le dio id
         intentReadingId: _intent?.readingId,
+        dismissedTags: dismissedDetectedTags(_moodTagKeywords.keys,
+            detected: _detectedTags, dismissed: _dismissedTags, picked: _pickedTags),
       );
 
       _activeJobId = jobId;

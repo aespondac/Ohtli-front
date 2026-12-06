@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:othli_front/screens/trips/trip_planner_page.dart' show dismissedDetectedTags;
 import 'package:othli_front/services/trip_intent_service.dart';
 
 /// Correcciones del Intérprete: el front guarda el id de la lectura de /v1/trip-intent y lo devuelve
@@ -32,5 +33,26 @@ void main() {
     final it = TripIntent.fromJson(read(id: 'lec_1')).withoutKinds({'transport', 'budget'});
     expect(it.readingId, 'lec_1');
     expect(it.transportMode, isNull);
+  });
+
+  group('dismissed_tags', () {
+    const catalog = ['Cafés', 'Museos', 'Mezcal y pulque', 'Tranquilo'];
+
+    test('solo las detectadas en el texto que la persona quitó, en el orden del catálogo', () {
+      expect(dismissedDetectedTags(catalog, detected: {'Tranquilo', 'Cafés', 'Museos'}, dismissed: {'Tranquilo', 'Cafés'}, picked: {}),
+          ['Cafés', 'Tranquilo']);
+    });
+
+    test('una elegida a mano y quitada no va: el texto no la menciona', () {
+      expect(dismissedDetectedTags(catalog, detected: {'Cafés'}, dismissed: {'Museos'}, picked: {}), isNull);
+    });
+
+    test('quitada y vuelta a elegir no va', () {
+      expect(dismissedDetectedTags(catalog, detected: {'Cafés'}, dismissed: {'Cafés'}, picked: {'Cafés'}), isNull);
+    });
+
+    test('sin etiquetas quitadas no se manda nada', () {
+      expect(dismissedDetectedTags(catalog, detected: {'Cafés'}, dismissed: {}, picked: {}), isNull);
+    });
   });
 }
