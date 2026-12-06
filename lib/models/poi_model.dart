@@ -785,6 +785,9 @@ class Poi {
         return 'Arte y Diseño';
       case 'bazaar':
         return 'Bazar';
+      // Solo llega en usos, nunca como categoría («Museo · Tienda del museo»)
+      case 'museum_shop':
+        return 'Tienda del Museo';
       case 'hotel':
         return 'Hotel';
       case 'hostel':

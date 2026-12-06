@@ -24,6 +24,7 @@ void main() {
     expect(poi({}).usos, isEmpty);
     expect(poi({}).categoryWithUsesDisplay, 'Centro de las Artes');
     expect(Poi.categoryWithUses('gallery', ['vinyl_shop', 'cafe']), 'Galería de Arte · Cafetería');
+    expect(Poi.categoryWithUses('museum', ['museum_shop']), 'Museo · Tienda del Museo');
   });
 
   test('dentro_de se lee; sin dato es vacío', () {

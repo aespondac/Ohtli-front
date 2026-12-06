@@ -85,6 +85,7 @@ const Map<String, String> kMergeCategoryLabels = {
   'crafts': 'Artesanías',
   'art_design': 'Arte y diseño',
   'bazaar': 'Bazar',
+  'museum_shop': 'Tienda del museo',
 };
 
 /// Sin etiqueta propia se usa la de la ficha (nunca la clave cruda).
