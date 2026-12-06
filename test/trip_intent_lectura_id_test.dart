@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:othli_front/screens/trips/trip_planner_page.dart' show dismissedDetectedTags;
+import 'package:othli_front/screens/trips/trip_planner_page.dart' show dismissedDetectedTags, readingReviewedFor;
 import 'package:othli_front/services/trip_intent_service.dart';
 
 /// Correcciones del Intérprete: el front guarda el id de la lectura de /v1/trip-intent y lo devuelve
@@ -33,6 +33,12 @@ void main() {
     final it = TripIntent.fromJson(read(id: 'lec_1')).withoutKinds({'transport', 'budget'});
     expect(it.readingId, 'lec_1');
     expect(it.transportMode, isNull);
+  });
+
+  test('lectura_revisada solo va con lectura_id', () {
+    expect(readingReviewedFor('lec_1', true), isTrue);
+    expect(readingReviewedFor('lec_1', false), isFalse); // generó directo, sin revisión
+    expect(readingReviewedFor(null, true), isNull);
   });
 
   group('dismissed_tags', () {

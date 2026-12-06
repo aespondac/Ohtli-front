@@ -86,6 +86,10 @@ List<String>? dismissedDetectedTags(
   return out.isEmpty ? null : out;
 }
 
+/// `lectura_revisada` para el Intérprete: solo va junto con `lectura_id`. true si la persona vio una
+/// pantalla de revisión después de la última lectura; false si se generó directo, sin revisión.
+bool? readingReviewedFor(String? readingId, bool reviewed) => readingId == null ? null : reviewed;
+
 enum PlannerStep {
   bifurcation,
   // «Describe tu viaje»: la descripción libre prellena el formulario (plan con IA)
@@ -239,6 +243,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // «Describe tu viaje»: lo que se leyó de la descripción, los lugares obligatorios (y los que la
   // persona quitó) y el horario de la jornada (null = lo decide el plan).
   TripIntent? _intent;
+  // Si después de la última lectura se dibujó una pantalla de revisión: «Completa tu plan» o el
+  // formulario (inicio, compañía, preferencias), que muestran lo que se leyó. Sin ella, la lectura
+  // salió directo a generar (_askFields vacío) y el Intérprete no la cuenta como revisada.
+  bool _readingReviewed = false;
+  static const Set<PlannerStep> _reviewSteps = {
+    PlannerStep.complete,
+    PlannerStep.startingPoint,
+    PlannerStep.companions,
+    PlannerStep.preferences,
+  };
   bool _intentLoading = false;
   Set<String> _prefilled = {};
   // Valores del plan justo después de leer la descripción: lo que cambie después lo definió la
@@ -1331,6 +1345,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         definedFields: _definedFields(),
         // Solo si el plan salió de una lectura de la descripción y el motor le dio id
         intentReadingId: _intent?.readingId,
+        intentReadingReviewed: readingReviewedFor(_intent?.readingId, _readingReviewed),
         dismissedTags: dismissedDetectedTags(_moodTagKeywords.keys,
             detected: _detectedTags, dismissed: _dismissedTags, picked: _pickedTags),
       );
@@ -1992,6 +2007,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   }
 
   Widget _buildStepContent(bool isMobile) {
+    // La persona tiene a la vista una pantalla de revisión con la lectura ya aplicada
+    if (_intent != null && _reviewSteps.contains(_currentStep)) _readingReviewed = true;
     switch (_currentStep) {
       case PlannerStep.bifurcation:
         return _buildBifurcationStep(isMobile);
@@ -4241,6 +4258,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       }
       _prefilled = filled;
       _intent = it;
+      _readingReviewed = false;
       _intentSnapshot = _planSignature();
     });
   }

@@ -75,6 +75,8 @@ class ItineraryBlackboardService {
     // Id de la lectura del planificador (/v1/trip-intent) que prellenó este plan: el Intérprete
     // compara lo que entendió con lo que la persona mandó (sus correcciones por campo).
     String? intentReadingId,
+    // Si la persona vio una pantalla de revisión antes de generar (solo con intentReadingId).
+    bool? intentReadingReviewed,
     // Etiquetas de intereses que se detectaron en el texto y la persona quitó: el motor borra del
     // texto lo que representan (la palabra sigue en mood_text) y el Intérprete las cuenta como corrección.
     List<String>? dismissedTags,
@@ -144,6 +146,7 @@ class ItineraryBlackboardService {
       'with_kids': ?withKids,
       'defined_fields': ?definedFields,
       'lectura_id': ?intentReadingId,
+      'lectura_revisada': ?intentReadingReviewed,
       'dismissed_tags': ?dismissedTags,
       'accessibility': ?accessibility,
       'layers': ?layers,
