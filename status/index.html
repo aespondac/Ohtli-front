@@ -439,7 +439,8 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
   }
 
   // ---------- Pintar ----------
-  let data = null, openSvc = new Set(), loadError = null;
+  // ?open=catalog,routes abre el detalle de esos servicios (para compartir un enlace)
+  let data = null, openSvc = new Set((params.get('open') || '').split(',').filter(Boolean)), loadError = null;
 
   function visibleDays() {
     const w = window.innerWidth;
