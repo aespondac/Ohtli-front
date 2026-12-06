@@ -11,6 +11,14 @@
 <meta name="theme-color" content="#F0EEE9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#121214" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/png" href="favicon.png">
+<link rel="canonical" href="https://api.ohtli.quest/status/">
+<script>
+  // Vive en api.ohtli.quest/status/; el mismo sitio de Hosting la sirve también en ohtli.quest.
+  if (/(^|\.)ohtli\.quest$/.test(location.hostname) && location.hostname !== 'api.ohtli.quest'
+      || /\.(web\.app|firebaseapp\.com)$/.test(location.hostname)) {
+    location.replace('https://api.ohtli.quest/status/' + location.search);
+  }
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap">

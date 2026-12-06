@@ -110,6 +110,14 @@ jobs:
       - name: Sin catálogo estático en Hosting
         run: rm -f build/web/pois_catalog.json
 
+      # 6.2 Página de estado de la API en api.ohtli.quest/status/ (estática, fuera de la app Flutter:
+      # debe cargar aunque la app o la API fallen). Lee el status.json que publica el motor.
+      - name: Página de estado
+        run: |
+          rm -rf build/web/status
+          cp -R status build/web/status
+          find build/web/status -name '._*' -delete
+
       # 7. Deploy to Firebase Hosting Live Channel
       - name: Deploy to Firebase Hosting
         uses: FirebaseExtended/action-hosting-deploy@v0
