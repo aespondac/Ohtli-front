@@ -55,6 +55,8 @@ void main() {
       expect(const MergePlace(poiId: 'osm_1', name: 'x').sourceKey, 'osm');
       expect(const MergePlace(poiId: 'osm_1', name: 'x', source: 'sic').sourceKey, 'sic');
       expect(mergeSourceLabel('denue'), 'DENUE · INEGI');
+      expect(mergeCategoryLabel('museum'), 'Museo');
+      expect(mergeCategoryLabel('marketplace'), 'Mercado');
     });
 
     test('decisión: fusionar manda queda y fusiona; distintos, solo la acción', () {

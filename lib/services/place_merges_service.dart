@@ -1,4 +1,4 @@
-import 'place_candidates_service.dart' show humanizeKey;
+import 'place_candidates_service.dart' show humanizeKey, kCandidateCategories;
 import 'poi_suggestion_service.dart';
 
 /// Posibles duplicados del catálogo: el Agente Recolector propone grupos de lugares que podrían ser
@@ -57,6 +57,27 @@ const Map<String, String> kMergeFieldLabels = {
   'rating': 'calificación',
 };
 
+/// Categorías del catálogo en español (las del alta más las que suelen duplicarse).
+const Map<String, String> kMergeCategoryLabels = {
+  ...kCandidateCategories,
+  'marketplace': 'Mercado',
+  'gallery': 'Galería',
+  'park': 'Parque',
+  'garden': 'Jardín',
+  'monument': 'Monumento',
+  'historic': 'Sitio histórico',
+  'place_of_worship': 'Templo',
+  'artwork': 'Obra de arte',
+  'library': 'Biblioteca',
+  'cantina': 'Cantina',
+  'pulqueria': 'Pulquería',
+  'music_venue': 'Foro de música',
+  'viewpoint': 'Mirador',
+  'food_court': 'Zona de comida',
+  'pub': 'Pub',
+};
+
+String mergeCategoryLabel(String key) => kMergeCategoryLabels[key] ?? humanizeKey(key);
 String mergeReasonLabel(String key) => kMergeReasons[key] ?? humanizeKey(key);
 String mergeSourceLabel(String key) => kMergeSources[key] ?? (key.isEmpty ? '' : humanizeKey(key));
 String mergeFieldLabel(String key) => kMergeFieldLabels[key] ?? humanizeKey(key).toLowerCase();

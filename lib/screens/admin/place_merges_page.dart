@@ -353,7 +353,7 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
     final gain = isKeep ? _wouldGain(p.poiId) : const <String>[];
     final dist = _distanceTo(p);
     final meta = [
-      if (p.category.isNotEmpty) humanizeKey(p.category),
+      if (p.category.isNotEmpty) mergeCategoryLabel(p.category),
       if (p.alcaldia.isNotEmpty) p.alcaldia,
     ].join(' · ');
     final source = mergeSourceLabel(p.sourceKey);
