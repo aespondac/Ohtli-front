@@ -101,7 +101,15 @@ class PoiSourcedText {
     return (raw ?? '').toString().trim();
   }
 
-  /// Nombre de la fuente para la cita; vacío en el resumen editorial.
+  /// Enlace a la fuente, solo si es una dirección web (http o https); vacío sin dato.
+  String get safeUrl {
+    final u = Uri.tryParse(url);
+    if (u == null || !(u.scheme == 'https' || u.scheme == 'http') || u.host.isEmpty) return '';
+    return url;
+  }
+
+  /// Nombre de la fuente para la cita. Vacío en el resumen editorial. Si la clave no es una de las
+  /// conocidas se cita el sitio del enlace; sin enlace, no se cita nada (no se inventa la fuente).
   String get sourceName {
     switch (source) {
       case 'wikipedia_es':
@@ -114,25 +122,32 @@ class PoiSourcedText {
       case 'osm':
         return 'colaboradores de OpenStreetMap';
       default:
-        return '';
+        final link = safeUrl;
+        return link.isEmpty ? '' : Uri.parse(link).host.replaceFirst(RegExp(r'^www\.'), '');
     }
   }
 
-  /// "Fuente: Wikipedia · CC BY-SA 4.0"; "Resumen editorial" si el origen no quedó registrado.
+  /// La licencia que se cita: solo cuando viene. «Datos abiertos de…» ya está dicho en el nombre de
+  /// la fuente.
+  String get citedLicense => license.isNotEmpty && !license.toLowerCase().startsWith('datos abiertos') ? license : '';
+
+  /// "Fuente: Wikipedia · CC BY-SA 4.0"; "Resumen editorial" si el origen no quedó registrado; vacío
+  /// si hay una clave de fuente que no se puede nombrar (entonces no se muestra cita).
   String get attribution {
+    if (source.isEmpty) return 'Resumen editorial';
     final name = sourceName;
-    if (name.isEmpty) return 'Resumen editorial';
-    // Las licencias que piden atribución (CC BY-SA, ODbL) van en la cita; «Datos abiertos de…» ya
-    // está dicho en el nombre de la fuente.
-    final showLicense = license.isNotEmpty && !license.toLowerCase().startsWith('datos abiertos');
-    return 'Fuente: $name${showLicense ? ' · $license' : ''}';
+    if (name.isEmpty) return '';
+    // Las licencias que piden atribución (CC BY-SA, ODbL) van en la cita.
+    final lic = citedLicense;
+    return 'Fuente: $name${lic.isNotEmpty ? ' · $lic' : ''}';
   }
 
   /// Texto con su cita para copiarlo a una parada del viaje (el Markdown del editor solo tiene
   /// negritas y cursivas: el enlace va como texto).
   String get forTrip {
     if (sourceName.isEmpty) return text;
-    return '$text\n\n*$attribution${url.isNotEmpty ? ' · $url' : ''}*';
+    final link = safeUrl;
+    return '$text\n\n*$attribution${link.isNotEmpty ? ' · $link' : ''}*';
   }
 }
 

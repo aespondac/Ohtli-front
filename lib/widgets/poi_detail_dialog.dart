@@ -25,6 +25,7 @@ import 'poi_status_badge.dart';
 import '../screens/places/places_page.dart';
 import '../screens/trips/trip_screens.dart' deferred as trips;
 import 'deferred_view.dart';
+import 'poi_source_line.dart';
 import 'trip_planner_dialog.dart';
 import '../services/app_check_headers.dart';
 
@@ -1147,27 +1148,8 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
             style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 6), foregroundColor: OhtliColors.stormyTeal),
           ),
         const SizedBox(height: 6),
-        _buildSourceLine(about),
-      ],
-    );
-  }
-
-  // Cita de la descripción: fuente, licencia y enlace (CC BY-SA y ODbL piden atribución)
-  Widget _buildSourceLine(PoiSourcedText about) {
-    final style = GoogleFonts.inter(fontSize: 12, color: OhtliColors.subtleText, height: 1.4);
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 6,
-      runSpacing: 2,
-      children: [
-        Icon(Icons.menu_book_rounded, size: 14, color: OhtliColors.subtleText),
-        Text(about.attribution, style: style),
-        if (about.url.isNotEmpty && kIsWeb)
-          InkWell(
-            onTap: () => web.window.open(about.url, '_blank'),
-            child: Text('Ver la fuente',
-                style: style.copyWith(color: OhtliColors.stormyTeal, fontWeight: FontWeight.w700, decoration: TextDecoration.underline)),
-          ),
+        // Cita: fuente, licencia y enlace, cada uno solo cuando viene (CC BY-SA y ODbL piden atribución)
+        PoiSourceLine(about: about),
       ],
     );
   }

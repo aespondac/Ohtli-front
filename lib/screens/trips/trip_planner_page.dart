@@ -48,6 +48,7 @@ import '../../utils/friendly_errors.dart';
 import '../../utils/itinerary_result.dart';
 import '../../widgets/poi_detail_dialog.dart';
 import '../../widgets/photo_credit.dart';
+import '../../widgets/poi_source_line.dart';
 import '../construction_page.dart'; // RouteBackgroundPainter
 import '../places/places_page.dart';
 import 'trip_viewer_page.dart';
@@ -7724,11 +7725,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.inter(fontSize: 12.5, color: textSecondary, height: 1.5),
                         ),
+                        // Fuente, licencia y enlace solo cuando vienen (igual que en la ficha del lugar)
                         if (about != null && about.sourceName.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: 3),
-                            child: Text(about.attribution,
-                                style: GoogleFonts.inter(fontSize: 11, color: textSecondary.withOpacity(0.8))),
+                            child: PoiSourceLine(about: about, fontSize: 11, showEditorial: false),
                           ),
                         const SizedBox(height: 8),
                       ],
