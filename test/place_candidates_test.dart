@@ -190,6 +190,7 @@ void main() {
     const usos = FieldSpec(key: 'usos', label: 'Usos del recinto', group: 'publico', type: 'lista');
     expect(optionLabel(usos, 'restaurant'), 'Restaurante (restaurant)');
     expect(optionLabel(usos, 'music_store'), 'Discos (music_store)');
+    expect(optionLabel(usos, 'museum_shop'), 'Tienda del Museo (museum_shop)'); // solo uso, nunca categoría
     expect(kCandidateCategories['bazaar'], 'Bazar');
     expect(kCandidateCategories['art_design'], 'Arte y diseño');
     expect(optionLabel(cat, ''), 'Sin dato');
