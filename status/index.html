@@ -21,9 +21,12 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500;700&family=Inter:wght@400;500;600;700;800&family=Outfit:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,500,1,0&icon_names=directions,explore,fingerprint,hub,inventory_2,key,manage_search,memory,notifications,pending_actions,route,travel_explore&display=block">
 <style>
-/* Colores de lib/theme/colors.dart (OhtliColors) y kit lib/widgets/ohtli_ui.dart. */
+/* Misma línea que api.ohtli.quest (lib/screens/api/api_landing_page.dart): colores de
+   lib/theme/colors.dart (OhtliColors), Outfit en títulos, Inter en texto y Fira Code en etiquetas,
+   la píldora «API» y la ventana de código. «Operando» usa el verde de «Disponible» de esa página. */
 :root {
   color-scheme: light;
   --bg: #F0EEE9;          /* cloudDancer */
@@ -34,24 +37,24 @@
   --subtle: rgba(10, 9, 12, .65);
   --faint: rgba(10, 9, 12, .45);
   --accent-text: #2C666E; /* stormyTeal */
-  --accent: #6C3953;      /* xoconostle */
-  --header: rgba(240, 238, 233, .92);
-  --shadow: 0 6px 14px -4px rgba(0, 0, 0, .05);
-  --shadow-raised: 0 16px 30px -4px rgba(0, 0, 0, .14);
-
-  --ok: #2C666E;        --ok-ink: #2C666E;       --ok-soft: rgba(44, 102, 110, .11);
+  --logo: #2C666E;
+  --btn: #0A090C; --btn-text: #F0EEE9; --ic-mix: 0%;
+  --shadow: 0 6px 12px rgba(0, 0, 0, .04);
+  --shadow-raised: 0 16px 30px rgba(0, 0, 0, .14);
+  --ok: #10B981;        --ok-ink: #047857;       --ok-soft: rgba(16, 185, 129, .12);
   --degraded: #E3A72F;  --degraded-ink: #8A5A00; --degraded-soft: rgba(227, 167, 47, .17);
   --down: #E2711D;      --down-ink: #A34B0B;     --down-soft: rgba(226, 113, 29, .14);
   --maint: #6C3953;     --maint-ink: #6C3953;    --maint-soft: rgba(108, 57, 83, .11);
   --nodata: #D1CDC4;    --nodata-ink: rgba(10, 9, 12, .6); --nodata-soft: rgba(10, 9, 12, .06);
+  --pad: 20px;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #121214; --card: #1E1E22; --inner: #151518; --border: #2E2E34;
   --text: #F0EEE9; --subtle: rgba(240, 238, 233, .65); --faint: rgba(240, 238, 233, .45);
-  --accent-text: #6FB6BF; --accent: #D3A3BD; --header: rgba(18, 18, 20, .92);
-  --shadow: 0 6px 14px -4px rgba(0, 0, 0, .35); --shadow-raised: 0 16px 30px -4px rgba(0, 0, 0, .55);
-  --ok: #5FA8B1;       --ok-ink: #6FB6BF;       --ok-soft: rgba(111, 182, 191, .14);
+  --accent-text: #6FB6BF; --btn: #F0EEE9; --btn-text: #121214; --ic-mix: 35%;
+  --shadow: 0 6px 12px rgba(0, 0, 0, .3); --shadow-raised: 0 16px 30px rgba(0, 0, 0, .55);
+  --ok: #34D399;       --ok-ink: #34D399;       --ok-soft: rgba(52, 211, 153, .14);
   --degraded: #F2C14E; --degraded-ink: #F2C14E; --degraded-soft: rgba(242, 193, 78, .14);
   --down: #F0703A;     --down-ink: #F29A55;     --down-soft: rgba(240, 112, 58, .16);
   --maint: #D3A3BD;    --maint-ink: #D3A3BD;    --maint-soft: rgba(211, 163, 189, .14);
@@ -59,21 +62,36 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --bg: #121214; --card: #1E1E22; --inner: #151518; --border: #2E2E34;
-    --text: #F0EEE9; --subtle: rgba(240, 238, 233, .65); --faint: rgba(240, 238, 233, .45);
-    --accent-text: #6FB6BF; --accent: #D3A3BD; --header: rgba(18, 18, 20, .92);
-    --shadow: 0 6px 14px -4px rgba(0, 0, 0, .35); --shadow-raised: 0 16px 30px -4px rgba(0, 0, 0, .55);
-    --ok: #5FA8B1;       --ok-ink: #6FB6BF;       --ok-soft: rgba(111, 182, 191, .14);
-    --degraded: #F2C14E; --degraded-ink: #F2C14E; --degraded-soft: rgba(242, 193, 78, .14);
-    --down: #F0703A;     --down-ink: #F29A55;     --down-soft: rgba(240, 112, 58, .16);
-    --maint: #D3A3BD;    --maint-ink: #D3A3BD;    --maint-soft: rgba(211, 163, 189, .14);
-    --nodata: #34343B;   --nodata-ink: rgba(240, 238, 233, .6); --nodata-soft: rgba(240, 238, 233, .07);
+  color-scheme: dark;
+  --bg: #121214; --card: #1E1E22; --inner: #151518; --border: #2E2E34;
+  --text: #F0EEE9; --subtle: rgba(240, 238, 233, .65); --faint: rgba(240, 238, 233, .45);
+  --accent-text: #6FB6BF; --btn: #F0EEE9; --btn-text: #121214; --ic-mix: 35%;
+  --shadow: 0 6px 12px rgba(0, 0, 0, .3); --shadow-raised: 0 16px 30px rgba(0, 0, 0, .55);
+  --ok: #34D399;       --ok-ink: #34D399;       --ok-soft: rgba(52, 211, 153, .14);
+  --degraded: #F2C14E; --degraded-ink: #F2C14E; --degraded-soft: rgba(242, 193, 78, .14);
+  --down: #F0703A;     --down-ink: #F29A55;     --down-soft: rgba(240, 112, 58, .16);
+  --maint: #D3A3BD;    --maint-ink: #D3A3BD;    --maint-soft: rgba(211, 163, 189, .14);
+  --nodata: #34343B;   --nodata-ink: rgba(240, 238, 233, .6); --nodata-soft: rgba(240, 238, 233, .07);
   }
 }
+/* El bloque «Cómo medimos» siempre es oscuro, como el llamado final de la página de la API */
+.how {
+  color-scheme: dark;
+  --bg: #121214; --card: #1E1E22; --inner: #151518; --border: #2E2E34;
+  --text: #F0EEE9; --subtle: rgba(240, 238, 233, .65); --faint: rgba(240, 238, 233, .45);
+  --accent-text: #6FB6BF; --btn: #F0EEE9; --btn-text: #121214; --ic-mix: 35%;
+  --shadow: 0 6px 12px rgba(0, 0, 0, .3); --shadow-raised: 0 16px 30px rgba(0, 0, 0, .55);
+  --ok: #34D399;       --ok-ink: #34D399;       --ok-soft: rgba(52, 211, 153, .14);
+  --degraded: #F2C14E; --degraded-ink: #F2C14E; --degraded-soft: rgba(242, 193, 78, .14);
+  --down: #F0703A;     --down-ink: #F29A55;     --down-soft: rgba(240, 112, 58, .16);
+  --maint: #D3A3BD;    --maint-ink: #D3A3BD;    --maint-soft: rgba(211, 163, 189, .14);
+  --nodata: #34343B;   --nodata-ink: rgba(240, 238, 233, .6); --nodata-soft: rgba(240, 238, 233, .07);
+}
+@media (min-width: 700px) { :root { --pad: 40px; } }
+@media (min-width: 1100px) { :root { --pad: clamp(56px, 4.5vw, 120px); } }
 
 * { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
   font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -83,97 +101,164 @@ a { color: var(--accent-text); text-decoration: none; }
 a:hover { text-decoration: underline; }
 button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; border-radius: 8px; }
+h1, h2, h3 { font-family: Outfit, Inter, sans-serif; margin: 0; }
+.wrap { max-width: 1680px; margin: 0 auto; padding: 0 var(--pad); }
+.logo { display: block; width: auto; }
 
-/* Barra superior: como la de Labs (logotipo + etiqueta en píldora) */
-.top {
-  position: sticky; top: 0; z-index: 10; height: 72px;
-  display: flex; align-items: center; gap: 12px; padding: 0 var(--pad);
-  background: var(--header); border-bottom: 1px solid var(--border);
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-}
-.brand { display: flex; align-items: center; gap: 8px; color: var(--text); }
+/* Barra: logotipo + píldora «API» en Fira Code, como la de api.ohtli.quest */
+.nav { display: flex; align-items: center; gap: 10px; padding: 24px 0; }
+.brand { display: flex; align-items: center; gap: 10px; color: var(--logo); }
 .brand:hover { text-decoration: none; }
-.brand svg { height: 24px; width: auto; display: block; }
-.tag {
-  font-family: Outfit, Inter, sans-serif; font-weight: 800; font-size: 11.5px; letter-spacing: 1px;
-  color: #fff; background: #2C666E; border-radius: 8px; padding: 3px 8px;
+.brand .logo { height: 26px; }
+.api-pill {
+  font-family: "Fira Code", ui-monospace, Menlo, monospace; font-size: 11.5px; font-weight: 700; letter-spacing: .6px;
+  line-height: 1.3; color: var(--bg); background: var(--text); border-radius: 8px; padding: 4px 9px;
 }
+.crumb { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; font-size: 14.5px; }
+.crumb::before { content: "/"; color: var(--faint); font-weight: 500; }
+.nav-links { display: flex; margin-left: 20px; }
+.nav-links a { color: var(--subtle); font-weight: 600; font-size: 14px; padding: 12px 14px; border-radius: 999px; }
+.nav-links a:hover { color: var(--text); text-decoration: none; }
 .spacer { flex: 1; }
-.icon-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  height: 40px; min-width: 40px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border);
-  background: var(--card); cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--text);
+.theme-btn {
+  width: 42px; height: 42px; padding: 0; border-radius: 50%; display: grid; place-items: center; flex: none;
+  border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer;
 }
-.icon-btn:hover { box-shadow: var(--shadow); }
-.icon-btn svg { width: 18px; height: 18px; }
-.pill-link {
-  display: inline-flex; align-items: center; height: 40px; padding: 0 16px; border-radius: 999px;
-  background: #6C3953; color: #fff; font-weight: 700; font-size: 13.5px;
+.theme-btn svg { width: 20px; height: 20px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 999px; font-weight: 700; white-space: nowrap; }
+.btn:hover { text-decoration: none; }
+.btn svg { width: 18px; height: 18px; flex: none; }
+.btn-dark { background: var(--btn); color: var(--btn-text); padding: 13px 20px; font-size: 14px; margin-left: 6px; }
+.btn-dark:hover { opacity: .88; }
+.btn-teal { background: #2C666E; color: #fff; padding: 17px 24px; font-family: Outfit, Inter, sans-serif; font-weight: 800; font-size: 16px; }
+.btn-teal:hover { filter: brightness(1.1); }
+.btn-outline {
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); color: var(--text);
+  padding: 17px 24px; font-family: Outfit, Inter, sans-serif; font-weight: 700; font-size: 16px;
 }
-.pill-link:hover { text-decoration: none; filter: brightness(1.08); }
+.btn-outline:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }
+.sm { display: none; }
+@media (max-width: 799px) {
+  .nav { padding: 16px 0; gap: 8px; }
+  .brand .logo { height: 22px; }
+  .nav-links { display: none; }
+  .btn-dark { padding: 11px 16px; margin-left: 2px; }
+  .lg { display: none; } .sm { display: inline; }
+}
 
-:root { --pad: clamp(16px, 4.5vw, 120px); }
-@media (max-width: 699px) { :root { --pad: 16px; } }
-.page { max-width: 1040px; margin: 0 auto; padding: 36px var(--pad) 64px; }
-@media (min-width: 1100px) { .page { padding-left: 0; padding-right: 0; } }
-
+/* Portada: texto a la izquierda y el resumen real en una ventana de código a la derecha */
 .eyebrow {
-  display: flex; align-items: center; gap: 6px; margin: 0 0 8px;
-  font-size: 11.5px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: var(--accent-text);
+  margin: 0; font-family: "Fira Code", ui-monospace, Menlo, monospace; font-size: 12px; font-weight: 700;
+  letter-spacing: 1.4px; text-transform: uppercase; color: var(--accent-text);
 }
-h1, h2, h3 { font-family: Outfit, Inter, sans-serif; letter-spacing: -.6px; line-height: 1.1; margin: 0; }
-h2 { font-size: 24px; font-weight: 800; }
-.sub { color: var(--subtle); margin: 6px 0 0; font-size: 14px; }
+.hero { display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 10fr); gap: 48px; align-items: center; padding-top: 40px; }
+.hero.solo { grid-template-columns: 1fr; }
+.hero h1 { margin-top: 18px; font-size: clamp(40px, 4.4vw, 60px); font-weight: 800; line-height: 1.02; letter-spacing: -2px; }
+.hero h1 .hl { color: var(--ink); }
+.lead { margin: 20px 0 0; max-width: 560px; font-size: 17px; line-height: 1.6; color: var(--subtle); }
+.affected { margin: 12px 0 0; font-size: 14px; color: var(--subtle); }
+.affected b { color: var(--text); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 22px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px;
+  background: var(--card); border: 1px solid var(--border); font-size: 12.5px; font-weight: 600; color: var(--subtle);
+}
+.chip svg { width: 14px; height: 14px; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+@media (max-width: 799px) {
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 36px; padding-top: 16px; }
+  .hero h1 { font-size: 38px; letter-spacing: -1px; }
+  .lead { font-size: 15.5px; }
+  .actions { gap: 10px; }
+  .code pre { font-size: 11.5px; padding: 16px 16px 18px; }
+  .actions .btn { flex: 1 1 0; min-width: 0; padding: 15px 14px; font-size: 15px; }
+}
 
-.surface {
-  background: var(--card); border: 1px solid var(--border); border-radius: 24px; box-shadow: var(--shadow);
+.code {
+  min-width: 0; overflow: hidden; color: #E6E4DF; background: #0E0F12; border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, .08); box-shadow: 0 20px 40px rgba(0, 0, 0, .25);
 }
+.code-head { display: flex; align-items: center; gap: 7px; padding: 10px 8px 10px 16px; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.code-head i { width: 11px; height: 11px; border-radius: 50%; flex: none; }
+.code-head .t {
+  flex: 1; min-width: 0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: "Fira Code", ui-monospace, Menlo, monospace; font-size: 12px; color: rgba(255, 255, 255, .55);
+}
+.code-head a { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 50%; color: rgba(255, 255, 255, .6); }
+.code-head a:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+.code-head a svg { width: 17px; height: 17px; }
+.code pre {
+  margin: 0; padding: 18px 20px 22px; overflow-x: auto; font-family: "Fira Code", ui-monospace, Menlo, monospace;
+  font-size: 13px; line-height: 1.65; tab-size: 2;
+}
+.tk-s { color: #FFC97A; } .tk-n { color: #9AB8FF; } .tk-c { color: #7EE0C3; }
 
-/* Estado general */
-.hero { display: flex; gap: 18px; align-items: center; padding: 26px 28px; border-radius: 28px; }
-.hero .badge {
-  flex: none; width: 56px; height: 56px; border-radius: 18px; display: grid; place-items: center;
-  background: var(--soft); color: var(--ink);
-}
-.hero .badge svg { width: 28px; height: 28px; }
-.hero h1 { font-size: clamp(24px, 4.4vw, 34px); font-weight: 800; }
-.hero .meta { margin: 8px 0 0; color: var(--subtle); font-size: 13.5px; }
-.hero .meta span + span::before { content: "·"; margin: 0 7px; color: var(--faint); }
-@media (max-width: 559px) {
-  .hero { align-items: flex-start; gap: 14px; padding: 20px; border-radius: 24px; }
-  .hero .badge { width: 44px; height: 44px; border-radius: 14px; }
-  .hero .badge svg { width: 22px; height: 22px; }
-  .top .pill-link { padding: 0 14px; }
+/* Cifras, como las de la página de la API */
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 64px; }
+.stat { padding: 22px; background: var(--card); border: 1px solid var(--border); border-radius: 22px; }
+.stat b { display: block; font-family: Outfit, Inter, sans-serif; font-size: 34px; font-weight: 800; letter-spacing: -.8px; line-height: 1.15; }
+.stat span { display: block; margin-top: 4px; font-size: 13px; line-height: 1.4; color: var(--subtle); }
+@media (max-width: 799px) {
+  .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 40px; }
+  .stat { padding: 18px; } .stat b { font-size: 26px; }
 }
 
 .notice {
-  display: flex; gap: 12px; align-items: flex-start; margin-top: 14px; padding: 16px 20px; border-radius: 20px;
-  background: var(--soft); color: var(--text); border: 1px solid var(--border);
+  display: flex; gap: 14px; align-items: flex-start; margin-top: 28px; padding: 18px 22px; border-radius: 22px;
+  background: var(--card); border: 1px solid var(--border);
 }
-.notice svg { flex: none; width: 20px; height: 20px; color: var(--ink); margin-top: 2px; }
+.notice + .notice { margin-top: 12px; }
+.notice .ic { flex: none; width: 40px; height: 40px; border-radius: 13px; display: grid; place-items: center; background: var(--soft); color: var(--ink); }
+.notice .ic svg { width: 20px; height: 20px; }
+.notice p { margin: 0; align-self: center; }
 .notice b { color: var(--ink); }
 
-/* Grupos y servicios */
-.group { margin-top: 40px; }
-.group-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
-.group .surface { padding: 4px 24px; }
-@media (max-width: 559px) { .group .surface { padding: 2px 16px; } }
-.svc { padding: 20px 0 18px; }
+/* Secciones */
+.section { margin-top: 96px; scroll-margin-top: 24px; }
+.sec-head h2 { margin-top: 12px; font-size: clamp(28px, 3.2vw, 42px); font-weight: 800; line-height: 1.08; letter-spacing: -1.3px; }
+.sec-head p:not(.eyebrow) { margin: 10px 0 0; max-width: 640px; font-size: 15.5px; line-height: 1.55; color: var(--subtle); }
+@media (max-width: 799px) { .section { margin-top: 64px; } .sec-head h2 { letter-spacing: -.6px; } }
+.list { margin-top: 28px; padding: 4px 28px; background: var(--card); border: 1px solid var(--border); border-radius: 26px; box-shadow: var(--shadow); }
+@media (max-width: 559px) { .list { padding: 2px 16px; border-radius: 22px; } }
+
+.svc { padding: 22px 0 20px; }
 .svc + .svc { border-top: 1px solid var(--border); }
-.svc-head {
-  width: 100%; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none;
-  cursor: pointer; text-align: left;
+.svc-head { width: 100%; display: flex; align-items: center; gap: 14px; padding: 0; border: 0; background: none; cursor: pointer; text-align: left; }
+.svc-ic {
+  flex: none; width: 46px; height: 46px; border-radius: 15px; display: grid; place-items: center;
+  color: color-mix(in srgb, var(--ic), white var(--ic-mix));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--ic) 20%, transparent), color-mix(in srgb, var(--ic) 8%, transparent));
+  border: 1px solid color-mix(in srgb, var(--ic) 25%, transparent);
 }
-.svc-name { font-weight: 700; font-size: 15.5px; flex: 1; min-width: 0; }
+.msr {
+  font-family: "Material Symbols Rounded"; font-weight: normal; font-style: normal; font-size: 22px; line-height: 1;
+  width: 22px; height: 22px; overflow: hidden; display: inline-block; white-space: nowrap; direction: ltr;
+  letter-spacing: normal; text-transform: none; font-feature-settings: "liga"; -webkit-font-feature-settings: "liga";
+  font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24; visibility: hidden;
+}
+.icons-ready .msr { visibility: visible; }
+.svc-txt { flex: 1; min-width: 0; }
+.svc-name { display: block; font-family: Outfit, Inter, sans-serif; font-size: 17px; font-weight: 700; line-height: 1.3; }
+.svc-how { display: block; margin-top: 2px; font-size: 13px; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chev { width: 18px; height: 18px; color: var(--faint); transition: transform .2s ease; flex: none; }
 .svc-head[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.svc-txt .state { display: none; }
+@media (max-width: 559px) {
+  .svc-ic { width: 40px; height: 40px; border-radius: 13px; }
+  .svc-head { gap: 12px; }
+  .svc-how { display: none; }
+  .svc-name { font-size: 16px; }
+  /* En el celular el estado va debajo del nombre, para que el nombre no se parta palabra por palabra */
+  .svc-head > .state { display: none; }
+  .svc-txt .state { display: inline-flex; margin-top: 6px; }
+}
 
 .state {
   display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap;
-  padding: 4px 11px 4px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+  padding: 5px 11px 5px 10px; border-radius: 30px; font-size: 12px; font-weight: 700;
   background: var(--soft); color: var(--ink);
 }
-.state svg { width: 14px; height: 14px; }
+.state i { width: 6px; height: 6px; border-radius: 50%; background: var(--c); flex: none; }
 
 .s-ok { --c: var(--ok); --ink: var(--ok-ink); --soft: var(--ok-soft); }
 .s-degraded { --c: var(--degraded); --ink: var(--degraded-ink); --soft: var(--degraded-soft); }
@@ -181,7 +266,7 @@ h2 { font-size: 24px; font-weight: 800; }
 .s-maintenance { --c: var(--maint); --ink: var(--maint-ink); --soft: var(--maint-soft); }
 .s-no_data { --c: var(--nodata); --ink: var(--nodata-ink); --soft: var(--nodata-soft); }
 
-.bars { display: flex; gap: 2px; height: 34px; margin-top: 14px; border-radius: 6px; touch-action: pan-y; }
+.bars { display: flex; gap: 2px; height: 34px; margin-top: 16px; border-radius: 6px; touch-action: pan-y; }
 .bar { flex: 1; min-width: 0; border-radius: 3px; background: var(--c); transition: opacity .15s ease, transform .15s ease; }
 .bars:hover .bar { opacity: .72; }
 .bars .bar.on { opacity: 1; transform: scaleY(1.08); }
@@ -203,10 +288,11 @@ h2 { font-size: 24px; font-weight: 800; }
 @media (max-width: 559px) { .svc-detail dl { grid-template-columns: 1fr; gap: 0; } .svc-detail dd { margin-bottom: 8px; } }
 
 /* Incidentes */
-.incidents { margin-top: 48px; }
-.inc { padding: 20px 24px; margin-top: 12px; }
+.card { background: var(--card); border: 1px solid var(--border); border-radius: 24px; box-shadow: var(--shadow); }
+.inc { padding: 22px 24px; margin-top: 14px; }
+.sec-head + .inc, #inc-list > :first-child { margin-top: 28px; }
 .inc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.inc h3 { font-size: 18px; font-weight: 700; letter-spacing: -.3px; flex: 1 1 260px; }
+.inc h3 { flex: 1 1 260px; font-size: 18px; font-weight: 700; letter-spacing: -.3px; }
 .inc .when { margin: 6px 0 0; color: var(--subtle); font-size: 13.5px; }
 .timeline { list-style: none; margin: 14px 0 0; padding: 0 0 0 16px; border-left: 2px solid var(--border); }
 .timeline li { position: relative; padding: 0 0 10px 6px; font-size: 13.5px; }
@@ -216,18 +302,30 @@ h2 { font-size: 24px; font-weight: 800; }
 }
 .timeline time { color: var(--subtle); font-variant-numeric: tabular-nums; margin-right: 6px; }
 .timeline b { color: var(--ink); margin-right: 6px; }
-.empty { padding: 28px 24px; text-align: center; color: var(--subtle); margin-top: 12px; }
+.empty { padding: 28px 24px; text-align: center; color: var(--subtle); }
 .empty b { display: block; color: var(--text); font-family: Outfit, Inter, sans-serif; font-size: 18px; margin-bottom: 4px; }
 
-/* Cómo medimos */
-.how { margin-top: 48px; padding: 24px 28px; }
-.how ul { margin: 12px 0 0; padding-left: 18px; color: var(--subtle); font-size: 14px; }
-.how li { margin: 6px 0; }
-.how li b { color: var(--text); font-weight: 600; }
-.legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+/* Cómo medimos: bloque oscuro como el llamado final de la página de la API */
+.how {
+  margin-top: 96px; padding: 64px 56px; border-radius: 36px; scroll-margin-top: 24px;
+  background: #0A090C; color: #fff; border: 1px solid rgba(255, 255, 255, .06);
+}
+.how h2 { margin-top: 12px; font-size: clamp(30px, 3.4vw, 46px); font-weight: 800; line-height: 1.05; letter-spacing: -1px; color: #fff; }
+.how ul { margin: 22px 0 0; padding-left: 18px; max-width: 860px; font-size: 15px; color: rgba(255, 255, 255, .75); }
+.how li { margin: 8px 0; }
+.how li b { color: #fff; font-weight: 600; }
+.how a { color: #6FB6BF; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 26px; }
+@media (max-width: 799px) { .how { margin-top: 64px; padding: 40px 24px; border-radius: 28px; } }
 
-footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: var(--faint); font-size: 12.5px; }
-@media (min-width: 1100px) { footer { padding-left: 0; padding-right: 0; } }
+footer { margin-top: 48px; padding-bottom: 28px; }
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 28px; border-top: 1px solid var(--border); }
+.foot .logo { height: 20px; color: var(--text); }
+.foot .c { font-size: 12.5px; color: var(--subtle); }
+.foot nav { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px; }
+.foot nav a { padding: 8px 10px; font-size: 13px; font-weight: 600; color: var(--subtle); border-radius: 999px; }
+.foot nav a:hover { color: var(--text); text-decoration: none; }
+@media (max-width: 799px) { .foot { flex-direction: column; align-items: flex-start; gap: 8px; } .foot nav { margin-left: -10px; } }
 
 /* Tarjeta flotante de cada día */
 .tip {
@@ -239,36 +337,46 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
 .tip .l i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); display: inline-block; }
 .tip p { margin: 4px 0 0; color: var(--subtle); }
 
-.skeleton { height: 120px; border-radius: 28px; background: var(--card); opacity: .6; }
-.visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.skeleton { height: 220px; border-radius: 28px; background: var(--card); opacity: .6; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } html { scroll-behavior: auto; } }
 </style>
 </head>
 <body>
-<header class="top">
-  <a class="brand" href="https://ohtli.quest" aria-label="Ohtli">
-    <svg viewBox="0 0 177 53" fill="currentColor" aria-hidden="true"><path d="M25.88,0.01C60.43,-1.03 60.12,53.07 25.88,52.23C-8.74,53.38 -8.51,-0.87 25.88,0.01ZM32.64,24.01C17.2,-1.04 18.91,3.21 19.69,28.98C34.3,52.46 33,49.06 32.64,24.02L32.64,24.01Z"/><path d="M25.85,23.32C29.52,23.11 29.49,29.11 25.85,28.93C22.17,29.15 22.2,23.13 25.85,23.32Z"/><g transform="translate(43 0)"><path d="M70.79,50.67C67.12,50.67 64.22,49.82 62.1,48.11C59.98,46.4 58.93,43.61 58.93,39.75L58.93,25.73C58.93,24.81 58.73,24.12 58.32,23.67C57.91,23.22 57.44,22.85 56.9,22.56C56.36,22.27 55.89,21.92 55.48,21.5C55.07,21.08 54.87,20.44 54.87,19.58C54.87,18.72 55.18,18.01 55.8,17.5C56.42,17 57.15,16.74 57.99,16.74L59.44,16.74C60.06,16.74 60.68,16.42 61.29,15.79C61.9,15.16 62.52,14.37 63.16,13.42C63.79,12.47 64.46,11.53 65.16,10.6C65.86,9.67 66.6,8.88 67.4,8.25C68.19,7.62 69.07,7.3 70.01,7.3C71.08,7.3 71.92,7.6 72.52,8.2C73.12,8.8 73.42,9.64 73.42,10.71L73.42,16.74L80.74,16.74C81.56,16.74 82.25,16.93 82.83,17.32C83.41,17.71 83.7,18.35 83.7,19.25C83.7,20.45 83.32,21.37 82.56,21.99C81.8,22.61 80.88,23.03 79.8,23.23C78.73,23.43 77.72,23.54 76.77,23.54L73.42,23.54L73.42,36.3C73.42,37.35 73.62,38.35 74.03,39.28C74.44,40.21 75.28,40.68 76.54,40.68C77.38,40.68 78.09,40.44 78.68,39.95C79.27,39.47 79.83,38.99 80.36,38.52C80.89,38.05 81.45,37.81 82.05,37.81C82.61,37.81 83,38.08 83.23,38.62C83.46,39.16 83.57,39.64 83.57,40.07C83.57,42.24 82.91,44.12 81.6,45.71C80.29,47.3 78.65,48.52 76.69,49.38C74.72,50.24 72.75,50.67 70.78,50.67L70.79,50.67Z"/></g><g transform="translate(-33 0)"><path d="M101.67,1.27C102.55,1.27 103.23,1.58 103.7,2.19C104.17,2.8 104.41,3.52 104.41,4.33L104.41,21.76C106.13,20.19 108.01,18.79 110.07,17.55C112.12,16.31 114.18,15.7 116.24,15.7C118.3,15.7 120.07,16.21 121.48,17.23C122.89,18.25 123.94,19.59 124.65,21.24C125.36,22.89 125.71,24.69 125.71,26.62L125.71,40.03C125.71,40.78 125.73,41.36 125.77,41.77C125.81,42.18 125.95,42.55 126.17,42.88C126.39,43.21 126.77,43.67 127.28,44.25C127.71,44.72 128.01,45.1 128.18,45.38C128.35,45.66 128.44,46.13 128.44,46.8C128.44,47.75 128.15,48.47 127.57,48.97C126.99,49.47 126.24,49.73 125.31,49.73L111.71,49.73C110.81,49.73 110.11,49.46 109.62,48.92C109.13,48.38 108.88,47.67 108.88,46.79C108.88,45.97 109.07,45.35 109.46,44.92C109.85,44.49 110.23,44.01 110.62,43.49C111.01,42.96 111.2,42.18 111.2,41.15L111.2,30.1C111.2,29.05 110.99,28.05 110.57,27.1C110.15,26.15 109.31,25.68 108.04,25.68C107.27,25.68 106.59,25.83 106.01,26.12C105.43,26.41 104.89,26.78 104.4,27.23L104.4,40.86C104.4,41.85 104.52,42.6 104.75,43.1C104.99,43.6 105.26,44.01 105.57,44.31C105.88,44.61 106.16,44.93 106.39,45.28C106.62,45.63 106.74,46.13 106.74,46.79C106.74,47.67 106.49,48.38 106,48.92C105.51,49.46 104.81,49.73 103.91,49.73L90.31,49.73C89.39,49.73 88.63,49.48 88.04,48.99C87.45,48.5 87.15,47.77 87.15,46.8C87.15,46.07 87.29,45.51 87.57,45.11C87.85,44.71 88.17,44.36 88.52,44.05C88.87,43.74 89.19,43.34 89.47,42.84C89.75,42.35 89.89,41.64 89.89,40.71L89.89,14.32C89.89,13.35 89.73,12.63 89.42,12.14C89.11,11.66 88.74,11.28 88.32,11C87.9,10.72 87.53,10.41 87.22,10.07C86.91,9.73 86.75,9.2 86.75,8.49C86.75,7.65 87.03,6.99 87.59,6.51C88.15,6.03 88.77,5.65 89.46,5.37L96.49,2.57C97.31,2.25 98.14,1.95 99,1.68C99.86,1.41 100.74,1.28 101.64,1.28L101.67,1.27Z"/></g><path d="M146.75,1.27C147.63,1.27 148.31,1.57 148.8,2.17C149.28,2.77 149.52,3.49 149.52,4.33L149.52,40.04C149.52,40.66 149.55,41.27 149.62,41.86C149.68,42.45 149.95,42.98 150.43,43.46C151.01,44.04 151.51,44.51 151.93,44.86C152.35,45.21 152.56,45.86 152.56,46.81C152.56,47.76 152.26,48.51 151.66,49C151.06,49.49 150.3,49.74 149.37,49.74L135.19,49.74C134.27,49.74 133.5,49.49 132.9,49C132.3,48.51 132,47.78 132,46.81C132,45.99 132.15,45.4 132.45,45.02C132.75,44.64 133.11,44.32 133.51,44.04C133.92,43.76 134.27,43.37 134.57,42.86C134.87,42.36 135.02,41.55 135.02,40.46L135.02,14.32C135.02,13.29 134.85,12.54 134.5,12.06C134.16,11.59 133.75,11.23 133.29,10.98C132.83,10.73 132.43,10.44 132.08,10.11C131.74,9.78 131.56,9.23 131.56,8.48C131.56,7.62 131.84,6.95 132.4,6.48C132.96,6.01 133.59,5.63 134.3,5.35L141.49,2.55C142.35,2.21 143.21,1.91 144.07,1.65C144.93,1.39 145.82,1.26 146.74,1.26L146.75,1.27Z"/><path d="M170.53,15.7C171.41,15.7 172.09,16 172.58,16.6C173.06,17.2 173.3,17.92 173.3,18.76L173.3,40.03C173.3,40.63 173.33,41.24 173.38,41.85C173.43,42.46 173.68,42.99 174.11,43.45C174.67,44.05 175.14,44.52 175.51,44.87C175.88,45.22 176.07,45.86 176.07,46.8C176.07,47.74 175.77,48.47 175.18,48.97C174.59,49.47 173.83,49.73 172.91,49.73L159.21,49.73C158.29,49.73 157.53,49.48 156.94,48.99C156.35,48.5 156.05,47.77 156.05,46.8C156.05,45.83 156.23,45.23 156.6,44.85C156.97,44.47 157.44,44.01 158.02,43.45C158.45,43.02 158.69,42.48 158.74,41.84C158.79,41.2 158.82,40.59 158.82,40.04L158.82,28.79C158.82,28.36 158.79,27.91 158.72,27.45C158.66,26.99 158.47,26.6 158.17,26.27C158.08,26.16 157.98,26.08 157.86,26.01C157.74,25.95 157.64,25.87 157.55,25.78C157.08,25.29 156.64,24.88 156.25,24.57C155.85,24.26 155.65,23.71 155.65,22.91C155.65,22.05 155.92,21.38 156.46,20.91C157,20.44 157.63,20.06 158.36,19.78L165.32,16.98C166.14,16.66 166.99,16.36 167.87,16.09C168.75,15.82 169.63,15.69 170.51,15.69L170.53,15.7ZM165.7,15.57C164.32,15.57 162.94,15.37 161.54,14.96C160.14,14.55 158.98,13.87 158.04,12.91C157.11,11.95 156.64,10.66 156.64,9.03C156.64,7.4 157.11,6.11 158.06,5.18C159.01,4.25 160.18,3.58 161.57,3.2C162.96,2.82 164.34,2.62 165.69,2.62C167.04,2.62 168.42,2.81 169.83,3.2C171.24,3.59 172.42,4.25 173.37,5.18C174.32,6.11 174.8,7.4 174.8,9.03C174.8,10.66 174.33,11.99 173.38,12.95C172.43,13.91 171.26,14.58 169.85,14.98C168.44,15.38 167.05,15.58 165.68,15.58L165.7,15.57Z"/></svg>
-    <span class="tag">ESTADO</span>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="ohtli-logo" viewBox="0 0 177 53" fill="currentColor"><path d="M25.88,0.01C60.43,-1.03 60.12,53.07 25.88,52.23C-8.74,53.38 -8.51,-0.87 25.88,0.01ZM32.64,24.01C17.2,-1.04 18.91,3.21 19.69,28.98C34.3,52.46 33,49.06 32.64,24.02L32.64,24.01Z"/><path d="M25.85,23.32C29.52,23.11 29.49,29.11 25.85,28.93C22.17,29.15 22.2,23.13 25.85,23.32Z"/><g transform="translate(43 0)"><path d="M70.79,50.67C67.12,50.67 64.22,49.82 62.1,48.11C59.98,46.4 58.93,43.61 58.93,39.75L58.93,25.73C58.93,24.81 58.73,24.12 58.32,23.67C57.91,23.22 57.44,22.85 56.9,22.56C56.36,22.27 55.89,21.92 55.48,21.5C55.07,21.08 54.87,20.44 54.87,19.58C54.87,18.72 55.18,18.01 55.8,17.5C56.42,17 57.15,16.74 57.99,16.74L59.44,16.74C60.06,16.74 60.68,16.42 61.29,15.79C61.9,15.16 62.52,14.37 63.16,13.42C63.79,12.47 64.46,11.53 65.16,10.6C65.86,9.67 66.6,8.88 67.4,8.25C68.19,7.62 69.07,7.3 70.01,7.3C71.08,7.3 71.92,7.6 72.52,8.2C73.12,8.8 73.42,9.64 73.42,10.71L73.42,16.74L80.74,16.74C81.56,16.74 82.25,16.93 82.83,17.32C83.41,17.71 83.7,18.35 83.7,19.25C83.7,20.45 83.32,21.37 82.56,21.99C81.8,22.61 80.88,23.03 79.8,23.23C78.73,23.43 77.72,23.54 76.77,23.54L73.42,23.54L73.42,36.3C73.42,37.35 73.62,38.35 74.03,39.28C74.44,40.21 75.28,40.68 76.54,40.68C77.38,40.68 78.09,40.44 78.68,39.95C79.27,39.47 79.83,38.99 80.36,38.52C80.89,38.05 81.45,37.81 82.05,37.81C82.61,37.81 83,38.08 83.23,38.62C83.46,39.16 83.57,39.64 83.57,40.07C83.57,42.24 82.91,44.12 81.6,45.71C80.29,47.3 78.65,48.52 76.69,49.38C74.72,50.24 72.75,50.67 70.78,50.67L70.79,50.67Z"/></g><g transform="translate(-33 0)"><path d="M101.67,1.27C102.55,1.27 103.23,1.58 103.7,2.19C104.17,2.8 104.41,3.52 104.41,4.33L104.41,21.76C106.13,20.19 108.01,18.79 110.07,17.55C112.12,16.31 114.18,15.7 116.24,15.7C118.3,15.7 120.07,16.21 121.48,17.23C122.89,18.25 123.94,19.59 124.65,21.24C125.36,22.89 125.71,24.69 125.71,26.62L125.71,40.03C125.71,40.78 125.73,41.36 125.77,41.77C125.81,42.18 125.95,42.55 126.17,42.88C126.39,43.21 126.77,43.67 127.28,44.25C127.71,44.72 128.01,45.1 128.18,45.38C128.35,45.66 128.44,46.13 128.44,46.8C128.44,47.75 128.15,48.47 127.57,48.97C126.99,49.47 126.24,49.73 125.31,49.73L111.71,49.73C110.81,49.73 110.11,49.46 109.62,48.92C109.13,48.38 108.88,47.67 108.88,46.79C108.88,45.97 109.07,45.35 109.46,44.92C109.85,44.49 110.23,44.01 110.62,43.49C111.01,42.96 111.2,42.18 111.2,41.15L111.2,30.1C111.2,29.05 110.99,28.05 110.57,27.1C110.15,26.15 109.31,25.68 108.04,25.68C107.27,25.68 106.59,25.83 106.01,26.12C105.43,26.41 104.89,26.78 104.4,27.23L104.4,40.86C104.4,41.85 104.52,42.6 104.75,43.1C104.99,43.6 105.26,44.01 105.57,44.31C105.88,44.61 106.16,44.93 106.39,45.28C106.62,45.63 106.74,46.13 106.74,46.79C106.74,47.67 106.49,48.38 106,48.92C105.51,49.46 104.81,49.73 103.91,49.73L90.31,49.73C89.39,49.73 88.63,49.48 88.04,48.99C87.45,48.5 87.15,47.77 87.15,46.8C87.15,46.07 87.29,45.51 87.57,45.11C87.85,44.71 88.17,44.36 88.52,44.05C88.87,43.74 89.19,43.34 89.47,42.84C89.75,42.35 89.89,41.64 89.89,40.71L89.89,14.32C89.89,13.35 89.73,12.63 89.42,12.14C89.11,11.66 88.74,11.28 88.32,11C87.9,10.72 87.53,10.41 87.22,10.07C86.91,9.73 86.75,9.2 86.75,8.49C86.75,7.65 87.03,6.99 87.59,6.51C88.15,6.03 88.77,5.65 89.46,5.37L96.49,2.57C97.31,2.25 98.14,1.95 99,1.68C99.86,1.41 100.74,1.28 101.64,1.28L101.67,1.27Z"/></g><path d="M146.75,1.27C147.63,1.27 148.31,1.57 148.8,2.17C149.28,2.77 149.52,3.49 149.52,4.33L149.52,40.04C149.52,40.66 149.55,41.27 149.62,41.86C149.68,42.45 149.95,42.98 150.43,43.46C151.01,44.04 151.51,44.51 151.93,44.86C152.35,45.21 152.56,45.86 152.56,46.81C152.56,47.76 152.26,48.51 151.66,49C151.06,49.49 150.3,49.74 149.37,49.74L135.19,49.74C134.27,49.74 133.5,49.49 132.9,49C132.3,48.51 132,47.78 132,46.81C132,45.99 132.15,45.4 132.45,45.02C132.75,44.64 133.11,44.32 133.51,44.04C133.92,43.76 134.27,43.37 134.57,42.86C134.87,42.36 135.02,41.55 135.02,40.46L135.02,14.32C135.02,13.29 134.85,12.54 134.5,12.06C134.16,11.59 133.75,11.23 133.29,10.98C132.83,10.73 132.43,10.44 132.08,10.11C131.74,9.78 131.56,9.23 131.56,8.48C131.56,7.62 131.84,6.95 132.4,6.48C132.96,6.01 133.59,5.63 134.3,5.35L141.49,2.55C142.35,2.21 143.21,1.91 144.07,1.65C144.93,1.39 145.82,1.26 146.74,1.26L146.75,1.27Z"/><path d="M170.53,15.7C171.41,15.7 172.09,16 172.58,16.6C173.06,17.2 173.3,17.92 173.3,18.76L173.3,40.03C173.3,40.63 173.33,41.24 173.38,41.85C173.43,42.46 173.68,42.99 174.11,43.45C174.67,44.05 175.14,44.52 175.51,44.87C175.88,45.22 176.07,45.86 176.07,46.8C176.07,47.74 175.77,48.47 175.18,48.97C174.59,49.47 173.83,49.73 172.91,49.73L159.21,49.73C158.29,49.73 157.53,49.48 156.94,48.99C156.35,48.5 156.05,47.77 156.05,46.8C156.05,45.83 156.23,45.23 156.6,44.85C156.97,44.47 157.44,44.01 158.02,43.45C158.45,43.02 158.69,42.48 158.74,41.84C158.79,41.2 158.82,40.59 158.82,40.04L158.82,28.79C158.82,28.36 158.79,27.91 158.72,27.45C158.66,26.99 158.47,26.6 158.17,26.27C158.08,26.16 157.98,26.08 157.86,26.01C157.74,25.95 157.64,25.87 157.55,25.78C157.08,25.29 156.64,24.88 156.25,24.57C155.85,24.26 155.65,23.71 155.65,22.91C155.65,22.05 155.92,21.38 156.46,20.91C157,20.44 157.63,20.06 158.36,19.78L165.32,16.98C166.14,16.66 166.99,16.36 167.87,16.09C168.75,15.82 169.63,15.69 170.51,15.69L170.53,15.7ZM165.7,15.57C164.32,15.57 162.94,15.37 161.54,14.96C160.14,14.55 158.98,13.87 158.04,12.91C157.11,11.95 156.64,10.66 156.64,9.03C156.64,7.4 157.11,6.11 158.06,5.18C159.01,4.25 160.18,3.58 161.57,3.2C162.96,2.82 164.34,2.62 165.69,2.62C167.04,2.62 168.42,2.81 169.83,3.2C171.24,3.59 172.42,4.25 173.37,5.18C174.32,6.11 174.8,7.4 174.8,9.03C174.8,10.66 174.33,11.99 173.38,12.95C172.43,13.91 171.26,14.58 169.85,14.98C168.44,15.38 167.05,15.58 165.68,15.58L165.7,15.57Z"/></symbol></svg>
+<div class="wrap">
+<header class="nav">
+  <a class="brand" href="https://api.ohtli.quest/" aria-label="Ohtli API">
+    <svg class="logo" viewBox="0 0 177 53" aria-hidden="true"><use href="#ohtli-logo"/></svg>
+    <span class="api-pill">API</span>
   </a>
+  <span class="crumb">Estado</span>
+  <nav class="nav-links" aria-label="Secciones">
+    <a href="#servicios">Servicios</a>
+    <a href="#incidentes">Incidentes</a>
+    <a href="#como-medimos">Cómo medimos</a>
+  </nav>
   <span class="spacer"></span>
-  <button class="icon-btn" id="theme" type="button" aria-label="Tema: sistema"></button>
-  <a class="pill-link" href="https://ohtli.quest">Ir a Ohtli</a>
+  <button class="theme-btn" id="theme" type="button" aria-label="Tema: sistema"></button>
+  <a class="btn btn-dark" href="https://api.ohtli.quest/"><span class="lg">Ir a la API</span><span class="sm">API</span></a>
 </header>
 
-<main class="page">
-  <p class="eyebrow">Estado de la API · api.ohtli.quest</p>
-  <section id="hero" aria-live="polite"><div class="skeleton"></div></section>
+<main>
+  <section class="hero solo" id="hero" aria-live="polite"><div class="skeleton"></div></section>
   <noscript><p class="notice s-no_data">Esta página necesita JavaScript para leer las mediciones.</p></noscript>
   <div id="notices"></div>
-  <div id="groups"></div>
-  <section class="incidents" id="incidents" hidden>
-    <div class="group-head"><div><p class="eyebrow">Historial</p><h2>Incidentes recientes</h2>
-      <p class="sub" id="inc-sub">Detectados por las mediciones de los últimos 30 días.</p></div></div>
+  <div class="stats" id="stats" hidden></div>
+  <div id="servicios"></div>
+  <section class="section" id="incidentes" hidden>
+    <div class="sec-head">
+      <p class="eyebrow">Historial</p>
+      <h2>Incidentes recientes</h2>
+      <p id="inc-sub">Detectados por las mediciones de los últimos 30 días.</p>
+    </div>
     <div id="inc-list"></div>
   </section>
-  <section class="how surface" id="how" hidden>
+  <section class="how" id="como-medimos" hidden>
     <p class="eyebrow">Cómo medimos</p>
-    <h2>Solo lo que medimos</h2>
+    <h2>Solo mostramos lo que medimos</h2>
     <ul>
       <li>Cada <span data-interval>5</span> minutos un proceso hace peticiones ligeras a cada servicio y lee el estado de los crons (el origen está abajo). No usa Google ni Gemini ni crea trabajos de verdad.</li>
       <li><b>Operando</b>: respondió lo esperado y a tiempo. <b>Degradado</b>: respondió lento, al segundo intento o solo en parte. <b>Caído</b>: no respondió o respondió con error. <b>En mantenimiento</b>: la API pública solo atiende al equipo. <b>Sin datos</b>: no hubo medición o el monitor no pudo leer el servicio.</li>
@@ -279,7 +387,19 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
     <div class="legend" id="legend"></div>
   </section>
 </main>
-<footer id="footer"></footer>
+
+<footer>
+  <div class="foot">
+    <svg class="logo" viewBox="0 0 177 53" aria-hidden="true"><use href="#ohtli-logo"/></svg>
+    <span class="c" id="foot-c">Ohtli API · Estado · Horas de la Ciudad de México</span>
+    <nav aria-label="Enlaces">
+      <a href="https://api.ohtli.quest/">Ohtli API</a>
+      <a href="https://ohtli.quest/">Ohtli</a>
+      <a id="foot-data" href="#">status.json</a>
+    </nav>
+  </div>
+</footer>
+</div>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 
 <script>
@@ -304,7 +424,34 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     moon: '<path d="M20.5 14.1A8.5 8.5 0 1 1 9.9 3.5a7 7 0 0 0 10.6 10.6Z"/>',
     system: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    arrowDown: '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+    braces: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5a2 2 0 0 0 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5a2 2 0 0 1 2-2 2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
+    ext: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   };
+  // Ícono y color de cada servicio, como los productos de api.ohtli.quest (OhtliServiceIcon suave)
+  const SVC_ICON = {
+    gateway: ['key', '#2C666E'], engine: ['memory', '#3949AB'], itinerary_api: ['route', '#E2711D'],
+    catalog: ['travel_explore', '#2C666E'], comparador: ['fingerprint', '#6C3953'], routes: ['directions', '#00897B'],
+    itinerary_jobs: ['pending_actions', '#E2711D'], snapshot: ['inventory_2', '#8D6E63'],
+    front_index: ['manage_search', '#3949AB'], discovery: ['explore', '#00897B'], push: ['notifications', '#6C3953'],
+  };
+  // Titular de la portada: [texto, parte resaltada con el color del estado]
+  function headline(st, affected) {
+    const one = affected === 1;
+    return {
+      ok: ['Todos los servicios están ', 'operando.'],
+      degraded: one ? ['Un servicio ', 'tiene fallas.'] : ['Algunos servicios ', 'tienen fallas.'],
+      down: one ? ['Un servicio ', 'está caído.'] : ['Hay servicios ', 'caídos.'],
+      maintenance: ['La API pública está ', 'en mantenimiento.'],
+      no_data: ['Sin mediciones ', 'recientes.'],
+    }[st] || ['Estado ', 'desconocido.'];
+  }
+  // La fuente de los íconos se muestra solo cuando cargó (si no, se verían sus nombres)
+  if (document.fonts && document.fonts.load) {
+    document.fonts.load('22px "Material Symbols Rounded"', 'key')
+      .then((f) => { if (f && f.length) document.documentElement.classList.add('icons-ready'); })
+      .catch(() => {});
+  }
   const svg = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
   // Construye nodos sin innerHTML para el texto que viene del resumen.
@@ -456,50 +603,112 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
   }
 
   function stateTag(st, label) {
-    return h('span', { class: `state s-${st}`, html: svg(st) }, label || LABELS[st]);
+    return h('span', { class: `state s-${st}` }, h('i'), label || LABELS[st]);
+  }
+
+  // El resumen tal cual (status.json), en la ventana de código de la página de la API
+  function codeWindow() {
+    const lines = [];
+    const str = (v) => h('span', { class: 'tk-s' }, JSON.stringify(v));
+    const numt = (v) => h('span', { class: 'tk-n' }, String(v));
+    const val = (v) => (typeof v === 'number' ? numt(v) : str(v));
+    const line = (indent, key, v, comma) => lines.push(['  '.repeat(indent), key != null ? [JSON.stringify(key), ': '] : '', v, comma ? ',' : '']);
+    lines.push(['{']);
+    line(1, 'generated_at', val(data.generated_at), true);
+    line(1, 'overall', val(data.overall.state), true);
+    line(1, 'interval_min', val(data.interval_min), true);
+    lines.push(['  "services": {']);
+    data.services.forEach((sv, i) => line(2, sv.id, val(sv.state), i < data.services.length - 1));
+    lines.push(['  }']);
+    lines.push(['}']);
+    const pre = h('pre', {}, lines.map((l) => [l, '\n']));
+    return h('div', { class: 'code' },
+      h('div', { class: 'code-head' },
+        h('i', { style: 'background:#FF5F57' }), h('i', { style: 'background:#FEBC2E' }), h('i', { style: 'background:#28C840' }),
+        h('span', { class: 't' }, h('span', { class: 'tk-c' }, 'GET'), ' status.json'),
+        h('a', { href: DATA_URL, target: '_blank', rel: 'noopener', title: 'Abrir status.json', 'aria-label': 'Abrir status.json', html: svg('ext') })),
+      pre);
   }
 
   function renderHero(now, stale) {
     const hero = document.getElementById('hero');
     if (!data) {
-      hero.replaceChildren(h('div', { class: 'hero surface s-no_data' },
-        h('div', { class: 'badge', html: svg('no_data') }),
-        h('div', {}, h('h1', {}, loadError ? 'No se pudo cargar el estado' : 'Cargando…'),
-          loadError ? h('p', { class: 'meta' }, `${loadError}. Se reintenta cada minuto.`) : null)));
+      hero.className = 'hero solo s-no_data';
+      hero.replaceChildren(h('div', {},
+        h('p', { class: 'eyebrow' }, 'Ohtli API · Estado del servicio'),
+        h('h1', {}, loadError ? 'No se pudo cargar ' : 'Cargando ', h('span', { class: 'hl' }, 'el estado.')),
+        loadError ? h('p', { class: 'lead' }, `${loadError}. Se reintenta cada minuto.`) : null));
       return;
     }
-    let st = data.overall.state, title = data.overall.label;
-    if (stale) { st = 'no_data'; title = 'Sin datos recientes'; }
-    const meta = h('p', { class: 'meta' },
-      h('span', {}, `Actualizado ${ago(data.generated_at, now)} (${fTime.format(new Date(data.generated_at))})`),
-      h('span', {}, `Medición cada ${data.interval_min} min`),
-      h('span', {}, data.source_label));
+    const st = stale ? 'no_data' : data.overall.state;
+    const affected = stale ? [] : (data.overall.services || []);
+    const [a, b] = headline(st, affected.length);
     const lines = [];
-    if (!stale && data.overall.services && data.overall.services.length && st !== 'maintenance') lines.push(data.overall.services.join(', '));
-    if (!stale && data.overall.no_data && data.overall.no_data.length) lines.push(`Sin datos ahora: ${data.overall.no_data.join(', ')}`);
-    hero.replaceChildren(h('div', { class: `hero surface s-${st}` },
-      h('div', { class: 'badge', html: svg(st) }),
-      h('div', {}, h('h1', {}, title), lines.length ? h('p', { class: 'meta' }, lines.join(' · ')) : null, meta)));
+    if (affected.length && st !== 'maintenance' && st !== 'ok') lines.push(h('p', { class: 'affected' }, h('b', {}, 'Afectados: '), affected.join(', ')));
+    if (!stale && data.overall.no_data && data.overall.no_data.length) lines.push(h('p', { class: 'affected' }, h('b', {}, 'Sin datos ahora: '), data.overall.no_data.join(', ')));
+    hero.className = `hero s-${st}`;
+    hero.replaceChildren(
+      h('div', {},
+        h('p', { class: 'eyebrow' }, 'Ohtli API · Estado del servicio'),
+        h('h1', {}, a, h('span', { class: 'hl' }, b)),
+        h('p', { class: 'lead' }, `Cada ${data.interval_min} minutos medimos la API de Ohtli y los procesos que la mantienen al día, con peticiones ligeras. Lo que no se pudo medir queda «sin datos»: nunca se da por bueno.`),
+        lines,
+        h('div', { class: 'chips' },
+          stateTag(st),
+          h('span', { class: 'chip', html: svg('clock') }, `Actualizado ${ago(data.generated_at, now)} (${fTime.format(new Date(data.generated_at))})`),
+          h('span', { class: 'chip' }, data.source_label)),
+        h('div', { class: 'actions' },
+          h('a', { class: 'btn btn-teal', href: '#servicios', html: svg('arrowDown') }, 'Ver servicios'),
+          h('a', { class: 'btn btn-outline', href: DATA_URL, target: '_blank', rel: 'noopener', html: svg('braces') }, 'status.json'))),
+      codeWindow());
+  }
+
+  // Cifras de la portada, todas medidas: nada se rellena
+  function renderStats(now, stale) {
+    const box = document.getElementById('stats');
+    box.hidden = false;
+    const total = data.services.length;
+    const okN = data.services.filter((sv) => sv.state === 'ok').length;
+    let up = 0, measured = 0;
+    const days = new Set();
+    for (const sv of data.services) for (const d of sv.days || []) {
+      up += d.ok + d.degraded; measured += d.ok + d.degraded + d.down;
+      if (d.checks > 0) days.add(d.date);
+    }
+    const incs = (data.incidents || []).filter((inc) => inc.kind !== 'maintenance');
+    const open = incs.filter((inc) => !inc.resolved_at).length;
+    const items = [
+      [stale ? '—' : `${okN}/${total}`, stale ? 'servicios: sin datos recientes' : 'servicios operando ahora'],
+      [measured ? pct(100 * up / measured) : '—', measured ? `disponibilidad medida · ${days.size} ${days.size === 1 ? 'día' : 'días'} con datos` : 'disponibilidad: sin mediciones válidas'],
+      [`${data.interval_min} min`, 'entre una medición y otra'],
+      [num(incs.length), open ? `${incs.length === 1 ? 'incidente' : 'incidentes'} en 30 días · ${open} ${open === 1 ? 'abierto' : 'abiertos'}` : `${incs.length === 1 ? 'incidente' : 'incidentes'} de servicio en 30 días`],
+    ];
+    box.replaceChildren(...items.map(([v, l]) => h('div', { class: 'stat' }, h('b', {}, v), h('span', {}, l))));
   }
 
   function renderNotices(now, stale) {
     const box = document.getElementById('notices');
     const items = [];
     if (stale) {
-      items.push(h('div', { class: 'notice s-degraded', html: svg('clock') },
-        h('div', {}, h('b', {}, 'El monitor no ha reportado '), `desde las ${fTime.format(new Date(data.generated_at))} (${ago(data.generated_at, now)}). `,
+      items.push(h('div', { class: 'notice s-degraded' }, h('span', { class: 'ic', html: svg('clock') }),
+        h('p', {}, h('b', {}, 'El monitor no ha reportado '), `desde las ${fTime.format(new Date(data.generated_at))} (${ago(data.generated_at, now)}). `,
           'El estado actual se muestra como «sin datos» hasta la siguiente medición.')));
     }
     if (data.maintenance && data.maintenance.active) {
       const since = data.maintenance.since;
       const atStart = data.first_check_at && Math.abs(new Date(since) - new Date(data.first_check_at)) < 60000;
-      items.push(h('div', { class: 'notice s-maintenance', html: svg('maintenance') },
-        h('div', {}, h('b', {}, 'Mantenimiento en curso. '),
+      items.push(h('div', { class: 'notice s-maintenance' }, h('span', { class: 'ic', html: svg('maintenance') }),
+        h('p', {}, h('b', {}, 'Mantenimiento en curso. '),
           'La API pública solo atiende al equipo de Ohtli; la app no está disponible para el público. ',
           atStart ? `Ya estaba activo cuando empezamos a medir (${when(since)}).` : `Detectado desde ${when(since)}.`,
           ' Los demás servicios se miden directo en el motor.')));
     }
     box.replaceChildren(...items);
+  }
+
+  function svcIcon(id) {
+    const [name, color] = SVC_ICON[id] || ['hub', '#2C666E'];
+    return h('span', { class: 'svc-ic', style: `--ic:${color}`, 'aria-hidden': 'true' }, h('span', { class: 'msr' }, name));
   }
 
   function renderService(svc, now, stale, keys) {
@@ -509,7 +718,9 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
     const expanded = openSvc.has(svc.id);
     const head = h('button', { class: 'svc-head', type: 'button', 'aria-expanded': String(expanded), 'aria-controls': `${id}-d`,
       onclick: () => { expanded ? openSvc.delete(svc.id) : openSvc.add(svc.id); render(); } },
-      h('span', { class: 'svc-name' }, svc.name), stateTag(st), h('span', { class: 'chev', html: svg('chev') }));
+      svcIcon(svc.id),
+      h('span', { class: 'svc-txt' }, h('span', { class: 'svc-name' }, svc.name), svc.how ? h('span', { class: 'svc-how' }, svc.how) : null, stateTag(st)),
+      stateTag(st), h('span', { class: 'chev', html: svg('chev') }));
 
     const bars = h('div', { class: 'bars', tabindex: '0', role: 'img' });
     const barEls = keys.map((k) => {
@@ -565,16 +776,20 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
     return node;
   }
 
+  const GROUP_TEXT = {
+    api: ['Lo que responde la API', 'Las peticiones que hace la app de Ohtli, medidas por el dominio público y directo en el motor.'],
+    jobs: ['Lo que corre detrás', 'Trabajos y crons que mantienen al día el catálogo, los itinerarios y los avisos.'],
+  };
   function renderGroups(now, stale) {
     const keys = dayKeys(visibleDays(), now);
     const groups = data.groups.map((g) => {
-      const svcs = data.services.filter((s) => s.group === g.id);
-      return h('section', { class: 'group' },
-        h('div', { class: 'group-head' }, h('div', {}, h('h2', {}, g.name),
-          h('p', { class: 'sub' }, g.id === 'api' ? 'Lo que responde la API a la app.' : 'Trabajos y crons que mantienen al día los datos.'))),
-        h('div', { class: 'surface' }, svcs.map((s) => renderService(s, now, stale, keys))));
+      const svcs = data.services.filter((sv) => sv.group === g.id);
+      const [title, sub] = GROUP_TEXT[g.id] || [g.name, ''];
+      return h('section', { class: 'section', id: `grupo-${g.id}` },
+        h('div', { class: 'sec-head' }, h('p', { class: 'eyebrow' }, g.name), h('h2', {}, title), sub ? h('p', {}, sub) : null),
+        h('div', { class: 'list' }, svcs.map((sv) => renderService(sv, now, stale, keys))));
     });
-    document.getElementById('groups').replaceChildren(...groups);
+    document.getElementById('servicios').replaceChildren(...groups);
   }
 
   function incTitle(inc) {
@@ -583,7 +798,7 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
   }
 
   function renderIncidents(now) {
-    const sec = document.getElementById('incidents');
+    const sec = document.getElementById('incidentes');
     sec.hidden = false;
     const list = document.getElementById('inc-list');
     const first = data.first_check_at ? new Date(data.first_check_at) : null;
@@ -593,7 +808,7 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
       : 'Detectados por las mediciones de los últimos 30 días.';
     const incs = data.incidents || [];
     if (!incs.length) {
-      list.replaceChildren(h('div', { class: 'empty surface' }, h('b', {}, 'Sin incidentes'),
+      list.replaceChildren(h('div', { class: 'empty card' }, h('b', {}, 'Sin incidentes'),
         'Ninguna medición abrió un incidente en este periodo.'));
       return;
     }
@@ -606,7 +821,7 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
           : `Desde ${when(inc.started_at)} · ${duration(inc.started_at, new Date(now).toISOString())} hasta ahora`)
         : `${when(inc.started_at)} – ${fTime.format(new Date(inc.resolved_at))} · ${duration(inc.started_at, inc.resolved_at)}`;
       const updates = (inc.updates || []).slice().reverse();
-      return h('article', { class: `inc surface s-${st}` },
+      return h('article', { class: `inc card s-${st}` },
         h('div', { class: 'inc-head' }, h('h3', {}, incTitle(inc)),
           open ? stateTag(st, inc.kind === 'maintenance' ? 'En curso' : `En curso · ${LABELS[inc.state].toLowerCase()}`) : stateTag('ok', 'Resuelto')),
         h('p', { class: 'when' }, whenText),
@@ -617,14 +832,14 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
   }
 
   function renderHow() {
-    document.getElementById('how').hidden = false;
+    document.getElementById('como-medimos').hidden = false;
     document.querySelector('[data-interval]').textContent = data.interval_min;
     const src = document.getElementById('source-line');
     src.replaceChildren(h('b', {}, 'Origen: '), `${data.source_label}. `,
       data.first_check_at ? `Primera medición: ${when(data.first_check_at)}. ` : '',
       'Resumen en ', h('a', { href: DATA_URL }, 'status.json'), '.');
     document.getElementById('legend').replaceChildren(...['ok', 'degraded', 'down', 'maintenance', 'no_data'].map((s) => stateTag(s)));
-    document.getElementById('footer').textContent = `Ohtli · Estado de la API · Horas de la Ciudad de México`;
+    document.getElementById('foot-data').href = DATA_URL;
   }
 
   function render() {
@@ -634,6 +849,7 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
     const stale = now - new Date(data.generated_at).getTime() > 3 * data.interval_min * 60000;
     renderHero(now, stale);
     renderNotices(now, stale);
+    renderStats(now, stale);
     renderGroups(now, stale);
     renderIncidents(now);
     renderHow();
