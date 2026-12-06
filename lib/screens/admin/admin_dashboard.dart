@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../services/admin_inbox.dart';
 import '../../services/place_candidates_service.dart';
+import '../../services/place_merges_service.dart';
 import '../../services/poi_suggestion_service.dart';
 import '../../theme/colors.dart';
 import '../../widgets/deferred_view.dart';
@@ -15,6 +16,7 @@ import 'admin_inbox_page.dart';
 import 'explore_featured_page.dart';
 import 'maintenance_page.dart';
 import 'place_candidates_page.dart';
+import 'place_merges_page.dart';
 import 'place_suggestions_page.dart';
 import 'trip_audit_page.dart';
 
@@ -35,6 +37,7 @@ class _AdminDashboardState extends State<AdminDashboard> {
   late final Stream<int> _suggestionsStream = PoiSuggestionService.watchPendingCount();
   // Viene del motor (no de Firestore del front): se vuelve a pedir al regresar de la página
   Stream<int> _candidatesStream = PlaceCandidatesService.watchPendingCount();
+  Stream<int> _mergesStream = PlaceMergesService.watchPendingCount();
   late final Map<AdminInboxSection, Stream<int>> _inboxStreams = {
     for (final s in AdminInboxSection.values) s: AdminInbox.watchPending(s),
   };
@@ -245,7 +248,9 @@ class _AdminDashboardState extends State<AdminDashboard> {
                 ),
                 const SizedBox(height: 4),
                 Text(label, style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.onyx)),
-                Text(has ? 'Por revisar' : 'Al día', style: GoogleFonts.inter(fontSize: 11.5, color: OhtliColors.subtleText)),
+                // Sin cuenta (cargando o sin respuesta) no se dice «Al día»: sin dato no es cero.
+                Text(n == null ? ' ' : (has ? 'Por revisar' : 'Al día'),
+                    style: GoogleFonts.inter(fontSize: 11.5, color: OhtliColors.subtleText)),
               ]),
             ),
           ),
@@ -269,6 +274,15 @@ class _AdminDashboardState extends State<AdminDashboard> {
         onTap: () async {
           await Navigator.push(context, MaterialPageRoute(builder: (_) => const PlaceCandidatesPage()));
           if (mounted) setState(() => _candidatesStream = PlaceCandidatesService.watchPendingCount());
+        },
+      ),
+      _pendingTile(
+        icon: Icons.join_inner_rounded,
+        label: 'Posibles duplicados',
+        count: _mergesStream,
+        onTap: () async {
+          await Navigator.push(context, MaterialPageRoute(builder: (_) => const PlaceMergesPage()));
+          if (mounted) setState(() => _mergesStream = PlaceMergesService.watchPendingCount());
         },
       ),
       for (final (section, icon) in const [
