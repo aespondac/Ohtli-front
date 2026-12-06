@@ -245,6 +245,7 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
 <main class="page">
   <p class="eyebrow">Estado de la API · api.ohtli.quest</p>
   <section id="hero" aria-live="polite"><div class="skeleton"></div></section>
+  <noscript><p class="notice s-no_data">Esta página necesita JavaScript para leer las mediciones.</p></noscript>
   <div id="notices"></div>
   <div id="groups"></div>
   <section class="incidents" id="incidents" hidden>
@@ -256,7 +257,7 @@ footer { max-width: 1040px; margin: 0 auto; padding: 0 var(--pad) 40px; color: v
     <p class="eyebrow">Cómo medimos</p>
     <h2>Solo lo que medimos</h2>
     <ul>
-      <li>Cada <span data-interval>5</span> minutos un proceso del motor hace peticiones ligeras a cada servicio y lee el estado de los crons. No usa Google ni Gemini ni crea trabajos de verdad.</li>
+      <li>Cada <span data-interval>5</span> minutos un proceso hace peticiones ligeras a cada servicio y lee el estado de los crons (el origen está abajo). No usa Google ni Gemini ni crea trabajos de verdad.</li>
       <li><b>Operando</b>: respondió lo esperado y a tiempo. <b>Degradado</b>: respondió lento, al segundo intento o solo en parte. <b>Caído</b>: no respondió o respondió con error. <b>En mantenimiento</b>: la API pública solo atiende al equipo. <b>Sin datos</b>: no hubo medición o el monitor no pudo leer el servicio.</li>
       <li>La disponibilidad cuenta solo las mediciones hechas: operando y degradado cuentan como disponible; el mantenimiento y lo que no se midió no cuentan. Un día sin mediciones se ve gris: no se rellena.</li>
       <li>Un incidente se abre solo después de dos mediciones malas seguidas y se cierra después de dos buenas.</li>
