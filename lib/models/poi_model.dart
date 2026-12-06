@@ -601,7 +601,9 @@ class Poi {
   }
 
   /// Fuentes cuyo precio es un dato del lugar y quién lo da. Los estimados por categoría
-  /// (`estimado_categoria`) o por el LLM (`estimado_llm`) no se muestran (4-dic-2026).
+  /// (`estimado_categoria`) o por el LLM (`estimado_llm`) no se muestran (4-dic-2026), y tampoco
+  /// `gratuito_categoria` (6-dic-2026): es «gratis» por ser `attraction`, no un dato del lugar; entre
+  /// sus 32 lugares están la Casa Gilardi y la Isla de las Muñecas, que cobran la entrada.
   static const Map<String, String> _priceSources = {
     'google_rango': 'Google',
     'google_nivel': 'Google',
@@ -609,15 +611,19 @@ class Poi {
     'osm_fee': 'OpenStreetMap',
     'osm_charge': 'OpenStreetMap',
     'usuarios': 'la comunidad',
-    'gratuito_categoria': '', // parques, plazas y monumentos: espacio público
   };
 
-  /// El precio sale de un dato (Google, Foursquare, OpenStreetMap o la comunidad) o el lugar es un
-  /// espacio público. Si no, solo hay una estimación y no se muestra.
+  /// El precio sale de un dato (Google, Foursquare, OpenStreetMap o la comunidad). Si no, solo hay
+  /// una estimación y no se muestra.
   bool get hasKnownPrice => priceRangeMxn != null || _priceSources.containsKey(priceSource);
 
-  /// Quién da el precio ("Google", "OpenStreetMap"…); vacío sin precio o en un espacio público.
+  /// Quién da el precio ("Google", "OpenStreetMap"…); vacío si no hay precio con dato.
   String get priceSourceName => priceRangeMxn != null ? 'Google' : (_priceSources[priceSource] ?? '');
+
+  /// Monto por persona en MXN que sale de un dato (rango de Google, cobro o entrada libre de
+  /// OpenStreetMap); null si es una estimación o el típico de un nivel. Es lo que se copia como costo
+  /// al agregar el lugar a un viaje (igual que las rutas con IA: solo precios con dato, 5-dic-2026).
+  double? get knownPriceMxn => hasKnownPrice && !priceIsEstimate ? priceMxnAvg : null;
 
   /// Precio para la ficha ("$200–600 por persona", "$150 MXN", "Entrada libre", "$$ (Moderado)");
   /// null si solo hay una estimación. Un nivel (Google, Foursquare, la comunidad) va sin monto en MXN:
@@ -628,8 +634,6 @@ class Poi {
     if (range != null) return range;
     final mxn = priceMxnAvg;
     switch (priceSource) {
-      case 'gratuito_categoria':
-        return 'Entrada libre (espacio público)';
       case 'osm_fee':
         return (mxn ?? 0) <= 0 ? 'Entrada libre' : 'Con costo de entrada';
       case 'osm_charge':
@@ -644,7 +648,7 @@ class Poi {
     final range = priceRangeMxn;
     if (range != null) return range.label;
     final mxn = priceMxnAvg;
-    if (const {'gratuito_categoria', 'osm_fee', 'osm_charge'}.contains(priceSource) && mxn != null) {
+    if (const {'osm_fee', 'osm_charge'}.contains(priceSource) && mxn != null) {
       if (mxn <= 0) return 'Gratis';
       if (priceSource == 'osm_charge') return '\$${mxn.toStringAsFixed(0)}';
       if (priceSource == 'osm_fee') return 'Con costo';
@@ -652,41 +656,13 @@ class Poi {
     return priceSymbols;
   }
 
-  /// Si el lugar tiene un horario real (no el típico de su categoría).
+  /// Si el lugar tiene horario registrado.
   bool get hasOpeningHours => formatOpeningHours(openingHours).isNotEmpty;
 
-  /// Horario en español; sin dato, el típico de la categoría (mostrarlo como aproximado).
-  String get openingHoursDisplay {
-    final formatted = formatOpeningHours(openingHours);
-    if (formatted.isNotEmpty) return formatted;
-    switch (category) {
-      case 'cafe':
-        return 'Lun - Dom: 07:30 - 21:00';
-      case 'restaurant':
-        return 'Mar - Dom: 13:00 - 23:00';
-      case 'museum':
-      case 'artwork':
-      case 'gallery':
-        return 'Mar - Dom: 10:00 - 18:00';
-      case 'park':
-      case 'zoo':
-        return 'Mar - Dom: 06:00 - 18:00';
-      case 'bar':
-      case 'pub':
-      case 'nightclub':
-        return 'Mié - Sáb: 18:00 - 02:00';
-      case 'cinema':
-      case 'theatre':
-      case 'theater':
-        return 'Mar - Dom: 16:00 - 22:30';
-      case 'library':
-        return 'Lun - Vie: 09:00 - 19:00';
-      case 'marketplace':
-        return 'Lun - Dom: 09:00 - 18:00';
-      default:
-        return 'Lun - Dom: 09:00 - 20:00';
-    }
-  }
+  /// Horario registrado en español; vacío si el lugar no tiene. Nunca el típico de la categoría:
+  /// hasta el 6-dic-2026 salía «Lun - Dom: 07:30 - 21:00» en todo café sin horario como
+  /// «Horario aprox.» (11,994 de 13,855 lugares no tienen horario).
+  String get openingHoursDisplay => formatOpeningHours(openingHours);
 
   String get categoryDisplay => categoryLabel(category);
 

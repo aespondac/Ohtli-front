@@ -931,8 +931,9 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
     } else if (hoursText.isNotEmpty) {
       hours = _QuickFact(Icons.schedule_rounded, 'Horario', hoursText, OhtliColors.accent);
     } else {
-      // Sin dato no se muestra el horario típico de la categoría como si fuera el del lugar
-      hours = _QuickFact(Icons.schedule_rounded, 'Horario', 'Por confirmar', OhtliColors.accent, muted: true);
+      // Sin horario registrado la tarjeta lo dice, igual que el precio («Sin dato»): nunca el típico
+      // de la categoría, y sin dato no es «cerrado».
+      hours = _QuickFact(Icons.schedule_rounded, 'Horario', 'Sin dato', OhtliColors.accent, muted: true);
     }
 
     final facts = [

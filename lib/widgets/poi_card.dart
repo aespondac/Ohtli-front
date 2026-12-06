@@ -62,7 +62,7 @@ class _PoiCardState extends State<PoiCard> {
   /// En la tarjeta cabe un renglón: el horario de hoy, no el de toda la semana.
   String get _hoursText {
     final poi = widget.poi;
-    if (!poi.hasOpeningHours) return 'Horario por confirmar';
+    if (!poi.hasOpeningHours) return 'Sin horario registrado';
     final week = parseWeekHours(poi.openingHours);
     if (week == null) return poi.openingHoursDisplay;
     if (week.alwaysOpen) return 'Abierto las 24 horas';

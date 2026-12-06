@@ -46,7 +46,8 @@ List<TripSection> manualPlanSections({
         // Solo la foto propia: imageUrl cae en una de referencia de otro lugar.
         mainPhotoUrl: poi.photoUrl,
         secondaryPhotoUrls: const [],
-        cost: poi.priceMxnAvg ?? (poi.priceLevel * 60.0),
+        // Solo un precio con dato (antes nivel × $60 si no había monto)
+        cost: poi.knownPriceMxn ?? 0.0,
         currency: 'MXN',
         lat: poi.location.isValid ? poi.location.lat : origin['lat'],
         lng: poi.location.isValid ? poi.location.lng : origin['lng'],

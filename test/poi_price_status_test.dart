@@ -104,15 +104,19 @@ void main() {
       expect(Poi.fromMap(place('estimado_categoria', mxn: 0, level: 0, category: 'park')).priceShort, isEmpty);
     });
 
-    test('datos de OpenStreetMap y espacio público', () {
+    test('datos de OpenStreetMap', () {
       expect(Poi.fromMap(place('osm_fee', mxn: 0, level: 0)).priceLabel, 'Entrada libre');
       expect(Poi.fromMap(place('osm_fee', mxn: 0, level: 0)).priceSourceName, 'OpenStreetMap');
+      expect(Poi.fromMap(place('osm_fee', mxn: 0, level: 0)).priceShort, 'Gratis');
       expect(Poi.fromMap(place('osm_charge', mxn: 150)).priceLabel, '\$150 MXN');
       expect(Poi.fromMap(place('osm_charge', mxn: 150)).priceShort, '\$150');
+    });
+
+    test('«gratis por categoría» tampoco es dato (6-dic-2026)', () {
       final park = Poi.fromMap(place('gratuito_categoria', mxn: 0, level: 0, category: 'park'));
-      expect(park.priceLabel, 'Entrada libre (espacio público)');
-      expect(park.priceSourceName, isEmpty);
-      expect(park.priceShort, 'Gratis');
+      expect(park.hasKnownPrice, isFalse);
+      expect(park.priceLabel, isNull);
+      expect(park.priceShort, isEmpty);
     });
 
     test('el nivel ya no se ajusta por el nombre del lugar', () {

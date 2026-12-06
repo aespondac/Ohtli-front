@@ -1913,7 +1913,8 @@ class _TripEditorPageState extends State<TripEditorPage> {
         description: p.description.trim().isEmpty ? (poi.sourcedDescription?.forTrip ?? '') : null,
         // Solo la foto propia del lugar (imageUrl cae en una de referencia de otro lugar).
         mainPhotoUrl: p.mainPhotoUrl.isEmpty && poi.hasOwnPhoto ? poi.photoUrl : null,
-        cost: p.cost <= 0 ? (poi.priceMxnAvg ?? (poi.priceLevel * 60.0)) : null,
+        // Solo un precio con dato; la estimación (categoría, LLM, nivel × $60) no pasa al viaje
+        cost: p.cost <= 0 ? (poi.knownPriceMxn ?? 0.0) : null,
         lat: poi.location.isValid ? poi.location.lat : null,
         lng: poi.location.isValid ? poi.location.lng : null,
         poiId: poi.poiId,
@@ -5469,7 +5470,8 @@ class _TripEditorPageState extends State<TripEditorPage> {
         photoUrl: poi.hasOwnPhoto ? poi.photoUrl : '',
         lat: poi.location.isValid ? poi.location.lat : null,
         lng: poi.location.isValid ? poi.location.lng : null,
-        cost: poi.priceMxnAvg ?? (poi.priceLevel * 60.0),
+        // Solo un precio con dato (antes nivel × $60 si no había monto)
+        cost: poi.knownPriceMxn ?? 0.0,
         poiId: poi.poiId,
         poiSource: kPlaceSourceCatalog,
         proposedBy: _voterUid,
