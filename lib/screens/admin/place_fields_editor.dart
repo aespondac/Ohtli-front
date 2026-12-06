@@ -69,6 +69,25 @@ String fieldSummary(Object? v, {int max = 160}) {
   return t.length > max ? '${t.substring(0, max)}…' : t;
 }
 
+const _kWeekdays = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+
+/// La evidencia de un agente, legible: un mapa como «clave: valor · …» (los días de la semana en orden,
+/// lo demás como llegó) y una lista de mapas como renglones separados por « | ». Nunca más de [max].
+String evidenceSummary(Object? v, {int max = 220}) {
+  String cut(String t) => t.length > max ? '${t.substring(0, max)}…' : t;
+  if (v is Map && !(v.containsKey('lat') && v.containsKey('lng'))) {
+    final keys = v.keys.map((k) => k.toString()).toList();
+    final at = {for (var i = 0; i < keys.length; i++) keys[i]: i};
+    int day(String k) => _kWeekdays.contains(k) ? _kWeekdays.indexOf(k) : 7;
+    keys.sort((a, b) => day(a) != day(b) ? day(a).compareTo(day(b)) : at[a]!.compareTo(at[b]!));
+    return cut(keys.map((k) => '${humanizeKey(k)}: ${evidenceSummary(v[k], max: 80)}').join(' · '));
+  }
+  if (v is List && v.isNotEmpty && v.every((e) => e is Map)) {
+    return cut(v.map((e) => evidenceSummary(e, max: 120)).join(' | '));
+  }
+  return fieldSummary(v, max: max);
+}
+
 /// Valor de un dato a partir de lo que se escribió, o el error (el motor vuelve a validar al guardar).
 (Object?, String?) parseFieldText(FieldSpec f, String text) {
   final t = text.trim();
