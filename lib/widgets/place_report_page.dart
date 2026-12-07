@@ -6,6 +6,7 @@ import '../services/contribution_titles.dart';
 import '../services/feedback_service.dart';
 import '../services/place_feedback_service.dart';
 import '../services/poi_suggestion_service.dart';
+import '../theme/cdmx_photos.dart';
 import '../theme/colors.dart';
 import '../utils/friendly_errors.dart';
 import '../utils/opening_hours.dart';
@@ -951,7 +952,7 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
               height: 96,
               child: Stack(fit: StackFit.expand, children: [
                 if (poi.photoUrl.isNotEmpty)
-                  Image.network(poi.photoUrl, fit: BoxFit.cover, errorBuilder: (_, _, _) => Container(color: OhtliColors.innerCardBg))
+                  Image.network(CdmxPhotos.sized(poi.photoUrl, 72, MediaQuery.devicePixelRatioOf(context)), fit: BoxFit.cover, errorBuilder: (_, _, _) => Container(color: OhtliColors.innerCardBg))
                 else
                   Container(color: OhtliColors.innerCardBg),
                 if (id == 'photo' && next != null)

@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../models/trip_model.dart';
 import '../../../services/proposal_votes.dart';
+import '../../../theme/cdmx_photos.dart';
 import '../../../theme/colors.dart';
 import '../../../widgets/ohtli_ui.dart';
 
@@ -152,7 +153,7 @@ class ProposalCandidateList extends StatelessWidget {
         width: 54,
         height: 54,
         child: c.photoUrl.startsWith('http')
-            ? Image.network(c.photoUrl, fit: BoxFit.cover, errorBuilder: (_, _, _) => _photoFallback())
+            ? Builder(builder: (context) => Image.network(CdmxPhotos.sized(c.photoUrl, 54, MediaQuery.devicePixelRatioOf(context)), fit: BoxFit.cover, errorBuilder: (_, _, _) => _photoFallback()))
             : _photoFallback(),
       ),
     );

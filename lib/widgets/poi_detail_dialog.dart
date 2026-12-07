@@ -12,6 +12,7 @@ import 'package:web/web.dart' as web;
 import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../theme/cdmx_photos.dart';
 import '../theme/colors.dart';
 import '../models/poi_model.dart';
 import '../utils/friendly_errors.dart';
@@ -733,8 +734,9 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
       fit: StackFit.expand,
       children: [
         placeholder,
-        Image.network(
-          url,
+        // Al ancho en que se ve: las del catálogo vienen a 500 px y la portada puede medir más
+        LayoutBuilder(builder: (context, c) => Image.network(
+          CdmxPhotos.sized(url, c.maxWidth.isFinite ? c.maxWidth : 640, MediaQuery.devicePixelRatioOf(context)),
           fit: BoxFit.cover,
           gaplessPlayback: true,
           frameBuilder: (context, child, frame, sync) {
@@ -747,7 +749,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
             );
           },
           errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
-        ),
+        )),
       ],
     ));
   }
@@ -1217,7 +1219,7 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
                   children: [
                     // Sin foto propia, el color de su categoría (no la foto de otro lugar)
                     if (p.hasOwnPhoto)
-                      Image.network(p.photoUrl,
+                      Image.network(CdmxPhotos.sized(p.photoUrl, 210, MediaQuery.devicePixelRatioOf(context)),
                           fit: BoxFit.cover,
                           errorBuilder: (_, _, _) => Container(
                                 color: p.categoryColor.withValues(alpha: 0.2),
