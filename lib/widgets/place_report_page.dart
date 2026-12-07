@@ -493,9 +493,18 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
         ],
         ..._body(id, d),
         const SizedBox(height: 18),
-        Text('ASÍ SE VERÍA', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
-        const SizedBox(height: 8),
-        _preview(id, d),
+        // «Solo para adultos» no cambia lo que se ve del lugar: no es una etiqueta pública
+        if (id == 'solo_adultos')
+          Text(
+            'Este dato no aparece en la ficha del lugar. Lo revisa el equipo de Ohtli.',
+            key: const ValueKey('report_adults_private'),
+            style: OhtliUi.body(size: 12.5),
+          )
+        else ...[
+          Text('ASÍ SE VERÍA', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
+          const SizedBox(height: 8),
+          _preview(id, d),
+        ],
         const SizedBox(height: 20),
         Row(
           children: [
@@ -950,9 +959,6 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
                 : '${_label(_statusKinds, k)}${k == 'temporal' && d.reopens != null ? ' · reabre el ${_dateText(d.reopens!)}' : ''}');
       case 'accessibility':
         next = d.options.isEmpty ? null : d.options.map((o) => _label(_accessOptions, o)).join(' · ');
-      case 'solo_adultos':
-        // Solo lo ve quien reporta: no es una etiqueta pública del lugar
-        next = d.options.isEmpty ? null : 'En revisión: ${d.options.first == 'no' ? 'no es solo para adultos' : 'solo para adultos (+18)'}';
       case 'photo':
         next = d.donated ? 'Foto nueva en revisión' : (d.options.isEmpty ? null : 'Foto en revisión');
       case 'description':

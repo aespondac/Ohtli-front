@@ -42,14 +42,14 @@ void main() {
     expect(chip('Es solo para adultos (+18)').selected, isTrue);
     expect(chip('No es solo para adultos').selected, isFalse);
     expect(enviar().onPressed, isNotNull);
-    // La vista previa es solo para quien reporta: «en revisión», no una etiqueta del lugar
-    expect(find.text('En revisión: solo para adultos (+18)'), findsOneWidget);
+    // No es una etiqueta pública: el paso no muestra «Así se vería» con el dato
+    expect(find.text('ASÍ SE VERÍA'), findsNothing);
+    expect(find.byKey(const ValueKey('report_adults_private')), findsOneWidget);
 
     await tester.tap(find.text('No es solo para adultos'));
     await tester.pump();
     expect(chip('No es solo para adultos').selected, isTrue);
     expect(chip('Es solo para adultos (+18)').selected, isFalse);
-    expect(find.text('En revisión: no es solo para adultos'), findsOneWidget);
 
     // Sin opción no se puede enviar
     await tester.tap(find.text('No es solo para adultos'));
