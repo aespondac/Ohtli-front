@@ -769,20 +769,34 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         fallbackOriginName: _selectedOriginName,
       );
 
-  /// «Ninguna me convence»: pregunta el motivo (opcional), lo registra y lleva a ajustar preferencias.
-  /// Si la persona omite la pregunta, el descarte se registra sin motivo (no se vuelve a preguntar
-  /// al regenerar).
+  /// «Ninguna me convence»: pregunta qué no gustó (motivo y comentario abierto, opcionales), lo
+  /// registra y regresa a «Cuéntanos tu viaje» con la descripción tal como estaba. Si la persona
+  /// omite la pregunta, el descarte se registra sin motivo (no se vuelve a preguntar al regenerar).
   Future<void> _noneConvinces() async {
-    final reason = await askDiscardReason(context, moment: DiscardMoment.noneConvinces);
+    final answer = await askWhatWentWrong(context);
     if (!mounted) return;
-    FeedbackService.itineraryDiscarded(_activeJobId, reason: reason);
+    FeedbackService.itineraryDiscarded(_activeJobId, reason: answer?.reason, comment: answer?.comment);
     _setDetailExpanded(false);
-    setState(() => _currentStep = PlannerStep.preferences);
+    _restoreDescription();
+    setState(() {
+      _manualMode = false;
+      _currentStep = PlannerStep.describe;
+    });
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-          content: Text(reason == null ? 'Ajusta lo que quieras y vuelve a calcular.' : 'Gracias. Ajusta lo que quieras y vuelve a calcular.',
+          content: Text(answer == null ? 'Cambia lo que quieras en tu descripción y vuelve a enviarla.' : 'Gracias. Cambia lo que quieras en tu descripción y vuelve a enviarla.',
               style: GoogleFonts.inter())),
     );
+  }
+
+  /// Rutas abiertas desde Mis viajes > Planes: la caja está vacía, así que se recupera el texto con
+  /// que se pidieron (request.mood_text) y la detección vuelve a marcar sus etiquetas.
+  void _restoreDescription() {
+    if (_customMoodController.plainText.trim().isNotEmpty) return;
+    final text = descriptionOfRequest(_routeRequest);
+    if (text == null) return;
+    _customMoodController.text = text;
+    _scheduleDetect();
   }
 
   /// Salir del planificador. Si vio opciones y no eligió ni descartó ninguna, pregunta por qué (un
@@ -4094,12 +4108,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     // conflictos que se dejaron como texto se omiten
     final intent = read?.withoutKinds(_customMoodController.dismissedConflictKinds);
     if (intent == null) {
-      setState(() {
-        _intentLoading = false;
-        _currentStep = PlannerStep.startingPoint;
-      });
+      // Sin lectura no hay plan con IA: se pide una disculpa y la descripción se queda en la caja
+      // (antes se saltaba al formulario).
+      setState(() => _intentLoading = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('No pudimos leer tu descripción ahora. Llena el formulario; tu texto se usa como estilo del día.',
+        duration: const Duration(seconds: 6),
+        content: Text('Una disculpa: por el momento no podemos armar tu plan con IA. Tu descripción sigue aquí; intenta de nuevo en unos minutos.',
             style: GoogleFonts.inter()),
         backgroundColor: OhtliColors.warning,
       ));

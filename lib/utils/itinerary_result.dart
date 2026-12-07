@@ -12,6 +12,16 @@ String? optionsNoteOf(Object? result) {
   return t.isEmpty ? null : t;
 }
 
+/// La descripción con que se pidieron unas rutas (request.mood_text), sin lo que la app le suma
+/// («Intereses: …») ni el texto por defecto de cuando no se escribió nada. null si no hay.
+String? descriptionOfRequest(Map? request) {
+  final raw = request?['mood_text'];
+  if (raw is! String) return null;
+  final text = raw.split('\nIntereses:').first.trim();
+  if (text.isEmpty || text.startsWith('Intereses:') || text == 'Conocer lo mejor de la Ciudad de México') return null;
+  return text;
+}
+
 /// «1 alternativa», «2 alternativas».
 String optionsCountLabel(int n) => n == 1 ? '1 alternativa' : '$n alternativas';
 

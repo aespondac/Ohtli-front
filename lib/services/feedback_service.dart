@@ -196,9 +196,13 @@ class FeedbackService {
   /// Volvió a generar o descartó las opciones sin elegir ninguna. `reason` es el motivo que dio la
   /// persona (discardReasons) o la acción sin motivo (actionRegenerate / actionDiscard); null si no
   /// hay ninguno de los dos.
-  static void itineraryDiscarded(String? jobId, {String? reason}) {
+  /// `comment`: lo que la persona escribió sobre qué no le gustó (opcional; el motor lo guarda con
+  /// el evento y solo se lee en la auditoría del viaje).
+  static void itineraryDiscarded(String? jobId, {String? reason, String? comment}) {
     _discardedJobs.add(jobId ?? '-');
-    track('itinerary_discarded', jobId: jobId, reason: reason, value: _secondsSinceShown(jobId));
+    final c = comment?.trim();
+    track('itinerary_discarded',
+        jobId: jobId, reason: reason, comment: c == null || c.isEmpty ? null : c, value: _secondsSinceShown(jobId));
   }
 
   /// `origin`: `engine` si la parada la propuso el motor, `manual` si la agregó la persona.
@@ -387,6 +391,7 @@ class FeedbackService {
     String? replacedBy,
     String? origin,
     String? reason,
+    String? comment,
   }) {
     try {
       if (FirebaseAuth.instance.currentUser == null) return; // sin cuenta no hay a quién atribuirlo
@@ -407,6 +412,7 @@ class FeedbackService {
         if (replacedBy != null) 'replaced_by': replacedBy,
         if (origin != null) 'origin': origin,
         if (reason != null) 'reason': reason,
+        if (comment != null) 'comment': comment,
       });
       if (_queue.length > _maxQueued) _queue.removeRange(0, _queue.length - _maxQueued);
       _persist();

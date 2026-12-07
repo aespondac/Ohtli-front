@@ -117,3 +117,122 @@ Future<String?> askDiscardReason(BuildContext context, {DiscardMoment moment = D
     ),
   );
 }
+
+/// Lo que la persona dijo al tocar «Ninguna me convence»: un motivo de la lista (opcional) y, con
+/// sus palabras, qué no le gustó (opcional).
+class DiscardAnswer {
+  final String? reason;
+  final String? comment;
+  const DiscardAnswer({this.reason, this.comment});
+}
+
+/// Tope del comentario abierto (el motor recorta al mismo largo: core/feedback.py → MAX_DISCARD_COMMENT).
+const int discardCommentMax = 300;
+
+/// «Ninguna me convence»: marca qué no gustó y, si quiere, lo cuenta con sus palabras. Devuelve
+/// null si la omitió o la cerró. El comentario queda en la auditoría del viaje.
+Future<DiscardAnswer?> askWhatWentWrong(BuildContext context) {
+  return showModalBottomSheet<DiscardAnswer>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    backgroundColor: OhtliColors.cardBg,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(OhtliUi.radiusLarge))),
+    builder: (ctx) => const _WhatWentWrongSheet(),
+  );
+}
+
+class _WhatWentWrongSheet extends StatefulWidget {
+  const _WhatWentWrongSheet();
+
+  @override
+  State<_WhatWentWrongSheet> createState() => _WhatWentWrongSheetState();
+}
+
+class _WhatWentWrongSheetState extends State<_WhatWentWrongSheet> {
+  final _comment = TextEditingController();
+  String? _reason;
+
+  @override
+  void dispose() {
+    _comment.dispose();
+    super.dispose();
+  }
+
+  void _send() {
+    final text = _comment.text.trim();
+    Navigator.pop(context, DiscardAnswer(reason: _reason, comment: text.isEmpty ? null : text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasAnswer = _reason != null || _comment.text.trim().isNotEmpty;
+    return SafeArea(
+      child: SingleChildScrollView(
+        // El teclado no tapa el campo ni los botones
+        padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + MediaQuery.of(context).viewInsets.bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('OPCIONAL', style: OhtliUi.eyebrow(OhtliColors.accentText)),
+            const SizedBox(height: 6),
+            Text(discardTitles[DiscardMoment.noneConvinces]!, key: const ValueKey('discard_title'), style: OhtliUi.title(size: 21)),
+            const SizedBox(height: 4),
+            Text('Marca lo que no te gustó; después puedes cambiar tu descripción.', style: OhtliUi.body(size: 13.5)),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final e in FeedbackService.discardReasons.entries)
+                  OhtliChoiceChip(
+                    key: ValueKey('discard_${e.key}'),
+                    label: e.value,
+                    icon: _icons[e.key],
+                    selected: _reason == e.key,
+                    onTap: () => setState(() => _reason = _reason == e.key ? null : e.key),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              key: const ValueKey('discard_comment'),
+              controller: _comment,
+              minLines: 2,
+              maxLines: 4,
+              maxLength: discardCommentMax,
+              textCapitalization: TextCapitalization.sentences,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: '¿Qué no te gustó en específico?',
+                hintText: 'Muchos museos y yo quería algo al aire libre',
+                alignLabelWithHint: true,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(
+                  key: const ValueKey('discard_skip'),
+                  onPressed: () => Navigator.pop(context),
+                  style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
+                  child: const Text('Omitir'),
+                ),
+                const SizedBox(width: 8),
+                OhtliPrimaryButton(
+                  key: const ValueKey('discard_send'),
+                  label: 'Enviar',
+                  icon: Icons.arrow_forward_rounded,
+                  onPressed: hasAnswer ? _send : null,
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

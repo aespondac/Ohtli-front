@@ -86,6 +86,61 @@ void main() {
     expect(routesReadySubtitle(3), '3 rutas calculadas por IA');
   });
 
+  Future<List<DiscardAnswer?>> openWhatWentWrong(WidgetTester tester, {Size size = const Size(900, 1400)}) async {
+    final answers = <DiscardAnswer?>[];
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (ctx) =>
+              TextButton(onPressed: () async => answers.add(await askWhatWentWrong(ctx)), child: const Text('abrir')),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('abrir'));
+    await tester.pumpAndSettle();
+    return answers;
+  }
+
+  testWidgets('«Ninguna me convence»: motivo marcado y comentario abierto viajan juntos', (tester) async {
+    final answers = await openWhatWentWrong(tester);
+    await tester.tap(find.byKey(const ValueKey('discard_lejos')));
+    await tester.enterText(find.byKey(const ValueKey('discard_comment')), '  Todo quedaba en el sur  ');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('discard_send')));
+    await tester.pumpAndSettle();
+    expect(answers.single!.reason, 'lejos');
+    expect(answers.single!.comment, 'Todo quedaba en el sur');
+  });
+
+  testWidgets('«Ninguna me convence»: basta el comentario; sin nada no se puede enviar; Omitir da null', (tester) async {
+    var answers = await openWhatWentWrong(tester);
+    expect(tester.widget<OhtliPrimaryButton>(find.byKey(const ValueKey('discard_send'))).onPressed, isNull);
+    await tester.enterText(find.byKey(const ValueKey('discard_comment')), 'Puros museos');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('discard_send')));
+    await tester.pumpAndSettle();
+    expect(answers.single!.reason, isNull);
+    expect(answers.single!.comment, 'Puros museos');
+
+    answers = await openWhatWentWrong(tester, size: const Size(640, 360));
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.byKey(const ValueKey('discard_skip')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('discard_skip')));
+    await tester.pumpAndSettle();
+    expect(answers.single, isNull);
+  });
+
+  test('la descripción de unas rutas guardadas se recupera sin lo que suma la app', () {
+    expect(descriptionOfRequest({'mood_text': 'Un día de jazz en la Roma\nIntereses: bar, música'}), 'Un día de jazz en la Roma');
+    expect(descriptionOfRequest({'mood_text': 'Intereses: bar'}), isNull);
+    expect(descriptionOfRequest({'mood_text': 'Conocer lo mejor de la Ciudad de México'}), isNull);
+    expect(descriptionOfRequest(null), isNull);
+  });
+
   testWidgets('Omitir devuelve null (no se manda motivo)', (tester) async {
     final answer = await openSheet(tester);
     await tester.tap(find.text('Omitir'));
