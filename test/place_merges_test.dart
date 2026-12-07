@@ -189,7 +189,11 @@ void main() {
       expect(find.text('a 14 m'), findsOneWidget);
       expect(find.text('nombre 91 % parecido'), findsOneWidget);
       expect(find.text('juntos en 2 alternativas'), findsOneWidget);
-      expect(find.text('Museo del Objeto del Objeto (MODO)'), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byKey(const ValueKey('merge_place_sic_museo_1469')),
+              matching: find.text('Museo del Objeto del Objeto (MODO)')),
+          findsOneWidget);
       expect(find.textContaining('Tiene: horario, descripción con fuente, foto'), findsOneWidget);
       // La sugerencia viene preelegida y se ve qué ganaría
       expect(find.text('Se queda «Museo del Objeto del Objeto (MODO)»'), findsOneWidget);
@@ -225,10 +229,16 @@ void main() {
 
     testWidgets('grupo de tres: uno se puede dejar fuera', (tester) async {
       final api = await pump(tester);
-      await tester.tap(find.byKey(const ValueKey('merge_same_denue_mercado_c')));
+      // Con «Datos que se quedan» las tarjetas crecen: se lleva el grupo a la vista
+      await tester.ensureVisible(find.byKey(const ValueKey('merge_role_denue_mercado_c_other')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('merge_role_denue_mercado_c_other')));
       await tester.pumpAndSettle();
       final card = find.byKey(const ValueKey('merge_dup_mercado'));
-      await tester.tap(find.descendant(of: card, matching: find.byKey(const ValueKey('merge_confirm'))));
+      final confirm = find.descendant(of: card, matching: find.byKey(const ValueKey('merge_confirm')));
+      await tester.ensureVisible(confirm);
+      await tester.pumpAndSettle();
+      await tester.tap(confirm);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Fusionar'));
       await tester.pumpAndSettle();
@@ -293,7 +303,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.descendant(of: card, matching: find.text('Se queda «Uno»')), findsOneWidget);
       expect(find.text('Ya salió del catálogo'), findsOneWidget);
-      expect(find.byKey(const ValueKey('merge_same_c')), findsNothing);
+      expect(find.byKey(const ValueKey('merge_role_c_other')), findsNothing);
       await tester.tap(find.descendant(of: card, matching: find.byKey(const ValueKey('merge_confirm'))));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Fusionar'));
@@ -382,7 +392,8 @@ void main() {
       // Grupo de tres: el café dentro del que se queda no va en «fusiona»
       final trio = find.byKey(const ValueKey('merge_g_tres'));
       expect(find.byKey(const ValueKey('merge_nested_c')), findsOneWidget);
-      expect(find.byKey(const ValueKey('merge_same_c')), findsNothing);
+      expect(find.byKey(const ValueKey('merge_role_c_same')), findsNothing);
+      expect(find.byKey(const ValueKey('merge_role_c_other')), findsOneWidget);
       await tester.tap(find.descendant(of: trio, matching: find.byKey(const ValueKey('merge_confirm'))));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Fusionar'));
@@ -416,7 +427,8 @@ void main() {
     testWidgets('en móvil los lugares van uno debajo de otro', (tester) async {
       await pump(tester, size: const Size(390, 3200));
       expect(tester.takeException(), isNull);
-      expect(find.text('MODO'), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('merge_place_osm_2133330366')), matching: find.text('MODO')),
+          findsOneWidget);
     });
 
     testWidgets('si el motor no responde, lo dice y deja reintentar', (tester) async {

@@ -123,8 +123,8 @@ class _Draft {
   DateTime? reopens;
   // Foto donada en este reporte
   bool donated = false;
-  // Está repetido: el otro lugar del catálogo que es el mismo
-  PlaceHit? same;
+  // Está repetido: los otros lugares del catálogo que son el mismo (hasta kMaxDuplicates)
+  final List<PlaceHit> same = [];
 
   void dispose() {
     text.dispose();
@@ -228,7 +228,7 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
       case 'description':
         return d.options.isNotEmpty || text.isNotEmpty || d.donated;
       case 'duplicate':
-        return d.same != null;
+        return d.same.isNotEmpty;
       case 'other':
         return text.isNotEmpty;
     }
@@ -282,14 +282,16 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
       case 'description':
         return PlaceIssue(field: id, kind: kIssueWrong, value: text, options: [for (final o in d.options) _label(_descIssues, o)]);
       case 'duplicate':
-        final same = d.same!;
-        return PlaceIssue(field: id, kind: kIssueWrong, value: same.name, extra: {
-          'duplicateOf': {
-            'poi_id': same.poiId,
-            'name': same.name,
-            if ((same.category ?? '').isNotEmpty) 'category': same.category,
-            if ((same.alcaldia ?? '').trim().isNotEmpty) 'alcaldia': same.alcaldia!.trim(),
-          },
+        return PlaceIssue(field: id, kind: kIssueWrong, value: d.same.map((p) => p.name).join(', '), extra: {
+          'duplicateOf': [
+            for (final same in d.same)
+              {
+                'poi_id': same.poiId,
+                'name': same.name,
+                if ((same.category ?? '').isNotEmpty) 'category': same.category,
+                if ((same.alcaldia ?? '').trim().isNotEmpty) 'alcaldia': same.alcaldia!.trim(),
+              },
+          ],
           if (text.isNotEmpty) 'detail': text,
         });
       default:
@@ -737,28 +739,47 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
         ];
       case 'duplicate':
         return [
-          _sub('¿Con qué otro lugar del catálogo es el mismo?'),
-          CatalogPlaceSearch(
-            excludePoiId: poi.poiId,
-            near: {'lat': poi.location.lat, 'lng': poi.location.lng},
-            search: widget.catalogSearch,
-            onSelected: (p) => setState(() => d.same = p),
+          _sub('¿Con qué otros lugares del catálogo es el mismo?'),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text('Puedes elegir hasta $kMaxDuplicates.', style: OhtliUi.body(size: 12.5)),
           ),
-          if (d.same != null) ...[
-            const SizedBox(height: 10),
-            Row(children: [
-              const Icon(Icons.check_circle_rounded, size: 18, color: OhtliColors.stormyTeal),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text.rich(TextSpan(children: [
-                  TextSpan(
-                      text: d.same!.name,
-                      style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
-                  if (catalogPlaceDetail(d.same!).isNotEmpty)
-                    TextSpan(text: ' · ${catalogPlaceDetail(d.same!)}', style: OhtliUi.body(size: 13)),
-                ])),
-              ),
-            ]),
+          for (final same in d.same)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(key: ValueKey('duplicate_picked_${same.poiId}'), children: [
+                const Icon(Icons.check_circle_rounded, size: 18, color: OhtliColors.stormyTeal),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text.rich(TextSpan(children: [
+                    TextSpan(
+                        text: same.name,
+                        style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
+                    if (catalogPlaceDetail(same).isNotEmpty)
+                      TextSpan(text: ' · ${catalogPlaceDetail(same)}', style: OhtliUi.body(size: 13)),
+                  ])),
+                ),
+                IconButton(
+                  key: ValueKey('duplicate_remove_${same.poiId}'),
+                  tooltip: 'Quitar',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  onPressed: () => setState(() => d.same.removeWhere((p) => p.poiId == same.poiId)),
+                ),
+              ]),
+            ),
+          if (d.same.length < kMaxDuplicates) ...[
+            if (d.same.isNotEmpty) const SizedBox(height: 4),
+            CatalogPlaceSearch(
+              hintText: d.same.isEmpty ? 'Busca el otro lugar por su nombre' : 'Busca otro más (opcional)',
+              exclude: {poi.poiId, for (final p in d.same) p.poiId},
+              clearOnSelect: true,
+              near: {'lat': poi.location.lat, 'lng': poi.location.lng},
+              search: widget.catalogSearch,
+              onSelected: (p) => setState(() {
+                if (d.same.length < kMaxDuplicates && !d.same.any((x) => x.poiId == p.poiId)) d.same.add(p);
+              }),
+            ),
           ],
           const SizedBox(height: 14),
           _text(d.text, 'Detalle (opcional)', hint: 'p. ej. Es la misma cafetería con otro nombre', lines: 2),
@@ -980,7 +1001,7 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
         current = poi.sourcedText;
         next = d.text.text.trim().isEmpty ? (d.options.isEmpty ? null : 'Descripción en revisión') : d.text.text.trim();
       case 'duplicate':
-        next = d.same == null ? null : 'Es el mismo lugar que ${d.same!.name}';
+        next = d.same.isEmpty ? null : 'Es el mismo lugar que ${d.same.map((p) => p.name).join(', ')}';
       default:
         next = d.text.text.trim().isEmpty ? null : d.text.text.trim();
     }

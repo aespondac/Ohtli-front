@@ -54,7 +54,7 @@ void main() {
     expect(find.text('No encontramos ese lugar en el catálogo de Ohtli.'), findsOneWidget);
   });
 
-  testWidgets('el paso «Está repetido» pide el otro lugar antes de enviar', (tester) async {
+  testWidgets('el paso «Está repetido» pide al menos otro lugar y deja elegir varios', (tester) async {
     await grande(tester);
     final poi = Poi.fromMap({
       'poi_id': 'osm_1',
@@ -69,7 +69,8 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Está repetido'), findsWidgets);
-    expect(find.text('¿Con qué otro lugar del catálogo es el mismo?'), findsOneWidget);
+    expect(find.text('¿Con qué otros lugares del catálogo es el mismo?'), findsOneWidget);
+    expect(find.text('Puedes elegir hasta 5.'), findsOneWidget);
     OhtliPrimaryButton enviar() => tester.widget<OhtliPrimaryButton>(find.widgetWithText(OhtliPrimaryButton, 'Enviar'));
     expect(enviar().onPressed, isNull);
 
@@ -80,6 +81,22 @@ void main() {
     await tester.pump();
     expect(find.text('Es el mismo lugar que Avellaneda Café'), findsOneWidget);
     expect(enviar().onPressed, isNotNull);
+
+    // El buscador se vacía y ya no ofrece el que se eligió: se agrega otro
+    expect(find.byKey(const ValueKey('duplicate_picked_dnue_9')), findsOneWidget);
+    await tester.enterText(find.byKey(const ValueKey('catalog_place_search_field')), 'Avellaneda');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('catalog_place_dnue_9')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('catalog_place_osm_7')));
+    await tester.pump();
+    expect(find.text('Es el mismo lugar que Avellaneda Café, Avellaneda'), findsOneWidget);
+
+    // Se puede quitar uno
+    await tester.tap(find.byKey(const ValueKey('duplicate_remove_dnue_9')));
+    await tester.pump();
+    expect(find.text('Es el mismo lugar que Avellaneda'), findsOneWidget);
+    expect(find.byKey(const ValueKey('duplicate_picked_dnue_9')), findsNothing);
   });
 
   test('el reporte guarda el otro lugar y el administrador lo lee', () {
@@ -93,6 +110,29 @@ void main() {
     });
     expect(duplicateOfText(issue), '«Avellaneda Café» (Coyoacán)');
     expect(duplicateOfText(const PlaceIssue(field: 'duplicate', kind: 'wrong', value: 'Avellaneda')), '«Avellaneda»');
+    // Ahora es una lista (hasta 5); se omite lo que no trae ni id ni nombre
+    final varios = PlaceIssue.fromMap({
+      'field': 'duplicate',
+      'kind': 'wrong',
+      'value': 'Avellaneda Café, Avellaneda',
+      'extra': {
+        'duplicateOf': [
+          {'poi_id': 'dnue_9', 'name': 'Avellaneda Café', 'category': 'cafe', 'alcaldia': 'Coyoacán'},
+          {'poi_id': 'osm_7', 'name': 'Avellaneda', 'alcaldia': ''},
+          {'category': 'cafe'},
+        ],
+      },
+    });
+    expect(duplicatesOf(varios).length, 2);
+    expect(duplicatesOf(varios).last, {'poi_id': 'osm_7', 'name': 'Avellaneda'});
+    expect(duplicateOfText(varios), '«Avellaneda Café» (Coyoacán), «Avellaneda»');
+    // Al aprobar, el motor dice si el grupo pasó a «Posibles duplicados»
+    expect(duplicateOutcomeText('creado'), ' El grupo pasó a «Posibles duplicados».');
+    expect(duplicateOutcomeText('sumado'), ' Se sumó a un grupo que ya estaba en «Posibles duplicados».');
+    expect(duplicateOutcomeText('omitido:distintos'),
+        ' No pasó a «Posibles duplicados»: ya se habían marcado como lugares distintos.');
+    expect(duplicateOutcomeText('omitido:cupo'), ' No pasó a «Posibles duplicados» (cupo).');
+    expect(duplicateOutcomeText(null), '');
     // No se aplica a /pois al aprobar: se fusiona en «Posibles duplicados»
     expect(placeFieldOf('duplicate').label, 'Está repetido');
     expect(placeFieldOf('duplicate').applies, isNull);

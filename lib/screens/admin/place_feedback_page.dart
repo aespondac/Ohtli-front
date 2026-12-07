@@ -47,11 +47,12 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
     } catch (_) {}
   }
 
-  Future<void> _run(PlaceFeedback f, String label, Future<void> Function() action, String done) async {
+  Future<void> _run(PlaceFeedback f, String label, Future<void> Function() action, String done,
+      {String Function()? extra}) async {
     setState(() => _busy[f.id] = label);
     try {
       await action();
-      _toast(done);
+      _toast(done + (extra?.call() ?? ''));
     } catch (e) {
       _toast(friendlyError(e, fallback: 'No se pudo completar. Intenta de nuevo.'), error: true);
     } finally {
@@ -124,7 +125,7 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
                   ),
                   if (f.issues.any((i) => i.field == 'duplicate')) ...[
                     const SizedBox(height: 8),
-                    Text('Aprobarlo no fusiona los lugares: eso se decide en «Posibles duplicados».',
+                    Text('Al aprobarlo, los lugares pasan a «Posibles duplicados»: fusionar se decide ahí.',
                         style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600)),
                   ],
                   const SizedBox(height: 12),
@@ -182,8 +183,11 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
       c.dispose();
     }
     if (ok != true) return;
-    await _run(f, 'Aplicando…', () => PlaceFeedbackService.approveReport(f, values, closed: markClosed, reopened: markReopened),
-        'Reporte aprobado${values.isEmpty && !markClosed ? '' : ' y aplicado'}.');
+    Object? duplicate;
+    await _run(f, 'Aplicando…', () async {
+      final res = await PlaceFeedbackService.approveReport(f, values, closed: markClosed, reopened: markReopened);
+      duplicate = res['duplicado'];
+    }, 'Reporte aprobado${values.isEmpty && !markClosed ? '' : ' y aplicado'}.', extra: () => duplicateOutcomeText(duplicate));
   }
 
   Future<void> _reject(PlaceFeedback f) async {

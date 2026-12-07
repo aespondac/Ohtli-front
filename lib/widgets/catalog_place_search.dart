@@ -18,6 +18,12 @@ class CatalogPlaceSearch extends StatefulWidget {
   /// Lugar que no se ofrece: el mismo que se está reportando.
   final String? excludePoiId;
 
+  /// Otros que tampoco se ofrecen (los que ya se eligieron).
+  final Set<String> exclude;
+
+  /// Al elegir, el campo se vacía para buscar otro (si no, queda el nombre del elegido).
+  final bool clearOnSelect;
+
   /// Para ordenar por cercanía.
   final Map<String, double>? near;
   final ValueChanged<PlaceHit> onSelected;
@@ -30,6 +36,8 @@ class CatalogPlaceSearch extends StatefulWidget {
     required this.onSelected,
     this.hintText = 'Busca el otro lugar por su nombre',
     this.excludePoiId,
+    this.exclude = const {},
+    this.clearOnSelect = false,
     this.near,
     this.search,
   });
@@ -74,7 +82,7 @@ class _CatalogPlaceSearchState extends State<CatalogPlaceSearch> {
         _searched = true;
         _results = [
           for (final p in found)
-            if (p.poiId != widget.excludePoiId) p,
+            if (p.poiId != widget.excludePoiId && !widget.exclude.contains(p.poiId)) p,
         ];
       });
     });
@@ -132,7 +140,7 @@ class _CatalogPlaceSearchState extends State<CatalogPlaceSearch> {
                       ),
                       subtitle: Text(catalogPlaceDetail(p), style: OhtliUi.body(size: 12.5)),
                       onTap: () {
-                        _controller.text = p.name;
+                        _controller.text = widget.clearOnSelect ? '' : p.name;
                         setState(() {
                           _results = const [];
                           _searched = false;
