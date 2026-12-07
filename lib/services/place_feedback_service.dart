@@ -42,6 +42,9 @@ const List<PlaceField> kReportableFields = [
   PlaceField('photo', 'Foto', '¿Qué tiene de malo la foto?'),
   PlaceField('category', 'Tipo de lugar', '¿Qué tipo de lugar es?', 'category'),
   PlaceField('accessibility', 'Accesibilidad', 'Rampas, elevador, baños…'),
+  // Solo para adultos por contenido sexual: value "si" | "no". Al aprobar va como
+  // values.solo_adultos_nivel (motor: api/admin_places.feedback_update, fuente «comunidad»).
+  PlaceField('solo_adultos', 'Solo para adultos (+18)', '¿Es un lugar solo para adultos?'),
   PlaceField('description', 'Descripción', '¿Qué le falta o qué está mal?'),
   PlaceField('closed', 'Cerró definitivamente', 'Cuéntanos qué sabes'),
   // Es el mismo que otros lugares del catálogo (extra.duplicateOf: lista de poi_id y nombre). Se
@@ -49,6 +52,20 @@ const List<PlaceField> kReportableFields = [
   PlaceField('duplicate', 'Está repetido', '¿Con qué otros lugares es el mismo?'),
   PlaceField('other', 'Algo más', 'Cuéntanos qué falta o qué está mal'),
 ];
+
+/// Lo que reportó la persona en «Solo para adultos (+18)»: "si" | "no", o null si no lo reportó. Al aprobar
+/// va como values.solo_adultos_nivel.
+String? adultReportedLevel(List<PlaceIssue> issues) => issues
+    .where((i) => i.field == 'solo_adultos' && (i.value == 'si' || i.value == 'no'))
+    .map((i) => i.value)
+    .firstOrNull;
+
+/// Lo que dijo la persona en «Solo para adultos (+18)»: value "si" | "no" (otro valor: sin dato).
+String adultReportText(String value) => switch (value) {
+      'si' => 'es solo para adultos',
+      'no' => 'no es solo para adultos',
+      _ => 'sin dato',
+    };
 
 PlaceField placeFieldOf(String id) =>
     kReportableFields.firstWhere((f) => f.id == id, orElse: () => PlaceField(id, id, ''));

@@ -534,7 +534,7 @@ class _CandidateCard extends StatelessWidget {
                         evidence(
                           kAgentNames[r.agent] ?? humanizeKey(r.agent),
                           [
-                            '${humanizeKey(r.reason)}: ${r.detail}',
+                            '${kCandidateReasons[r.reason] ?? humanizeKey(r.reason)}: ${r.detail}',
                             if (r.times > 1) '(${r.times} veces)',
                             if (r.suggestions.isNotEmpty)
                               'Sugiere cambiar ${r.suggestions.keys.map((k) => kFieldShortLabels[k] ?? k).join(', ')}.',
@@ -544,6 +544,32 @@ class _CandidateCard extends StatelessWidget {
                       evidence('DENUE', denueText(p.denue).isEmpty ? 'Sin datos' : denueText(p.denue)),
                       evidence('Google', googleText(p.google)),
                       evidence('Overture', overtureText(p.overture)),
+                      // Puede ser solo para adultos (contenido sexual): aviso para el administrador, no etiqueta pública
+                      if (adultHintText(p.adultHint).isNotEmpty)
+                        Padding(
+                          key: ValueKey('candidate_adult_${p.id}'),
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                width: 72,
+                                child: Icon(Icons.eighteen_up_rating_outlined, size: 16, color: OhtliColors.warningText),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  'Puede ser solo para adultos: ${adultHintText(p.adultHint)}.',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 12,
+                                    height: 1.35,
+                                    fontWeight: FontWeight.w600,
+                                    color: OhtliColors.warningText,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       if (p.similar != null)
                         evidence(
                           'Catálogo',

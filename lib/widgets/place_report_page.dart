@@ -54,6 +54,7 @@ const List<_Case> _cases = [
   _Case('photo', 'La foto', Icons.hide_image_outlined),
   _Case('category', 'El tipo de lugar', Icons.category_outlined),
   _Case('accessibility', 'La accesibilidad', Icons.accessible_rounded),
+  _Case('solo_adultos', 'Solo para adultos (+18)', Icons.eighteen_up_rating_outlined),
   _Case('description', 'La descripción', Icons.notes_rounded),
   _Case('duplicate', 'Está repetido', Icons.copy_all_rounded),
   _Case('other', 'Algo más…', Icons.edit_note_rounded),
@@ -64,6 +65,8 @@ _Case _caseOf(String id) => _cases.firstWhere((c) => c.id == id);
 const _priceLevels = [('0', 'Gratis'), ('85', 'Económico · ~\$85'), ('220', 'Moderado · ~\$220'), ('450', 'Costoso · ~\$450'), ('950', 'De lujo · ~\$950')];
 const _photoIssues = [('otro_lugar', 'No es de este lugar'), ('calidad', 'Está borrosa o de mala calidad'), ('vieja', 'Está desactualizada'), ('inapropiada', 'Tiene contenido inapropiado')];
 const _accessOptions = [('rampa', 'Tiene rampa'), ('elevador', 'Tiene elevador'), ('bano', 'Baño accesible'), ('sin_escalones', 'Entrada sin escalones'), ('no_accesible', 'No es accesible en silla de ruedas')];
+// Solo para adultos (+18): lo que se manda en value (el motor solo acepta "si" | "no")
+const _adultOptions = [('si', 'Es solo para adultos (+18)'), ('no', 'No es solo para adultos')];
 const _descIssues = [('falsa', 'Tiene información falsa'), ('vieja', 'Está desactualizada'), ('otro_lugar', 'Habla de otro lugar'), ('tono', 'El tono no es adecuado')];
 const _closedKinds = [('definitivo', 'Cerró definitivamente'), ('temporal', 'Cerró temporalmente'), ('mudanza', 'Se mudó a otro lugar')];
 // Si el lugar ya aparece como cerrado, lo que se reporta es que volvió a abrir (o que se mudó)
@@ -170,6 +173,8 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
           d.lat = poi.location.lat;
           d.lng = poi.location.lng;
         }
+        // Quien abre «Solo para adultos» casi siempre viene a decir que lo es
+        if (id == 'solo_adultos') d.options.add('si');
         return d;
       });
 
@@ -229,6 +234,8 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
         return d.options.isNotEmpty || text.isNotEmpty || d.donated;
       case 'duplicate':
         return d.same.isNotEmpty;
+      case 'solo_adultos':
+        return d.options.isNotEmpty;
       case 'other':
         return text.isNotEmpty;
     }
@@ -279,6 +286,8 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
         });
       case 'accessibility':
         return PlaceIssue(field: id, kind: d.kind, value: text, options: [for (final o in d.options) _label(_accessOptions, o)]);
+      case 'solo_adultos':
+        return PlaceIssue(field: id, kind: kIssueWrong, value: d.options.first, extra: {if (text.isNotEmpty) 'detail': text});
       case 'description':
         return PlaceIssue(field: id, kind: kIssueWrong, value: text, options: [for (final o in d.options) _label(_descIssues, o)]);
       case 'duplicate':
@@ -506,9 +515,18 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
         ],
         ..._body(id, d),
         const SizedBox(height: 18),
-        Text('ASÍ SE VERÍA', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
-        const SizedBox(height: 8),
-        _preview(id, d),
+        // «Solo para adultos» no cambia lo que se ve del lugar: no es una etiqueta pública
+        if (id == 'solo_adultos')
+          Text(
+            'Este dato no aparece en la ficha del lugar. Lo revisa el equipo de Ohtli.',
+            key: const ValueKey('report_adults_private'),
+            style: OhtliUi.body(size: 12.5),
+          )
+        else ...[
+          Text('ASÍ SE VERÍA', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
+          const SizedBox(height: 8),
+          _preview(id, d),
+        ],
         const SizedBox(height: 20),
         Row(
           children: [
@@ -729,6 +747,21 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
           _chips(_accessOptions, d.options, multi: true),
           const SizedBox(height: 12),
           _text(d.text, 'Detalle (opcional)'),
+        ];
+      case 'solo_adultos':
+        return [
+          _sub('¿Es un lugar solo para adultos?'),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              'Por contenido sexual: cine para adultos, table dance, sex shop… Los bares y antros no hace falta '
+              'reportarlos. Así no lo recomendamos a quien no lo pide ni a quien va con niños.',
+              style: OhtliUi.body(size: 13),
+            ),
+          ),
+          _chips(_adultOptions, d.options),
+          const SizedBox(height: 12),
+          _text(d.text, 'Detalle (opcional)', hint: 'p. ej. Es un cine para adultos'),
         ];
       case 'description':
         return [

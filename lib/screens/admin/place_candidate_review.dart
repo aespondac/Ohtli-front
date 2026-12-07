@@ -333,6 +333,10 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
       case 'revisar_tipo':
         return 'Google lo tiene como «${_human(cat['google'])}» y DENUE como «${(cat['denue'] ?? 'sin dato')}». '
             'Elige la categoría correcta, o recházalo si no es un lugar para el catálogo.';
+      case 'posible_solo_adultos':
+        final hint = adultHintText(c.adultHint);
+        return '${hint.isEmpty ? c.reasonText : '$hint.'} '
+            'Si es solo para adultos por contenido sexual, pon «Solo para adultos (+18)» en «Sí» en «Toda la ficha».';
     }
     return c.reasonText;
   }
@@ -700,6 +704,47 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
     );
   }
 
+  /// Aviso de que el alta puede ser solo para adultos (contenido sexual): lo que dice cada fuente. No es una
+  /// etiqueta pública; el administrador fija el dato en «Toda la ficha».
+  Widget _adultCard() {
+    final hint = adultHintText(c.adultHint);
+    if (hint.isEmpty) return const SizedBox.shrink();
+    return Container(
+      key: const ValueKey('candidate_adult_hint'),
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: OhtliColors.warning.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: OhtliColors.warning.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.eighteen_up_rating_outlined, size: 20, color: OhtliColors.warningText),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('PUEDE SER SOLO PARA ADULTOS', style: OhtliUi.eyebrow(OhtliColors.warningText)),
+                const SizedBox(height: 4),
+                Text('$hint.', style: GoogleFonts.inter(fontSize: 13, height: 1.45, color: OhtliColors.onyx)),
+                const SizedBox(height: 4),
+                Text(
+                  c.adultByName
+                      ? 'Por el nombre ya entra con «Solo para adultos (+18)» en «Sí». Si no lo es, cámbialo en «Toda la ficha».'
+                      : 'Overture tiene ruido: confírmalo. Si lo es, pon «Solo para adultos (+18)» en «Sí» en «Toda la ficha».',
+                  style: GoogleFonts.inter(fontSize: 12.5, height: 1.4, color: OhtliColors.subtleText),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Pastilla con el agente que mandó el lugar a revisión.
   static Widget agentChip(String agent) => Container(
     margin: const EdgeInsets.only(left: 6),
@@ -765,7 +810,7 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
             children: [
               Expanded(
                 child: Text(
-                  humanizeKey(r.reason),
+                  kCandidateReasons[r.reason] ?? humanizeKey(r.reason),
                   style: GoogleFonts.outfit(fontSize: 16, fontWeight: FontWeight.w800, color: OhtliColors.onyx),
                 ),
               ),
@@ -904,6 +949,7 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
     final checked = DateTime.tryParse(c.checkedAt ?? '');
     return [
       _reasonCard(),
+      _adultCard(),
       _previewState(),
       const SizedBox(height: 18),
       Text('LO QUE DICE CADA FUENTE', style: OhtliUi.eyebrow(OhtliColors.subtleText)),

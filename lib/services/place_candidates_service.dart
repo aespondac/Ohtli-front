@@ -27,6 +27,8 @@ const Map<String, String> kCandidateReasons = {
   'posible_duplicado': 'Posible duplicado',
   'cerrado_temporal': 'Cerrado temporalmente',
   'revisar_tipo': 'Otro tipo de lugar',
+  // Overture o las reseñas lo dan como solo para adultos; nunca se marca solo (agents/recolector/solo_adultos.py)
+  'posible_solo_adultos': 'Posible solo para adultos',
 };
 
 /// Alcaldías que acepta el motor al corregir (revision.py → ALCALDIAS).
@@ -97,10 +99,31 @@ const Map<String, String> kFieldShortLabels = {
   'musica_en_vivo_nivel': 'música en vivo',
   'musica_generos': 'géneros de música',
   'wheelchair_level': 'accesibilidad',
+  'solo_adultos_nivel': 'solo para adultos (+18)',
+  'resenas': 'reseñas',
   'editorial_summary': 'resumen',
   'semantic_description': 'receta OEP',
   'photo_url': 'foto',
 };
+
+/// Categorías de Overture que avisan que un lugar puede ser solo para adultos (solo_adultos.py →
+/// OVERTURE_CATEGORIES). Tienen ruido: solo piden revisión.
+const Map<String, String> kAdultOvertureCategories = {
+  'adult_entertainment_venue': 'entretenimiento para adultos',
+  'adult_store': 'tienda para adultos',
+  'strip_club': 'club de striptease',
+};
+
+/// Por qué un alta puede ser solo para adultos (verificar.solo_adultos: {nombre, overture}), o '' si
+/// ninguna fuente lo dice.
+String adultHintText(Map<String, dynamic> hint) {
+  final word = (hint['nombre'] ?? '').toString().trim();
+  final ov = (hint['overture'] ?? '').toString().trim();
+  return [
+    if (word.isNotEmpty) 'El nombre dice «$word»',
+    if (ov.isNotEmpty) 'Overture lo clasifica como ${kAdultOvertureCategories[ov] ?? ov}',
+  ].join('; ');
+}
 
 /// «horario_dudoso» → «Horario dudoso» (motivos libres de los agentes).
 String humanizeKey(String key) {
@@ -268,6 +291,12 @@ class PlaceCandidate {
 
   /// Lo que dice cada fuente de un dato (vacío si no hay).
   Map<String, dynamic> sources(String field) => _map(verify[field]) ?? const {};
+
+  /// Lo que dice cada fuente de si es solo para adultos (alta): nombre y Overture; vacío si nada.
+  Map<String, dynamic> get adultHint => sources('solo_adultos');
+
+  /// El nombre lo dice: el alta ya trae «Solo para adultos (+18)» en «Sí».
+  bool get adultByName => (adultHint['nombre'] ?? '').toString().trim().isNotEmpty;
 
   /// El dato que hizo caer el lugar a revisión: nombre, duplicado, estado o categoria.
   String get flagged => (verify['por_revisar'] ?? '').toString();
