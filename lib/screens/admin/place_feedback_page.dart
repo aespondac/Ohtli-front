@@ -122,6 +122,11 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
                         : 'Revisa los datos que se van a guardar en el lugar. Deja vacío lo que no quieras cambiar.',
                     style: GoogleFonts.inter(fontSize: 13),
                   ),
+                  if (f.issues.any((i) => i.field == 'duplicate')) ...[
+                    const SizedBox(height: 8),
+                    Text('Aprobarlo no fusiona los lugares: eso se decide en «Posibles duplicados».',
+                        style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600)),
+                  ],
                   const SizedBox(height: 12),
                   for (final i in applicable) ...[
                     TextField(
@@ -389,7 +394,9 @@ class _FeedbackCard extends StatelessWidget {
                     style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700, color: OhtliColors.onyx),
                   ),
                   TextSpan(
-                    text: i.field == 'closed' ? 'cerró definitivamente' : (i.kind == kIssueMissing ? 'falta' : 'está mal'),
+                    text: i.field == 'closed'
+                        ? 'cerró definitivamente'
+                        : (i.field == 'duplicate' ? 'es el mismo que' : (i.kind == kIssueMissing ? 'falta' : 'está mal')),
                     style: GoogleFonts.inter(fontSize: 13.5, color: OhtliColors.warningText, fontWeight: FontWeight.w600),
                   ),
                   if (i.options.isNotEmpty)
@@ -402,7 +409,11 @@ class _FeedbackCard extends StatelessWidget {
                     TextSpan(text: ' · no abre: ${(i.extra['closedDates'] as List).join(', ')}', style: GoogleFonts.inter(fontSize: 13.5, color: OhtliColors.onyx)),
                   if ((i.extra['detail'] ?? '').toString().isNotEmpty)
                     TextSpan(text: ' · «${i.extra['detail']}»', style: GoogleFonts.inter(fontSize: 13.5, fontStyle: FontStyle.italic, color: OhtliColors.subtleText)),
-                  if (i.value.isNotEmpty && !_isPhotoUrl(i))
+                  if (i.field == 'duplicate')
+                    TextSpan(
+                        text: ' ${duplicateOfText(i)}',
+                        style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w600, color: OhtliColors.onyx))
+                  else if (i.value.isNotEmpty && !_isPhotoUrl(i))
                     TextSpan(
                         text: ' → ${i.field == 'category' ? (kSuggestionCategories[i.value] ?? i.value) : i.value}',
                         style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w600, color: OhtliColors.onyx)),

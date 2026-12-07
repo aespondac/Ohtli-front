@@ -44,6 +44,9 @@ const List<PlaceField> kReportableFields = [
   PlaceField('accessibility', 'Accesibilidad', 'Rampas, elevador, baños…'),
   PlaceField('description', 'Descripción', '¿Qué le falta o qué está mal?'),
   PlaceField('closed', 'Cerró definitivamente', 'Cuéntanos qué sabes'),
+  // Es el mismo que otro lugar del catálogo (extra.duplicateOf: poi_id y nombre). Se fusiona en
+  // «Posibles duplicados», no al aprobar.
+  PlaceField('duplicate', 'Está repetido', '¿Con qué otro lugar es el mismo?'),
   PlaceField('other', 'Algo más', 'Cuéntanos qué falta o qué está mal'),
 ];
 
@@ -77,6 +80,16 @@ class PlaceIssue {
         options: [for (final o in (m['options'] as List?) ?? const []) o.toString()],
         extra: m['extra'] is Map ? Map<String, dynamic>.from(m['extra'] as Map) : const {},
       );
+}
+
+/// El otro lugar de un reporte de «Está repetido»: «Café Avellaneda» (Coyoacán). Si no trae el
+/// nombre en extra.duplicateOf, el que se guardó como valor.
+String duplicateOfText(PlaceIssue i) {
+  final o = i.extra['duplicateOf'];
+  final saved = o is Map ? (o['name'] ?? '').toString().trim() : '';
+  final name = saved.isEmpty ? i.value.trim() : saved;
+  final alcaldia = o is Map ? (o['alcaldia'] ?? '').toString().trim() : '';
+  return alcaldia.isEmpty ? '«$name»' : '«$name» ($alcaldia)';
 }
 
 class PlaceFeedback {

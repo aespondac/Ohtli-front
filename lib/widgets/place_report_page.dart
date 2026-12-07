@@ -6,10 +6,12 @@ import '../services/contribution_titles.dart';
 import '../services/feedback_service.dart';
 import '../services/place_feedback_service.dart';
 import '../services/poi_suggestion_service.dart';
+import '../services/trip_intent_service.dart' show PlaceHit;
 import '../theme/colors.dart';
 import '../utils/friendly_errors.dart';
 import '../utils/opening_hours.dart';
 import 'address_picker_widget.dart' deferred as address_picker;
+import 'catalog_place_search.dart';
 import 'ohtli_ui.dart';
 import 'place_feedback_sheets.dart';
 import 'place_search_field.dart';
@@ -19,8 +21,10 @@ import '../screens/trips/trip_traveler_tools.dart' deferred as tools;
 /// cada uno, con opciones cerradas, la corrección y cómo se vería. Cada «Siguiente» envía ese dato
 /// como un reporte aparte; se puede quitar un dato de la lista sin perder lo demás.
 class PlaceReportPage extends StatefulWidget {
-  const PlaceReportPage({super.key, required this.poi, this.startCase, this.startOption});
+  const PlaceReportPage({super.key, required this.poi, this.startCase, this.startOption, this.catalogSearch});
   final Poi poi;
+  /// Búsqueda en el catálogo para «Está repetido» (por defecto, el motor; las pruebas pasan otra).
+  final CatalogSearch? catalogSearch;
   /// Abrir directo en un dato con una opción ya marcada (p. ej. «Ya volvió a abrir»).
   final String? startCase;
   final String? startOption;
@@ -51,6 +55,7 @@ const List<_Case> _cases = [
   _Case('category', 'El tipo de lugar', Icons.category_outlined),
   _Case('accessibility', 'La accesibilidad', Icons.accessible_rounded),
   _Case('description', 'La descripción', Icons.notes_rounded),
+  _Case('duplicate', 'Está repetido', Icons.copy_all_rounded),
   _Case('other', 'Algo más…', Icons.edit_note_rounded),
 ];
 
@@ -118,6 +123,8 @@ class _Draft {
   DateTime? reopens;
   // Foto donada en este reporte
   bool donated = false;
+  // Está repetido: el otro lugar del catálogo que es el mismo
+  PlaceHit? same;
 
   void dispose() {
     text.dispose();
@@ -220,6 +227,8 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
       case 'accessibility':
       case 'description':
         return d.options.isNotEmpty || text.isNotEmpty || d.donated;
+      case 'duplicate':
+        return d.same != null;
       case 'other':
         return text.isNotEmpty;
     }
@@ -272,6 +281,17 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
         return PlaceIssue(field: id, kind: d.kind, value: text, options: [for (final o in d.options) _label(_accessOptions, o)]);
       case 'description':
         return PlaceIssue(field: id, kind: kIssueWrong, value: text, options: [for (final o in d.options) _label(_descIssues, o)]);
+      case 'duplicate':
+        final same = d.same!;
+        return PlaceIssue(field: id, kind: kIssueWrong, value: same.name, extra: {
+          'duplicateOf': {
+            'poi_id': same.poiId,
+            'name': same.name,
+            if ((same.category ?? '').isNotEmpty) 'category': same.category,
+            if ((same.alcaldia ?? '').trim().isNotEmpty) 'alcaldia': same.alcaldia!.trim(),
+          },
+          if (text.isNotEmpty) 'detail': text,
+        });
       default:
         return PlaceIssue(field: id, kind: d.kind, value: text);
     }
@@ -715,6 +735,34 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
           const SizedBox(height: 12),
           _text(d.text, '¿Cómo debería decir? (opcional)', lines: 3),
         ];
+      case 'duplicate':
+        return [
+          _sub('¿Con qué otro lugar del catálogo es el mismo?'),
+          CatalogPlaceSearch(
+            excludePoiId: poi.poiId,
+            near: {'lat': poi.location.lat, 'lng': poi.location.lng},
+            search: widget.catalogSearch,
+            onSelected: (p) => setState(() => d.same = p),
+          ),
+          if (d.same != null) ...[
+            const SizedBox(height: 10),
+            Row(children: [
+              const Icon(Icons.check_circle_rounded, size: 18, color: OhtliColors.stormyTeal),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text.rich(TextSpan(children: [
+                  TextSpan(
+                      text: d.same!.name,
+                      style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
+                  if (catalogPlaceDetail(d.same!).isNotEmpty)
+                    TextSpan(text: ' · ${catalogPlaceDetail(d.same!)}', style: OhtliUi.body(size: 13)),
+                ])),
+              ),
+            ]),
+          ],
+          const SizedBox(height: 14),
+          _text(d.text, 'Detalle (opcional)', hint: 'p. ej. Es la misma cafetería con otro nombre', lines: 2),
+        ];
       default:
         return [_text(d.text, 'Cuéntanos qué falta o qué está mal y cómo debería ser', lines: 4)];
     }
@@ -931,6 +979,8 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
       case 'description':
         current = poi.sourcedText;
         next = d.text.text.trim().isEmpty ? (d.options.isEmpty ? null : 'Descripción en revisión') : d.text.text.trim();
+      case 'duplicate':
+        next = d.same == null ? null : 'Es el mismo lugar que ${d.same!.name}';
       default:
         next = d.text.text.trim().isEmpty ? null : d.text.text.trim();
     }
