@@ -123,3 +123,58 @@ RouteEndpoints routeEndpointsOf({
   }
   return RouteEndpoints(start, end);
 }
+
+/// Formas de ruta cuyo final lo fija la persona (core/topology.py): «fin» (solo final) y «elipse»
+/// (inicio y final). En «radio» y «libre» no hay final dicho, y «anillo» vuelve al inicio. Desde el
+/// 8-nov el planificador manda el origen como `destination` cuando no hay final
+/// (itinerary_blackboard_service.dart), así que ese campo no basta para saber si hay llegada.
+const Set<String> kTopologiesWithOwnEnd = {'fin', 'elipse'};
+const Set<String> kTopologiesWithoutOwnEnd = {'radio', 'libre', 'anillo'};
+
+/// Inicio y fin de una alternativa del planificador, para su mapa y para guardarla como viaje.
+/// [request] es la solicitud del trabajo (`itinerary_jobs.request`); [route], las paradas de la
+/// alternativa, y [finalLeg], su traslado final (`final_leg`, con `to: 'origin'` si regresa).
+/// - Inicio: el punto de partida pedido; en «fin» y «libre», la primera parada (el origen de la
+///   solicitud solo centra la búsqueda).
+/// - Fin: el inicio si es ida y vuelta; el destino pedido si la forma tiene final propio y no es el
+///   mismo inicio; si no, la última parada. En formas desconocidas (trabajos viejos) se usa el
+///   destino si no coincide con el inicio, como antes.
+({Map<String, dynamic>? start, Map<String, dynamic>? end}) optionEndpointsOf({
+  required Map<String, dynamic> request,
+  required List<dynamic> route,
+  Object? finalLeg,
+  String fallbackOriginName = '',
+}) {
+  Map<String, dynamic>? point(Object? raw, String name) {
+    if (raw is! Map) return null;
+    final lat = raw['lat'] ?? raw['latitude'];
+    final lng = raw['lng'] ?? raw['longitude'];
+    if (lat is! num || lng is! num) return null;
+    return {'name': name, 'lat': lat.toDouble(), 'lng': lng.toDouble()};
+  }
+
+  bool same(Map<String, dynamic>? a, Map<String, dynamic>? b) =>
+      a != null && b != null && a['lat'] == b['lat'] && a['lng'] == b['lng'];
+
+  final originName = (request['origin_name'] ?? fallbackOriginName).toString();
+  final topology = (request['topology'] ?? '').toString();
+  // «fin» y «libre» empiezan en la primera parada: el origen de la solicitud no es un punto de paso
+  final openStart = topology == 'fin' || topology == 'libre';
+  Map<String, dynamic>? firstStop;
+  if (openStart && route.isNotEmpty && route.first is Map) {
+    final m = route.first as Map;
+    firstStop = point(m['location'] ?? m, (m['name'] ?? 'Primera parada').toString());
+  }
+  final start = openStart ? firstStop : point(request['origin'], originName.isEmpty ? 'Punto de partida' : originName);
+  Map<String, dynamic>? lastStop;
+  if (route.isNotEmpty && route.last is Map) {
+    final m = route.last as Map;
+    lastStop = point(m['location'] ?? m, 'Última parada · ${(m['name'] ?? '').toString()}');
+  }
+  final toOrigin = finalLeg is Map && finalLeg['to'] == 'origin';
+  if (toOrigin || topology == 'anillo') return (start: start, end: start);
+  final dest = kTopologiesWithoutOwnEnd.contains(topology)
+      ? null
+      : point(request['destination'], (request['destination_name'] ?? 'Punto final').toString());
+  return (start: start, end: (dest != null && !same(dest, start)) ? dest : lastStop);
+}

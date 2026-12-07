@@ -33,6 +33,7 @@ import '../../services/trip_service.dart';
 import '../../services/outing_prefs.dart';
 import '../../services/trip_transfers.dart';
 import '../../services/route_paths.dart' show LatLng, optionPieces;
+import '../../services/trip_endpoints.dart' show optionEndpointsOf;
 import '../../theme/cdmx_photos.dart';
 import '../../theme/colors.dart';
 import '../../widgets/ohtli_ui.dart';
@@ -759,46 +760,14 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     return lat is num && lng is num ? (lat: lat.toDouble(), lng: lng.toDouble()) : null;
   }
 
-  /// Inicio y fin de una opción para el mapa: el punto de partida pedido y, según la forma de la
-  /// ruta, el mismo punto (ida y vuelta), el destino fijado o, en una ruta abierta, la última parada.
-  ({Map<String, dynamic>? start, Map<String, dynamic>? end}) _optionEndpoints(Map<String, dynamic> option) {
-    final req = _routeRequest ?? const <String, dynamic>{};
-    Map<String, dynamic>? point(Object? raw, String name) {
-      if (raw is! Map) return null;
-      final lat = raw['lat'] ?? raw['latitude'];
-      final lng = raw['lng'] ?? raw['longitude'];
-      if (lat is! num || lng is! num) return null;
-      return {'name': name, 'lat': lat.toDouble(), 'lng': lng.toDouble()};
-    }
-
-    final originName = (req['origin_name'] ?? _selectedOriginName).toString();
-    final route = (option['route'] as List?) ?? const [];
-    final topology = (req['topology'] ?? '').toString();
-    // «fin» y «libre» empiezan en la primera parada: el origen de la solicitud no es un punto de paso
-    final openStart = topology == 'fin' || topology == 'libre';
-    Map<String, dynamic>? firstStop;
-    if (openStart && route.isNotEmpty && route.first is Map) {
-      final m = route.first as Map;
-      firstStop = point(m['location'] ?? m, (m['name'] ?? 'Primera parada').toString());
-    }
-    final start = openStart ? firstStop : point(req['origin'], originName.isEmpty ? 'Punto de partida' : originName);
-    Map<String, dynamic>? lastStop;
-    if (route.isNotEmpty && route.last is Map) {
-      final m = route.last as Map;
-      lastStop = point(m['location'] ?? m, 'Última parada · ${(m['name'] ?? '').toString()}');
-    }
-    final finalLeg = option['final_leg'];
-    final toOrigin = finalLeg is Map && finalLeg['to'] == 'origin';
-    Map<String, dynamic>? end;
-    if (toOrigin || topology == 'anillo') {
-      end = start;
-    } else {
-      final dest = point(req['destination'], (req['destination_name'] ?? 'Punto final').toString());
-      final sameAsStart = dest != null && start != null && dest['lat'] == start['lat'] && dest['lng'] == start['lng'];
-      end = (dest != null && !sameAsStart) ? dest : lastStop;
-    }
-    return (start: start, end: end);
-  }
+  /// Inicio y fin de una opción para el mapa y para guardarla (ver [optionEndpointsOf]).
+  ({Map<String, dynamic>? start, Map<String, dynamic>? end}) _optionEndpoints(Map<String, dynamic> option) =>
+      optionEndpointsOf(
+        request: _routeRequest ?? const <String, dynamic>{},
+        route: (option['route'] as List?) ?? const [],
+        finalLeg: option['final_leg'],
+        fallbackOriginName: _selectedOriginName,
+      );
 
   /// «Ninguna me convence»: pregunta el motivo (opcional), lo registra y lleva a ajustar preferencias.
   /// Si la persona omite la pregunta, el descarte se registra sin motivo (no se vuelve a preguntar

@@ -84,4 +84,77 @@ void main() {
   test('sin paradas con ubicación no hay inicio ni fin', () {
     expect(routeEndpointsOf(sections: [place('x', 'Sin lugar', null, null)]).isEmpty, isTrue);
   });
+
+  group('optionEndpointsOf (alternativas del planificador)', () {
+    // Plan real del 7-dic (job_a14e2990): «libre» en bici por Coyoacán. El planificador manda el
+    // centro de la zona como origin y también como destination de relleno.
+    const zona = {'lat': 19.35, 'lng': -99.1622};
+    final route = [
+      {'name': 'Museo "Frida Kahlo"', 'location': {'lat': 19.3551, 'lng': -99.1626}},
+      {'name': 'Bazar el Artesano Mexicano', 'lat': 19.3497, 'lng': -99.1617},
+      {'name': 'Mercado de Coyoacán', 'lat': 19.3519, 'lng': -99.1610},
+      {'name': 'Panaderia la Espiga Dorada', 'location': {'lat': 19.3601, 'lng': -99.1398}},
+    ];
+    Map<String, dynamic> req(String topology, {Object? origin = zona, Object? destination = zona}) => {
+          'topology': topology,
+          'origin': origin,
+          'origin_name': 'Coyoacán',
+          'destination': destination,
+        };
+
+    test('libre: empieza en la primera parada y termina en la última, no en el centro de la zona', () {
+      final e = optionEndpointsOf(request: req('libre'), route: route);
+      expect(e.start, {'name': 'Museo "Frida Kahlo"', 'lat': 19.3551, 'lng': -99.1626});
+      expect(e.end!['lat'], 19.3601);
+      expect(e.end!['lng'], -99.1398);
+      expect(e.end!['name'], 'Última parada · Panaderia la Espiga Dorada');
+    });
+
+    test('radio: sale del punto pedido y termina en la última parada', () {
+      final e = optionEndpointsOf(request: req('radio'), route: route);
+      expect(e.start, {'name': 'Coyoacán', 'lat': 19.35, 'lng': -99.1622});
+      expect(e.end!['lat'], 19.3601);
+    });
+
+    test('radio con un destino distinto de relleno tampoco lo toma como llegada', () {
+      final e = optionEndpointsOf(request: req('radio', destination: zocalo), route: route);
+      expect(e.end!['lat'], 19.3601);
+    });
+
+    test('ida y vuelta: anillo o traslado final al origen terminan en el inicio', () {
+      final anillo = optionEndpointsOf(request: req('anillo'), route: route);
+      expect(anillo.end, anillo.start);
+      final regreso = optionEndpointsOf(request: req('radio'), route: route, finalLeg: {'to': 'origin'});
+      expect(regreso.end, regreso.start);
+    });
+
+    test('fin: empieza en la primera parada y termina en el final pedido', () {
+      // Con «fin» el planificador manda el final como origin y como destination.
+      final e = optionEndpointsOf(
+        request: {...req('fin', origin: zocalo, destination: zocalo), 'destination_name': 'Zócalo'},
+        route: route,
+      );
+      expect(e.start!['name'], 'Museo "Frida Kahlo"');
+      expect(e.end, {'name': 'Zócalo', 'lat': 19.4326, 'lng': -99.1332});
+    });
+
+    test('elipse: de un punto a otro', () {
+      final e = optionEndpointsOf(request: req('elipse', origin: coyoacan, destination: zocalo), route: route);
+      expect(e.start!['lat'], 19.3497);
+      expect(e.end!['name'], 'Punto final');
+      expect(e.end!['lat'], 19.4326);
+    });
+
+    test('forma desconocida (trabajos viejos): el destino cuenta si no es el inicio', () {
+      expect(optionEndpointsOf(request: req('', destination: zocalo), route: route).end!['lat'], 19.4326);
+      expect(optionEndpointsOf(request: req(''), route: route).end!['lat'], 19.3601);
+    });
+
+    test('sin solicitud ni paradas no hay inicio ni fin', () {
+      final e = optionEndpointsOf(request: const {}, route: const []);
+      expect(e.start, isNull);
+      expect(e.end, isNull);
+    });
+  });
 }
+
