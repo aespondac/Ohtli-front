@@ -99,6 +99,9 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
     // «Ya volvió a abrir»: al aprobar, el lugar deja de estar cerrado
     final reopenReported = f.issues.any((i) => i.field == 'closed' && i.extra['status'] == 'reabrio');
     bool markReopened = reopenReported;
+    // «Solo para adultos (+18)»: lo que dijo la persona ("si" | "no"); al aprobar se aplica si queda marcado
+    final adultReported = adultReportedLevel(f.issues);
+    bool markAdult = adultReported != null;
     // Fechas en las que no abre (del horario reportado)
     final closedDates = [
       for (final i in f.issues)
@@ -117,7 +120,7 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    applicable.isEmpty && !closedReported
+                    applicable.isEmpty && !closedReported && adultReported == null
                         ? 'Nada de esto se aplica solo: corrígelo a mano si hace falta y apruébalo para avisarle a ${f.byName}.'
                         : 'Revisa los datos que se van a guardar en el lugar. Deja vacío lo que no quieras cambiar.',
                     style: GoogleFonts.inter(fontSize: 13),
@@ -137,6 +140,17 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
                       contentPadding: EdgeInsets.zero,
                       onChanged: (v) => setD(() => markReopened = v ?? false),
                       title: const Text('Marcar el lugar como abierto de nuevo'),
+                    ),
+                  if (adultReported != null)
+                    CheckboxListTile(
+                      key: const ValueKey('approve_solo_adultos'),
+                      value: markAdult,
+                      contentPadding: EdgeInsets.zero,
+                      onChanged: (v) => setD(() => markAdult = v ?? false),
+                      title: Text(adultReported == 'si'
+                          ? 'Marcar el lugar como solo para adultos (+18)'
+                          : 'Marcar que no es solo para adultos'),
+                      subtitle: const Text('Queda con fuente «comunidad».'),
                     ),
                   if (closedReported)
                     CheckboxListTile(
@@ -173,6 +187,7 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
       }
     }
     if (closedDates.isNotEmpty) values['closed_dates'] = closedDates;
+    if (markAdult && adultReported != null) values['solo_adultos_nivel'] = adultReported;
     for (final c in controllers.values) {
       c.dispose();
     }
@@ -307,6 +322,22 @@ class _FeedbackCard extends StatelessWidget {
 
   static bool _isPhotoUrl(PlaceIssue i) => i.field == 'photo' && i.value.startsWith('http');
 
+  // «Solo para adultos (+18): es solo para adultos · «detalle»» (value "si" | "no")
+  static Widget _adultIssue(PlaceIssue i) => Text.rich(TextSpan(children: [
+        TextSpan(
+          text: '${placeFieldOf(i.field).label}: ',
+          style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700, color: OhtliColors.onyx),
+        ),
+        TextSpan(
+          text: adultReportText(i.value),
+          style: GoogleFonts.inter(fontSize: 13.5, color: OhtliColors.warningText, fontWeight: FontWeight.w600),
+        ),
+        if ((i.extra['detail'] ?? '').toString().isNotEmpty)
+          TextSpan(
+              text: ' · «${i.extra['detail']}»',
+              style: GoogleFonts.inter(fontSize: 13.5, fontStyle: FontStyle.italic, color: OhtliColors.subtleText)),
+      ]));
+
   Widget _photo(String? url, String label) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -381,6 +412,9 @@ class _FeedbackCard extends StatelessWidget {
             )
           else ...[
             for (final i in f.issues)
+              if (i.field == 'solo_adultos')
+                Padding(padding: const EdgeInsets.only(bottom: 6), child: _adultIssue(i))
+              else
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Text.rich(TextSpan(children: [
