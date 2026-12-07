@@ -30,6 +30,7 @@ import 'labs/lab_eval_page.dart' deferred as lab_eval;
 import 'labs/labs_results_page.dart' deferred as labs_results;
 import 'screens/api/api_landing_page.dart' deferred as api_landing;
 import 'widgets/deferred_view.dart';
+import 'widgets/connection_banner.dart';
 import 'screens/legal/legal_center_page.dart';
 import 'screens/legal/legal_content.dart';
 import 'screens/onboarding/onboarding_wizard_page.dart';
@@ -217,7 +218,19 @@ class OhtliApp extends StatelessWidget {
               ),
               // Los avisos (showSnackBar) salen como toasts arriba; abajo solo la conexión
               // RepaintBoundary: la captura de pantalla que acompaña a "Enviar comentarios"
-              child: RepaintBoundary(key: AppDiagnostics.screenKey, child: OhtliToastMessenger(child: MaintenanceGate(child: child!))),
+              child: RepaintBoundary(
+                key: AppDiagnostics.screenKey,
+                child: OhtliToastMessenger(
+                  // La barra de conexión va fuera del Navigator: así se ve también sobre el
+                  // visor de un viaje y las demás pantallas que se abren encima
+                  child: Column(
+                    children: [
+                      Expanded(child: MaintenanceGate(child: child!)),
+                      const ConnectionBanner(),
+                    ],
+                  ),
+                ),
+              ),
             );
           },
         );
@@ -291,12 +304,6 @@ class _MainNavigationControllerState extends State<MainNavigationController> {
   String? _labSection; // sección inicial de Labs (p. ej. exp:osrm desde /labs/osrm)
   String? _newsSlug;
 
-  bool _isOnline = true;
-  bool _showBanner = false;
-  bool _bannerColorIsTeal = false;
-  String _bannerText = '';
-  StreamSubscription? _onlineSub;
-  StreamSubscription? _offlineSub;
 
   /// Aviso pasajero como toast (la barra de abajo es solo para la conexión).
   void _showTemporaryBanner(String text) {
@@ -305,28 +312,6 @@ class _MainNavigationControllerState extends State<MainNavigationController> {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text(text), duration: const Duration(seconds: 7)),
       );
-    });
-  }
-
-  void _onConnectionChanged(bool online) {
-    setState(() {
-      _isOnline = online;
-      if (!online) {
-        _showBanner = true;
-        _bannerColorIsTeal = false;
-        _bannerText =
-            "Sin conexión, algunos datos podrían no guardarse o estar desactualizados";
-      } else {
-        _bannerColorIsTeal = true;
-        _bannerText = "Recuperaste la conexión";
-        Future.delayed(const Duration(milliseconds: 2500), () {
-          if (mounted) {
-            setState(() {
-              _showBanner = false;
-            });
-          }
-        });
-      }
     });
   }
 
@@ -436,23 +421,6 @@ class _MainNavigationControllerState extends State<MainNavigationController> {
       }
     }
     AppUrl.instance.onExternal = _onExternalUrl;
-
-    // Initialize connection status
-    if (kIsWeb) {
-      _isOnline = web.window.navigator.onLine;
-      if (!_isOnline) {
-        _showBanner = true;
-        _bannerColorIsTeal = false;
-        _bannerText =
-            "Sin conexión, algunos datos podrían no guardarse o estar desactualizados";
-      }
-      _onlineSub = web.EventStreamProviders.onlineEvent.forTarget(web.window).listen(
-        (_) => _onConnectionChanged(true),
-      );
-      _offlineSub = web.EventStreamProviders.offlineEvent.forTarget(web.window).listen(
-        (_) => _onConnectionChanged(false),
-      );
-    }
 
     _authSubscription = FirebaseAuth.instance.authStateChanges().listen((
       User? user,
@@ -769,8 +737,6 @@ class _MainNavigationControllerState extends State<MainNavigationController> {
   void dispose() {
     if (AppUrl.instance.onExternal == _onExternalUrl) AppUrl.instance.onExternal = null;
     _authSubscription.cancel();
-    _onlineSub?.cancel();
-    _offlineSub?.cancel();
     super.dispose();
   }
 
@@ -1180,38 +1146,7 @@ class _MainNavigationControllerState extends State<MainNavigationController> {
     return Scaffold(
       backgroundColor: OhtliColors.cloudDancer,
       resizeToAvoidBottomInset: false,
-      body: Column(
-        children: [
-          Expanded(child: pageView),
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 400),
-            curve: Curves.easeInOut,
-            height: _showBanner ? 28 : 0,
-            width: double.infinity,
-            color: _bannerColorIsTeal
-                ? OhtliColors.stormyTeal
-                : OhtliColors.onyx,
-            child: _showBanner
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Text(
-                        _bannerText,
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.inter(
-                          color: _bannerColorIsTeal
-                              ? Colors.white
-                              : OhtliColors.cloudDancer,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  )
-                : const SizedBox.shrink(),
-          ),
-        ],
-      ),
+      body: pageView,
     );
   }
 }
