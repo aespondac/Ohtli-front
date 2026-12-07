@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:othli_front/services/feedback_service.dart';
+import 'package:othli_front/utils/itinerary_result.dart';
 import 'package:othli_front/widgets/discard_reason_sheet.dart';
 import 'package:othli_front/widgets/ohtli_ui.dart';
 
@@ -66,6 +67,23 @@ void main() {
     final chips = tester.widgetList<OhtliChoiceChip>(find.byType(OhtliChoiceChip)).toList();
     expect(chips.first.label, 'No es lo que pedí');
     expect(FeedbackService.discardReasons.keys.first, 'no_es_lo_que_pedi');
+  });
+
+  testWidgets('al salir sin elegir se ofrece «Volveré a decidir», que no es un motivo', (tester) async {
+    final answer = await openSheet(tester, moment: DiscardMoment.leaving);
+    await tester.tap(find.byKey(const ValueKey('discard_decide_later')));
+    await tester.pumpAndSettle();
+    expect(answer.value, discardDecideLater);
+    expect(FeedbackService.discardReasons.keys, isNot(contains(discardDecideLater)));
+    // Solo al salir: en los demás momentos no aparece.
+    await openSheet(tester, moment: DiscardMoment.noneConvinces);
+    expect(find.byKey(const ValueKey('discard_decide_later')), findsNothing);
+  });
+
+  test('el subtítulo del selector dice cuántas rutas hay de verdad', () {
+    expect(routesReadySubtitle(1), '1 ruta calculada por IA');
+    expect(routesReadySubtitle(2), '2 rutas calculadas por IA');
+    expect(routesReadySubtitle(3), '3 rutas calculadas por IA');
   });
 
   testWidgets('Omitir devuelve null (no se manda motivo)', (tester) async {

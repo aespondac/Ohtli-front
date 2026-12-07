@@ -15,6 +15,11 @@ String? optionsNoteOf(Object? result) {
 /// «1 alternativa», «2 alternativas».
 String optionsCountLabel(int n) => n == 1 ? '1 alternativa' : '$n alternativas';
 
+/// Subtítulo del selector de rutas con las que de verdad hay: «1 ruta calculada por IA»,
+/// «2 rutas calculadas por IA» (el motor puede entregar menos de tres).
+String routesReadySubtitle(int n) =>
+    n <= 0 ? 'Rutas calculadas por IA' : (n == 1 ? '1 ruta calculada por IA' : '$n rutas calculadas por IA');
+
 /// Precio de una parada solo si es dato (Google, Foursquare, OSM, comunidad): null si el motor lo
 /// estimó por categoría o con el LLM (price_is_estimate distinto de false) o si no viene.
 double? stopKnownPrice(Map stop) {

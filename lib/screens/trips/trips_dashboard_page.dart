@@ -889,7 +889,7 @@ class _TripsDashboardPageState extends State<TripsDashboardPage> {
         if (completedJobs.isNotEmpty) ...[
           _buildSectionHeader(
             'Listos para elegir',
-            subtitle: 'Compara las 3 rutas y quédate con tu favorita cuando quieras.',
+            subtitle: 'Compara las rutas y quédate con tu favorita cuando quieras.',
             leading: const Icon(Icons.auto_awesome_rounded, size: 18, color: OhtliColors.stormyTeal),
             trailing: _countBadge(completedJobs.length, OhtliColors.stormyTeal, filled: true),
           ),

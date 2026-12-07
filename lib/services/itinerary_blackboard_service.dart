@@ -341,8 +341,8 @@ class ItineraryBlackboardService {
       final notifRef = _firestore.collection('users').doc(userId).collection('notifications').doc();
       await notifRef.set({
         'type': 'itinerary_ready',
-        'title': '¡Tus 3 multirutas con IA están listas!',
-        'message': 'Ohtli diseñó 3 alternativas temáticas para "$tripTitle".',
+        'title': '¡Tus rutas con IA están listas!',
+        'message': 'Ohtli armó rutas para "$tripTitle": entra a compararlas.',
         'job_id': jobId,
         'status': 'unread',
         'read': false,

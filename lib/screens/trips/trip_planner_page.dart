@@ -825,6 +825,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       _askedOnLeave = true;
       final reason = await askDiscardReason(context, moment: DiscardMoment.leaving);
       if (!mounted) return;
+      if (reason == discardDecideLater) {
+        // No es un descarte: las rutas se quedan en Mis viajes > Planes para elegir después.
+        final messenger = ScaffoldMessenger.of(context);
+        Navigator.of(context).pop();
+        messenger.showSnackBar(SnackBar(
+          content: Text('Tus rutas te esperan en Mis viajes > Planes.', style: GoogleFonts.inter()),
+          backgroundColor: OhtliColors.stormyTeal,
+        ));
+        return;
+      }
       if (reason != null) FeedbackService.itineraryDiscarded(_activeJobId, reason: reason);
     }
     if (mounted) Navigator.of(context).pop();
@@ -1901,7 +1911,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                           ? 'Votación del grupo'
                           : 'Votación del grupo · votaron ${_group!.voters.where(_group!.votes.containsKey).length} de ${_group!.voters.length}')
                       : _currentStep == PlannerStep.routeTriadCarousel
-                      ? '3 multirutas temáticas calculadas por IA'
+                      ? routesReadySubtitle(_generatedOptions.length)
                       : (_currentStep == PlannerStep.bifurcation
                           ? 'Diseño inteligente de experiencias en CDMX'
                           : (_manualMode ? 'Plan por tu cuenta' : 'Plan con IA')),
@@ -6664,7 +6674,33 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // - Al abrirla, la misma tarjeta se transforma hasta ocupar toda la pantalla
   //   mientras el carrusel retrocede al fondo
   // ==========================================
-  static const double _carouselHeaderHeight = 60.0;
+  // Alto del encabezado: crece cuando el motor explica por qué hay menos de tres rutas (antes la
+  // nota y el botón se salían de los 60 px y quedaban debajo de las tarjetas).
+  double get _carouselHeaderHeight => _optionsNote != null ? 104.0 : 60.0;
+  static const double _carouselFooterHeight = 52.0;
+
+  /// «Ninguna me convence» va al pie del carrusel, centrado y siempre a la vista.
+  bool get _showNoneConvinces => _activeJobId != null && !_isAiGroup;
+
+  Widget _buildNoneConvincesButton() {
+    return Center(
+      child: OutlinedButton.icon(
+        key: const ValueKey('none_convinces'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: OhtliColors.onyx.withValues(alpha: 0.82),
+          side: BorderSide(color: OhtliColors.onyx.withValues(alpha: 0.2)),
+          backgroundColor: OhtliColors.cardBg,
+          shape: const StadiumBorder(),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          minimumSize: const Size(0, 44),
+          textStyle: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+        onPressed: _noneConvinces,
+        icon: const Icon(Icons.tune_rounded, size: 18),
+        label: const Text('Ninguna me convence'),
+      ),
+    );
+  }
 
   double _carouselFractionFor(double width, bool isMobile) {
     if (isMobile) return 0.90;
@@ -6689,7 +6725,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         final fraction = _carouselFractionFor(w, isMobile);
         final controller = _getTriadPageController(fraction);
         final double bottomGap = isMobile ? 8 : 20;
-        final double pageH = (h - _carouselHeaderHeight - bottomGap).clamp(240.0, double.infinity);
+        final double footerH = _showNoneConvinces ? _carouselFooterHeight : 0;
+        final double pageH = (h - _carouselHeaderHeight - footerH - bottomGap).clamp(240.0, double.infinity);
         final double pageW = w * fraction;
         const double cardMarginH = 10;
         const double cardMarginV = 8;
@@ -6708,6 +6745,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           children: [
             SizedBox(height: _carouselHeaderHeight, child: _buildCarouselHeader(controller, headerMaxWidth)),
             SizedBox(height: pageH, child: _buildCarouselPager(controller, isMobile)),
+            if (_showNoneConvinces) SizedBox(height: _carouselFooterHeight, child: _buildNoneConvincesButton()),
           ],
         );
 
@@ -6800,29 +6838,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                       Text(
                         _optionsNote!,
                         key: const ValueKey('options_note'),
-                        maxLines: 3,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.inter(fontSize: 12.5, height: 1.4, color: OhtliColors.subtleText),
-                      ),
-                    ],
-                    if (_activeJobId != null && !_isAiGroup) ...[
-                      const SizedBox(height: 10),
-                      // Una salida clara pero secundaria: píldora con borde, no un enlace subrayado.
-                      OutlinedButton.icon(
-                        key: const ValueKey('none_convinces'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: OhtliColors.onyx.withValues(alpha: 0.78),
-                          side: BorderSide(color: OhtliColors.onyx.withValues(alpha: 0.16)),
-                          backgroundColor: OhtliColors.onyx.withValues(alpha: 0.03),
-                          shape: const StadiumBorder(),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          minimumSize: const Size(0, 34),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          textStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600),
-                        ),
-                        onPressed: _noneConvinces,
-                        icon: const Icon(Icons.tune_rounded, size: 16),
-                        label: const Text('Ninguna me convence'),
                       ),
                     ],
                   ],

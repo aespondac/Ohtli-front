@@ -26,6 +26,10 @@ const Map<DiscardMoment, String> discardTitles = {
   DiscardMoment.dashboard: '¿Por qué descartas estas rutas?',
 };
 
+/// «Volveré a decidir» al salir sin elegir: no es un motivo ni un descarte (no se manda al motor);
+/// quien llama deja las rutas en Mis viajes > Planes.
+const String discardDecideLater = 'volvere_a_decidir';
+
 /// Ícono de cada motivo (FeedbackService.discardReasons).
 const Map<String, IconData> _icons = {
   'no_es_lo_que_pedi': Icons.rate_review_outlined,
@@ -41,6 +45,7 @@ const Map<String, IconData> _icons = {
 
 /// Pregunta de un toque al descartar las opciones: por qué no convenció ninguna. Devuelve el
 /// código del motivo (FeedbackService.discardReasons) o null si la persona la omitió o la cerró.
+/// Al salir ([DiscardMoment.leaving]) también puede devolver [discardDecideLater].
 /// Sin respuesta no se manda motivo: «sin dato» no es «no».
 ///
 /// Es la señal que los agentes no pueden inferir de los demás eventos. «No es lo que pedí» es la que
@@ -67,6 +72,20 @@ Future<String?> askDiscardReason(BuildContext context, {DiscardMoment moment = D
               const SizedBox(height: 4),
               Text('Nos ayuda a proponerte mejores rutas.', style: OhtliUi.body(size: 13.5)),
               const SizedBox(height: 16),
+              if (moment == DiscardMoment.leaving) ...[
+                OhtliPrimaryButton(
+                  key: const ValueKey('discard_decide_later'),
+                  expand: true,
+                  icon: Icons.bookmark_added_outlined,
+                  label: 'Volveré a decidir',
+                  onPressed: () => Navigator.pop(ctx, discardDecideLater),
+                ),
+                const SizedBox(height: 6),
+                Text('Tus rutas se quedan guardadas en Mis viajes > Planes.', style: OhtliUi.body(size: 12.5)),
+                const SizedBox(height: 16),
+                Text('O CUÉNTANOS QUÉ FALTÓ', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
+                const SizedBox(height: 10),
+              ],
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
