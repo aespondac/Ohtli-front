@@ -164,6 +164,9 @@ String _sameKey(String field, Object? v) {
   return mergeValueText(field, v).toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
 }
 
+/// Si [a] y [b] dicen lo mismo (sin mayúsculas ni espacios de más; el pin, a ~1 m).
+bool mergeSameValue(String field, Object? a, Object? b) => a != null && b != null && _sameKey(field, a) == _sameKey(field, b);
+
 String _s(Object? v) => (v ?? '').toString().trim();
 double? _d(Object? v) => v is num ? v.toDouble() : double.tryParse(_s(v));
 int? _i(Object? v) => v is num ? v.toInt() : int.tryParse(_s(v));
@@ -496,9 +499,7 @@ List<String> mergeChoiceFields(MergeGroup g, String keep, List<String> merge) {
   final ordered = [...seen]..sort((a, b) => rank(a).compareTo(rank(b)));
   return [
     for (final f in ordered)
-      if (others.any((p) => p.valueOf(f) != null &&
-          (k.valueOf(f) == null || _sameKey(f, p.valueOf(f)) != _sameKey(f, k.valueOf(f)))))
-        f,
+      if (others.any((p) => p.valueOf(f) != null && !mergeSameValue(f, p.valueOf(f), k.valueOf(f)))) f,
   ];
 }
 

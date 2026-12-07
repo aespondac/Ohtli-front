@@ -31,8 +31,9 @@ class PlaceMergesPage extends StatefulWidget {
 class _PlaceMergesPageState extends State<PlaceMergesPage> {
   String _status = kMergePending;
 
-  /// Descartados que se devolvieron al catálogo en esta sesión («grupo/poi_id»).
-  final Set<String> _restored = {};
+  /// Descartados que se devolvieron al catálogo en esta sesión («grupo/poi_id» → sigue fuera del
+  /// catálogo por otra razón, según el motor).
+  final Map<String, bool> _restored = {};
   String? _confidence; // null = todos
   List<MergeGroup>? _groups;
   int _closedOnList = 0;
@@ -186,7 +187,7 @@ class _PlaceMergesPageState extends State<PlaceMergesPage> {
       if (!mounted) return;
       setState(() {
         _busy.remove(g.id);
-        _restored.add('${g.id}/$poiId');
+        _restored['${g.id}/$poiId'] = res['excluido'] == true;
       });
       _toast(res['excluido'] == true
           ? 'Se deshizo el descarte de «${_nameIn(g, poiId)}», pero ya estaba fuera del catálogo por otra razón.'
@@ -311,8 +312,8 @@ class _PlaceMergesPageState extends State<PlaceMergesPage> {
                   onDecide: g.status == kMergePending ? (d) => _decide(g, d) : null,
                   onRestore: g.status == kMergePending ? null : (poiId) => _restore(g, poiId),
                   restoredHere: {
-                    for (final r in _restored)
-                      if (r.startsWith('${g.id}/')) r.substring(g.id.length + 1),
+                    for (final r in _restored.entries)
+                      if (r.key.startsWith('${g.id}/')) r.key.substring(g.id.length + 1): r.value,
                   },
                   openUrl: _open,
                 );
@@ -381,8 +382,8 @@ class MergeGroupCard extends StatefulWidget {
   /// Devuelve al catálogo un lugar descartado (solo en grupos ya decididos).
   final void Function(String poiId)? onRestore;
 
-  /// Los que se restauraron desde que se cargó la lista.
-  final Set<String> restoredHere;
+  /// Los que se restauraron desde que se cargó la lista (→ si siguen fuera por otra razón).
+  final Map<String, bool> restoredHere;
 
   const MergeGroupCard(
       {super.key,
@@ -532,7 +533,8 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
   Widget _placeTile(MergePlace p) {
     if (p.missing) return _missingTile(p);
     final isKeep = _keep == p.poiId;
-    final out = p.isOut;
+    // Lo que se acaba de restaurar ya volvió, salvo que el motor diga que sigue fuera por otra razón
+    final out = p.isOut && widget.restoredHere[p.poiId] != false;
     final role = isKeep || out ? null : _roleOf(p);
     final excluded = out || (_keep != null && role != null && role != _kRoleSame);
     final canPick = !_decided && !widget.busy && !out;
@@ -546,118 +548,121 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
     // Recinto y lo de adentro (el restaurante del MUAC): no se fusiona con el que se queda
     final nestedWithKeep = !isKeep && _keep != null && g.nested(p.poiId, _keep!);
     final source = mergeSourceLabel(p.sourceKey);
-    return Opacity(
-      opacity: excluded ? 0.55 : 1,
-      child: OhtliSurface(
-        key: ValueKey('merge_place_${p.poiId}'),
-        padding: const EdgeInsets.all(16),
-        radius: 20,
-        selected: isKeep,
-        onTap: canPick ? () => setState(() {
-              _keep = p.poiId;
-              _role.remove(p.poiId);
-            }) : null,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Icon(isKeep ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
-                size: 20, color: isKeep ? OhtliColors.stormyTeal : OhtliColors.subtleText),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(p.name.isEmpty ? p.poiId : p.name,
-                    style: GoogleFonts.outfit(fontSize: 16.5, fontWeight: FontWeight.w800, color: OhtliColors.onyx, height: 1.2)),
-                if (meta.isNotEmpty)
-                  Text(meta, style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText, height: 1.4)),
-              ]),
-            ),
-            if (isKeep)
-              Text('Se queda', style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w800, color: OhtliColors.stormyTeal)),
-          ]),
-          const SizedBox(height: 10),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            if (source.isNotEmpty) EvidencePill(icon: Icons.source_outlined, label: source),
-            if (out) EvidencePill(icon: Icons.block_rounded, label: 'Ya salió del catálogo'),
-            if (_decided && g.discarded.contains(p.poiId))
-              _isRestored(p.poiId)
-                  ? EvidencePill(icon: Icons.restore_rounded, label: 'Restaurado')
-                  : EvidencePill(icon: Icons.delete_outline_rounded, label: 'Descartado'),
-            if (p.verified == true) EvidencePill(icon: Icons.how_to_reg_outlined, label: 'Verificado por una persona'),
-            if (p.feedback != null) EvidencePill(icon: Icons.touch_app_outlined, label: '${p.feedback} señales de uso'),
-          ]),
-          if (p.dentroDe.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text('Está dentro de «${_nameOf(p.dentroDe)}»',
-                key: ValueKey('merge_inside_${p.poiId}'),
-                style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.onyx, fontWeight: FontWeight.w600, height: 1.4)),
-          ],
-          if (nestedWithKeep) ...[
-            const SizedBox(height: 4),
-            Text('Uno está dentro del otro: no se fusiona',
-                key: ValueKey('merge_nested_${p.poiId}'),
-                style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.accentText, fontWeight: FontWeight.w600, height: 1.4)),
-          ],
-          if (dist.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(dist, style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.subtleText, height: 1.4)),
-          ],
-          if (p.address.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(p.address, style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.onyx.withValues(alpha: 0.8), height: 1.4)),
-          ],
-          if (p.fields.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text.rich(
-              TextSpan(children: [
-                TextSpan(text: 'Tiene: ', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-                TextSpan(text: p.fields.map(mergeFieldLabel).join(', ')),
-              ]),
-              style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.onyx.withValues(alpha: 0.85), height: 1.4),
-            ),
-          ],
-          if (gain.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text('Los otros tienen y este no: ${gain.map(mergeFieldLabel).join(', ')}',
-                key: const ValueKey('merge_gain'),
-                style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.accentText, height: 1.4, fontWeight: FontWeight.w600)),
-          ],
-          const SizedBox(height: 8),
-          Wrap(spacing: 12, runSpacing: 2, children: [
-            if (p.hasLocation)
-              _link('Ver en el mapa', Icons.map_outlined,
-                  'https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lng}#map=19/${p.lat}/${p.lng}'),
-            if (Uri.tryParse(p.sourceUrl)?.scheme.startsWith('http') ?? false) _link('Ver la fuente', Icons.open_in_new_rounded, p.sourceUrl),
-            if (RegExp(r'^Q\d+$').hasMatch(p.wikidata))
-              _link('Wikidata ${p.wikidata}', Icons.link_rounded, 'https://www.wikidata.org/wiki/${p.wikidata}'),
-          ]),
-          const SizedBox(height: 4),
-          SelectableText(p.poiId, style: GoogleFonts.robotoMono(fontSize: 11, color: OhtliColors.subtleText)),
-          if (_decided && widget.onRestore != null && g.discarded.contains(p.poiId) && !_isRestored(p.poiId)) ...[
-            const SizedBox(height: 8),
-            OhtliSecondaryButton(
-              key: ValueKey('merge_restore_${p.poiId}'),
-              compact: true,
-              icon: Icons.restore_rounded,
-              label: 'Restaurar',
-              onPressed: widget.busy ? null : () => widget.onRestore!(p.poiId),
-            ),
-          ],
-          if (role != null && _keep != null && !_decided) ...[
+    return OhtliSurface(
+      key: ValueKey('merge_place_${p.poiId}'),
+      padding: const EdgeInsets.all(16),
+      radius: 20,
+      selected: isKeep,
+      onTap: canPick ? () => setState(() {
+            _keep = p.poiId;
+            _role.remove(p.poiId);
+          }) : null,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // Lo que no se fusiona se ve atenuado; sus opciones no, para que se lea cuál está elegida
+        Opacity(
+          opacity: excluded ? 0.55 : 1,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(isKeep ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
+                  size: 20, color: isKeep ? OhtliColors.stormyTeal : OhtliColors.subtleText),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(p.name.isEmpty ? p.poiId : p.name,
+                      style: GoogleFonts.outfit(fontSize: 16.5, fontWeight: FontWeight.w800, color: OhtliColors.onyx, height: 1.2)),
+                  if (meta.isNotEmpty)
+                    Text(meta, style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText, height: 1.4)),
+                ]),
+              ),
+              if (isKeep)
+                Text('Se queda', style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w800, color: OhtliColors.stormyTeal)),
+            ]),
             const SizedBox(height: 10),
             Wrap(spacing: 6, runSpacing: 6, children: [
-              if (!nestedWithKeep)
-                _roleChip(p, _kRoleSame, 'Es el mismo', Icons.merge_type_rounded, role),
-              _roleChip(p, _kRoleOther, 'Es otro lugar', Icons.call_split_rounded, role),
-              _roleChip(p, _kRoleDiscard, 'Descartar', Icons.delete_outline_rounded, role),
+              if (source.isNotEmpty) EvidencePill(icon: Icons.source_outlined, label: source),
+              if (out) EvidencePill(icon: Icons.block_rounded, label: 'Ya salió del catálogo'),
+              if (_decided && g.discarded.contains(p.poiId))
+                _isRestored(p.poiId)
+                    ? EvidencePill(icon: Icons.restore_rounded, label: 'Restaurado')
+                    : EvidencePill(icon: Icons.delete_outline_rounded, label: 'Descartado'),
+              if (p.verified == true) EvidencePill(icon: Icons.how_to_reg_outlined, label: 'Verificado por una persona'),
+              if (p.feedback != null) EvidencePill(icon: Icons.touch_app_outlined, label: '${p.feedback} señales de uso'),
             ]),
-            if (role == _kRoleDiscard) ...[
+            if (p.dentroDe.isNotEmpty) ...[
               const SizedBox(height: 6),
-              Text('Sale del catálogo completo: no es un lugar o ya no existe.',
-                  key: ValueKey('merge_discard_note_${p.poiId}'),
-                  style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.warning, fontWeight: FontWeight.w600, height: 1.4)),
+              Text('Está dentro de «${_nameOf(p.dentroDe)}»',
+                  key: ValueKey('merge_inside_${p.poiId}'),
+                  style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.onyx, fontWeight: FontWeight.w600, height: 1.4)),
             ],
+            if (nestedWithKeep) ...[
+              const SizedBox(height: 4),
+              Text('Uno está dentro del otro: no se fusiona',
+                  key: ValueKey('merge_nested_${p.poiId}'),
+                  style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.accentText, fontWeight: FontWeight.w600, height: 1.4)),
+            ],
+            if (dist.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(dist, style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.subtleText, height: 1.4)),
+            ],
+            if (p.address.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(p.address, style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.onyx.withValues(alpha: 0.8), height: 1.4)),
+            ],
+            if (p.fields.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text.rich(
+                TextSpan(children: [
+                  TextSpan(text: 'Tiene: ', style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
+                  TextSpan(text: p.fields.map(mergeFieldLabel).join(', ')),
+                ]),
+                style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.onyx.withValues(alpha: 0.85), height: 1.4),
+              ),
+            ],
+            if (gain.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text('Los otros tienen y este no: ${gain.map(mergeFieldLabel).join(', ')}',
+                  key: const ValueKey('merge_gain'),
+                  style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.accentText, height: 1.4, fontWeight: FontWeight.w600)),
+            ],
+            const SizedBox(height: 8),
+            Wrap(spacing: 12, runSpacing: 2, children: [
+              if (p.hasLocation)
+                _link('Ver en el mapa', Icons.map_outlined,
+                    'https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lng}#map=19/${p.lat}/${p.lng}'),
+              if (Uri.tryParse(p.sourceUrl)?.scheme.startsWith('http') ?? false) _link('Ver la fuente', Icons.open_in_new_rounded, p.sourceUrl),
+              if (RegExp(r'^Q\d+$').hasMatch(p.wikidata))
+                _link('Wikidata ${p.wikidata}', Icons.link_rounded, 'https://www.wikidata.org/wiki/${p.wikidata}'),
+            ]),
+            const SizedBox(height: 4),
+            SelectableText(p.poiId, style: GoogleFonts.robotoMono(fontSize: 11, color: OhtliColors.subtleText)),
+          ]),
+        ),
+        if (_decided && widget.onRestore != null && g.discarded.contains(p.poiId) && !_isRestored(p.poiId)) ...[
+          const SizedBox(height: 8),
+          OhtliSecondaryButton(
+            key: ValueKey('merge_restore_${p.poiId}'),
+            compact: true,
+            icon: Icons.restore_rounded,
+            label: 'Restaurar',
+            onPressed: widget.busy ? null : () => widget.onRestore!(p.poiId),
+          ),
+        ],
+        if (role != null && _keep != null && !_decided) ...[
+          const SizedBox(height: 10),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            if (!nestedWithKeep)
+              _roleChip(p, _kRoleSame, 'Es el mismo', Icons.merge_type_rounded, role),
+            _roleChip(p, _kRoleOther, 'Es otro lugar', Icons.call_split_rounded, role),
+            _roleChip(p, _kRoleDiscard, 'Descartar', Icons.delete_outline_rounded, role),
+          ]),
+          if (role == _kRoleDiscard) ...[
+            const SizedBox(height: 6),
+            Text('Sale del catálogo completo: no es un lugar o ya no existe.',
+                key: ValueKey('merge_discard_note_${p.poiId}'),
+                style: GoogleFonts.inter(fontSize: 12, color: OhtliColors.warning, fontWeight: FontWeight.w600, height: 1.4)),
           ],
-        ]),
-      ),
+        ],
+      ]),
     );
   }
 
@@ -771,9 +776,13 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
         const SizedBox(height: 6),
         LayoutBuilder(builder: (context, c) {
           final current = mergeFieldSource(g, f, keep, merge, _chosen);
+          final own = g.place(keep)?.valueOf(f);
+          // Un valor igual al del que se queda no es otra opción
           final options = [
             for (final src in sources)
-              if (src == keep || g.place(src)?.valueOf(f) != null) _fieldOption(f, src, current == src),
+              if (src == keep ||
+                  (g.place(src)?.valueOf(f) != null && !mergeSameValue(f, g.place(src)!.valueOf(f), own)))
+                _fieldOption(f, src, current == src),
           ];
           if (c.maxWidth < 620) {
             return Column(children: [
@@ -793,7 +802,7 @@ class _MergeGroupCardState extends State<MergeGroupCard> {
     ]);
   }
 
-  bool _isRestored(String poiId) => g.restored.contains(poiId) || widget.restoredHere.contains(poiId);
+  bool _isRestored(String poiId) => g.restored.contains(poiId) || widget.restoredHere.containsKey(poiId);
 
   static String _capitalize(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 

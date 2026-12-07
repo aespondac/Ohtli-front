@@ -303,6 +303,11 @@ void main() {
         findsOneWidget,
       );
       expect(find.descendant(of: card, matching: find.text('El que se queda')), findsWidgets);
+      // «Mercado  hidalgo » dice lo mismo que el que se queda: no es otra opción del nombre
+      expect(find.byKey(const ValueKey('merge_field_name_osm_mercado_b')), findsNothing);
+      expect(find.byKey(const ValueKey('merge_field_name_denue_mercado_c')), findsOneWidget);
+      expect(mergeSameValue('name', 'Mercado  hidalgo ', 'Mercado Hidalgo'), isTrue);
+      expect(mergeSameValue('name', 'MODO', null), isFalse);
     });
 
     testWidgets('un descartado se puede devolver al catálogo', (tester) async {
@@ -344,6 +349,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.restored, [('g_fus', 'c')]);
       expect(find.byKey(const ValueKey('merge_restore_c')), findsNothing);
+      // Ya volvió: no se ve como fuera del catálogo
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('merge_place_c')), matching: find.text('Ya salió del catálogo')),
+        findsNothing,
+      );
       expect(find.textContaining('Listo: «Tres» volvió al catálogo.'), findsOneWidget);
       expect(find.textContaining('Volvió al catálogo: «Tres», «Cuatro»'), findsOneWidget);
     });
