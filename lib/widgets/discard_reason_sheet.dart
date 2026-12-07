@@ -26,7 +26,7 @@ const Map<DiscardMoment, String> discardTitles = {
   DiscardMoment.dashboard: '¿Por qué descartas estas rutas?',
 };
 
-/// «Volveré a decidir» al salir sin elegir: no es un motivo ni un descarte (no se manda al motor);
+/// «Volveré más tarde» al salir sin elegir: no es un motivo ni un descarte (no se manda al motor);
 /// quien llama deja las rutas en Mis viajes > Planes.
 const String discardDecideLater = 'volvere_a_decidir';
 
@@ -76,8 +76,8 @@ Future<String?> askDiscardReason(BuildContext context, {DiscardMoment moment = D
                 OhtliPrimaryButton(
                   key: const ValueKey('discard_decide_later'),
                   expand: true,
-                  icon: Icons.bookmark_added_outlined,
-                  label: 'Volveré a decidir',
+                  icon: Icons.arrow_back_rounded,
+                  label: 'Volveré más tarde',
                   onPressed: () => Navigator.pop(ctx, discardDecideLater),
                 ),
                 const SizedBox(height: 6),

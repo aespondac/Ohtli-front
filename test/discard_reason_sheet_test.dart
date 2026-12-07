@@ -69,7 +69,7 @@ void main() {
     expect(FeedbackService.discardReasons.keys.first, 'no_es_lo_que_pedi');
   });
 
-  testWidgets('al salir sin elegir se ofrece «Volveré a decidir», que no es un motivo', (tester) async {
+  testWidgets('al salir sin elegir se ofrece «Volveré más tarde», que no es un motivo', (tester) async {
     final answer = await openSheet(tester, moment: DiscardMoment.leaving);
     await tester.tap(find.byKey(const ValueKey('discard_decide_later')));
     await tester.pumpAndSettle();
