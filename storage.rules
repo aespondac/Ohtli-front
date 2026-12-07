@@ -99,6 +99,15 @@ service firebase.storage {
         ) && !inMaintenance();
     }
 
+    // Fotos del catálogo que aloja Ohtli (p. ej. un cuadro fijo de un GIF de Commons demasiado pesado):
+    // lectura pública porque son la foto del lugar. Las escribe el Recolector con credenciales de
+    // servidor, que no pasan por estas reglas; desde la app nadie escribe aquí.
+    match /catalogo/fotos/{fileName} {
+      allow read: if (true
+        ) && !inMaintenance();
+      allow write: if false;
+    }
+
     // Capturas y fotos de "Enviar comentarios": las sube quien comenta (hasta 5 MB) y solo las
     // ve el superusuario en "Comentarios de la app". Nadie las cambia después.
     match /app_feedback/{userId}/{feedbackId}/{fileName} {
