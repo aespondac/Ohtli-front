@@ -1,7 +1,8 @@
 // Respuesta de ejemplo de GET /v1/admin/place-merges con la forma que arma el motor
 // (recolector/agente-pleno d8917b7, fusiones.public_group y lugar; nota compartida §B). Es para pruebas y la vista previa: los pares salen del plan del
 // Recolector (6-dic: MODO a 14 m; Galería de Historia y Museo del Caracol a 2 m), pero los demás
-// datos (direcciones, campos, señales) son de ejemplo, no del catálogo.
+// datos (direcciones, campos, señales, `valores`) son de ejemplo, no del catálogo. `valores` es el
+// contrato propuesto en §G; el grupo del Caracol no los trae, como el motor de hoy.
 import 'package:othli_front/services/place_merges_service.dart';
 
 const Map<String, dynamic> kMergesExample = {
@@ -39,6 +40,15 @@ const Map<String, dynamic> kMergesExample = {
           'retro': 6,
           'excluido': false,
           'datos': ['opening_hours', 'cultural_description', 'photo_url'],
+          'valores': {
+            'name': 'Museo del Objeto del Objeto (MODO)',
+            'address': 'Colima 145, Roma Norte',
+            'location': {'lat': 19.4187, 'lng': -99.1601},
+            'opening_hours': 'Tu-Su 10:00-18:00; Mo off',
+            'photo_url': 'https://ejemplo.org/fotos/modo.jpg',
+            'cultural_description': 'Descripción de ejemplo, con fuente.',
+          },
+          'fuentes': {'opening_hours': 'google_places', 'photo_url': 'https://commons.wikimedia.org/wiki/File:Ejemplo.jpg'},
         },
         {
           'poi_id': 'osm_2133330366',
@@ -51,6 +61,13 @@ const Map<String, dynamic> kMergesExample = {
           'retro': 0,
           'excluido': false,
           'datos': ['wikidata', 'website'],
+          'valores': {
+            'name': 'MODO',
+            'location': {'lat': 19.4188, 'lng': -99.1602},
+            'website': 'https://ejemplo.org/modo',
+            'phone': null,
+          },
+          'fuentes': {},
         },
       ],
     },
@@ -106,9 +123,43 @@ const Map<String, dynamic> kMergesExample = {
         {'a': 'osm_mercado_b', 'b': 'denue_mercado_c', 'm': 35.0},
       ],
       'lugares': [
-        {'poi_id': 'osm_mercado_a', 'name': 'Mercado Hidalgo', 'category': 'marketplace', 'source': 'osm', 'datos': ['opening_hours']},
-        {'poi_id': 'osm_mercado_b', 'name': 'Mercado Hidalgo', 'category': 'marketplace', 'source': 'osm', 'datos': []},
-        {'poi_id': 'denue_mercado_c', 'name': 'Mercado Público Hidalgo', 'category': 'marketplace', 'source': 'denue', 'datos': ['phone']},
+        {
+          'poi_id': 'osm_mercado_a',
+          'name': 'Mercado Hidalgo',
+          'category': 'marketplace',
+          'source': 'osm',
+          'datos': ['opening_hours'],
+          'valores': {
+            'name': 'Mercado Hidalgo',
+            'location': {'lat': 19.4301, 'lng': -99.1530},
+            'opening_hours': 'Mo-Su 07:00-18:00',
+          },
+        },
+        {
+          'poi_id': 'osm_mercado_b',
+          'name': 'Mercado Hidalgo',
+          'category': 'marketplace',
+          'source': 'osm',
+          'datos': [],
+          'valores': {
+            'name': 'Mercado  hidalgo ',
+            'location': {'lat': 19.4302, 'lng': -99.1531},
+          },
+        },
+        {
+          'poi_id': 'denue_mercado_c',
+          'name': 'Mercado Público Hidalgo',
+          'category': 'marketplace',
+          'source': 'denue',
+          'datos': ['phone', 'address'],
+          'valores': {
+            'name': 'Mercado Público Hidalgo',
+            'address': 'Calle de ejemplo 12',
+            'phone': '55 0000 0000',
+            'opening_hours': 'Mo-Sa 08:00-17:00',
+          },
+          'fuentes': {'opening_hours': 'inegi_denue'},
+        },
       ],
     },
   ],
@@ -131,6 +182,15 @@ class FakeMergesApi implements PlaceMergesApi {
     return PlaceMergesService.parseList(response);
   }
 
+  /// Lo que se pidió restaurar (grupo, poi_id).
+  final List<(String, String)> restored = [];
+
+  @override
+  Future<Map<String, dynamic>> restore(String id, String poiId, {String note = ''}) async {
+    restored.add((id, poiId));
+    return {'status': 'ok', 'ok': true, 'restaurado': poiId, 'excluido': false, 'front': null};
+  }
+
   @override
   Future<Map<String, dynamic>> decide(String id, MergeDecision decision) async {
     decided.add((id, decision.toJson()));
@@ -138,9 +198,15 @@ class FakeMergesApi implements PlaceMergesApi {
         {
           'status': 'ok',
           'ok': true,
-          'estado': decision.action == kMergeActionMerge ? kMergeMerged : kMergeDistinct,
+          'estado': switch (decision.action) {
+            kMergeActionMerge => kMergeMerged,
+            kMergeActionDiscard => kMergeDiscarded,
+            _ => kMergeDistinct,
+          },
           'excluidos': decision.merge,
           'grupos_cerrados': <String>[],
+          'campos_copiados': decision.fields.keys.toList(),
+          'descartados': decision.discard,
         };
   }
 }

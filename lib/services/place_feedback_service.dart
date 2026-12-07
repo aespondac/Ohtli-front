@@ -44,6 +44,9 @@ const List<PlaceField> kReportableFields = [
   PlaceField('accessibility', 'Accesibilidad', 'Rampas, elevador, baños…'),
   PlaceField('description', 'Descripción', '¿Qué le falta o qué está mal?'),
   PlaceField('closed', 'Cerró definitivamente', 'Cuéntanos qué sabes'),
+  // Es el mismo que otros lugares del catálogo (extra.duplicateOf: lista de poi_id y nombre). Se
+  // fusiona en «Posibles duplicados», no al aprobar.
+  PlaceField('duplicate', 'Está repetido', '¿Con qué otros lugares es el mismo?'),
   PlaceField('other', 'Algo más', 'Cuéntanos qué falta o qué está mal'),
 ];
 
@@ -77,6 +80,66 @@ class PlaceIssue {
         options: [for (final o in (m['options'] as List?) ?? const []) o.toString()],
         extra: m['extra'] is Map ? Map<String, dynamic>.from(m['extra'] as Map) : const {},
       );
+}
+
+/// Cuántos lugares se pueden marcar como el mismo en un reporte de «Está repetido».
+const int kMaxDuplicates = 5;
+
+/// Los otros lugares de un reporte de «Está repetido» (extra.duplicateOf): una lista o, en reportes
+/// viejos, un solo mapa. Cada uno con lo que traiga de poi_id, name, category y alcaldia; se omite el
+/// que no trae ni id ni nombre.
+List<Map<String, String>> duplicatesOf(PlaceIssue i) {
+  final o = i.extra['duplicateOf'];
+  final raw = o is List ? o : (o is Map ? [o] : const []);
+  String v(Map d, String k) => (d[k] ?? '').toString().trim();
+  return [
+    for (final d in raw)
+      if (d is Map && (v(d, 'poi_id').isNotEmpty || v(d, 'name').isNotEmpty))
+        {
+          for (final k in const ['poi_id', 'name', 'category', 'alcaldia'])
+            if (v(d, k).isNotEmpty) k: v(d, k),
+        },
+  ];
+}
+
+/// Por qué el motor no llevó un «Está repetido» aprobado a «Posibles duplicados» (`omitido:<razón>`).
+const Map<String, String> kDuplicateSkipped = {
+  'mismo_lugar': 'marcó el mismo lugar que reporta',
+  'sin_lugar': 'no trae otro lugar',
+  'menos_de_dos': 'no quedaron dos lugares',
+  'no_esta_en_catalogo': 'alguno ya no está en el catálogo',
+  'excluido': 'alguno ya salió del catálogo',
+  'distintos': 'ya se habían marcado como lugares distintos',
+  'decidido': 'ese grupo ya se decidió',
+  'dentro_de': 'uno está dentro del otro',
+  'usos_distintos': 'son de distinto tipo y con otro nombre',
+};
+
+/// Lo que se le dice al administrador después de aprobar, según `duplicado` de la respuesta: '' si
+/// no vino (el aporte no traía «Está repetido» o el motor no lo dice).
+String duplicateOutcomeText(Object? raw) {
+  final s = (raw ?? '').toString().trim();
+  if (s.isEmpty) return '';
+  if (s == 'creado') return ' El grupo pasó a «Posibles duplicados».';
+  if (s == 'sumado') return ' Se sumó a un grupo que ya estaba en «Posibles duplicados».';
+  if (s.startsWith('omitido:')) {
+    final why = s.substring('omitido:'.length);
+    final text = kDuplicateSkipped[why];
+    return text == null
+        ? ' No pasó a «Posibles duplicados» (${why.isEmpty ? 'sin motivo' : why}).'
+        : ' No pasó a «Posibles duplicados»: $text.';
+  }
+  return '';
+}
+
+/// Los otros lugares de un reporte de «Está repetido»: «Café Avellaneda» (Coyoacán), «Avellaneda».
+/// Si extra.duplicateOf no trae nombres, el que se guardó como valor.
+String duplicateOfText(PlaceIssue i) {
+  final names = [
+    for (final d in duplicatesOf(i))
+      if (d['name'] != null) d['alcaldia'] == null ? '«${d['name']}»' : '«${d['name']}» (${d['alcaldia']})',
+  ];
+  return names.isEmpty ? '«${i.value.trim()}»' : names.join(', ');
 }
 
 class PlaceFeedback {
@@ -198,8 +261,10 @@ class PlaceFeedbackService {
 
   /// Aprueba un reporte y aplica los datos corregidos ([values]: campo de /pois → valor; puede ir
   /// vacío si se resolvió a mano). "Cerró definitivamente" marca el lugar como cerrado.
-  static Future<void> approveReport(PlaceFeedback f, Map<String, dynamic> values, {bool closed = false, bool reopened = false}) async {
-    await PoiSuggestionService.postAdmin(
+  /// Devuelve la respuesta del motor (con `duplicado` si el aporte traía «Está repetido»).
+  static Future<Map<String, dynamic>> approveReport(PlaceFeedback f, Map<String, dynamic> values,
+      {bool closed = false, bool reopened = false}) {
+    return PoiSuggestionService.postAdmin(
         '/v1/admin/place-feedback/${f.id}/approve', {'values': values, 'closed': closed, 'reopened': reopened});
   }
 

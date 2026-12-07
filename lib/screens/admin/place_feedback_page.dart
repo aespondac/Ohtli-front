@@ -47,11 +47,12 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
     } catch (_) {}
   }
 
-  Future<void> _run(PlaceFeedback f, String label, Future<void> Function() action, String done) async {
+  Future<void> _run(PlaceFeedback f, String label, Future<void> Function() action, String done,
+      {String Function()? extra}) async {
     setState(() => _busy[f.id] = label);
     try {
       await action();
-      _toast(done);
+      _toast(done + (extra?.call() ?? ''));
     } catch (e) {
       _toast(friendlyError(e, fallback: 'No se pudo completar. Intenta de nuevo.'), error: true);
     } finally {
@@ -122,6 +123,11 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
                         : 'Revisa los datos que se van a guardar en el lugar. Deja vacío lo que no quieras cambiar.',
                     style: GoogleFonts.inter(fontSize: 13),
                   ),
+                  if (f.issues.any((i) => i.field == 'duplicate')) ...[
+                    const SizedBox(height: 8),
+                    Text('Al aprobarlo, los lugares pasan a «Posibles duplicados»: fusionar se decide ahí.',
+                        style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600)),
+                  ],
                   const SizedBox(height: 12),
                   for (final i in applicable) ...[
                     TextField(
@@ -177,8 +183,11 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
       c.dispose();
     }
     if (ok != true) return;
-    await _run(f, 'Aplicando…', () => PlaceFeedbackService.approveReport(f, values, closed: markClosed, reopened: markReopened),
-        'Reporte aprobado${values.isEmpty && !markClosed ? '' : ' y aplicado'}.');
+    Object? duplicate;
+    await _run(f, 'Aplicando…', () async {
+      final res = await PlaceFeedbackService.approveReport(f, values, closed: markClosed, reopened: markReopened);
+      duplicate = res['duplicado'];
+    }, 'Reporte aprobado${values.isEmpty && !markClosed ? '' : ' y aplicado'}.', extra: () => duplicateOutcomeText(duplicate));
   }
 
   Future<void> _reject(PlaceFeedback f) async {
@@ -389,7 +398,9 @@ class _FeedbackCard extends StatelessWidget {
                     style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w700, color: OhtliColors.onyx),
                   ),
                   TextSpan(
-                    text: i.field == 'closed' ? 'cerró definitivamente' : (i.kind == kIssueMissing ? 'falta' : 'está mal'),
+                    text: i.field == 'closed'
+                        ? 'cerró definitivamente'
+                        : (i.field == 'duplicate' ? 'es el mismo que' : (i.kind == kIssueMissing ? 'falta' : 'está mal')),
                     style: GoogleFonts.inter(fontSize: 13.5, color: OhtliColors.warningText, fontWeight: FontWeight.w600),
                   ),
                   if (i.options.isNotEmpty)
@@ -402,7 +413,11 @@ class _FeedbackCard extends StatelessWidget {
                     TextSpan(text: ' · no abre: ${(i.extra['closedDates'] as List).join(', ')}', style: GoogleFonts.inter(fontSize: 13.5, color: OhtliColors.onyx)),
                   if ((i.extra['detail'] ?? '').toString().isNotEmpty)
                     TextSpan(text: ' · «${i.extra['detail']}»', style: GoogleFonts.inter(fontSize: 13.5, fontStyle: FontStyle.italic, color: OhtliColors.subtleText)),
-                  if (i.value.isNotEmpty && !_isPhotoUrl(i))
+                  if (i.field == 'duplicate')
+                    TextSpan(
+                        text: ' ${duplicateOfText(i)}',
+                        style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w600, color: OhtliColors.onyx))
+                  else if (i.value.isNotEmpty && !_isPhotoUrl(i))
                     TextSpan(
                         text: ' → ${i.field == 'category' ? (kSuggestionCategories[i.value] ?? i.value) : i.value}',
                         style: GoogleFonts.inter(fontSize: 13.5, fontWeight: FontWeight.w600, color: OhtliColors.onyx)),
