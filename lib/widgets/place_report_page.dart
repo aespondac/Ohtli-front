@@ -14,6 +14,7 @@ import '../utils/opening_hours.dart';
 import 'address_picker_widget.dart' deferred as address_picker;
 import 'catalog_place_search.dart';
 import 'ohtli_ui.dart';
+import '../utils/web_helpers.dart' show pickFile;
 import 'place_feedback_sheets.dart';
 import 'place_search_field.dart';
 import '../screens/trips/trip_traveler_tools.dart' deferred as tools;
@@ -657,9 +658,11 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
   }
 
   Future<void> _donateReplacement(_Draft d) async {
+    // La galería se abre ya, en el mismo toque; el recortador llega aparte (ver pickFile)
+    final picking = pickFile(accept: 'image/*');
     await tools.loadLibrary();
     if (!mounted) return;
-    final dataUrl = await tools.pickAndCropPhoto(context);
+    final dataUrl = await tools.cropPickedPhoto(context, picking);
     if (dataUrl == null || !mounted) return;
     await donatePhotoNow(ScaffoldMessenger.of(context), poiId: poi.poiId, poiName: poi.name, dataUrl: dataUrl);
     if (mounted) setState(() => d.donated = true);

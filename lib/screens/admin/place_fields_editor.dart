@@ -9,6 +9,7 @@ import '../../services/place_candidates_service.dart';
 import '../../theme/colors.dart';
 import '../../utils/friendly_errors.dart';
 import '../../widgets/ohtli_ui.dart';
+import '../../utils/web_helpers.dart' show pickFile;
 import '../trips/trip_traveler_tools.dart' deferred as traveler;
 import 'place_field_pickers.dart';
 
@@ -283,9 +284,11 @@ class _PlaceFieldsEditorState extends State<PlaceFieldsEditor> {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
     final messenger = ScaffoldMessenger.of(context);
+    // La galería se abre ya, en el mismo toque; el recortador llega aparte (ver pickFile)
+    final picking = pickFile(accept: 'image/*');
     await traveler.loadLibrary();
     if (!mounted) return;
-    final dataUrl = await traveler.pickAndCropPhoto(context, aspectRatio: 4 / 3);
+    final dataUrl = await traveler.cropPickedPhoto(context, picking, aspectRatio: 4 / 3);
     if (dataUrl == null || !mounted) return;
     setState(() => _uploading = true);
     try {

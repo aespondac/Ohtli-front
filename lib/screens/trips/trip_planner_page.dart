@@ -28,6 +28,7 @@ import '../../config/admin.dart' show isSuperUser;
 import '../../services/prompt_people.dart';
 import '../../services/friend_options.dart';
 import '../../services/group_trip_service.dart';
+import '../../services/group_deadlines.dart';
 import '../../services/manual_plan.dart';
 import '../../services/trip_service.dart';
 import '../../services/outing_prefs.dart';
@@ -212,9 +213,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   final Set<String> _invitedIds = {};
   String? _surpriseTargetId;
 
-  // Plan con IA en grupo: plazos para responder y votar (horas) y, en la votación, el grupo.
-  int _respondHours = 6;
-  int _voteHours = 6;
+  // Plan con IA en grupo: plazos para responder y votar (minutos) y, en la votación, el grupo.
+  int _respondMins = 360;
+  int _voteMins = 360;
   GroupTrip? _group;
   StreamSubscription<GroupTrip?>? _groupSub;
   bool _leftForGroupTrip = false;
@@ -336,6 +337,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   final Map<String, FocusNode> _menuFirstItem = {};
   // Botones del Evaluador: zona a la que quiere ir, categorías a evitar y ritmo de visita
   String? _zoneName;
+  // Todas las zonas del texto («Coyoacán y después San Ángel»): el motor las lee del texto y lleva una parada a
+  // cada una; aquí solo se muestran en «Esto entendí». La primera sigue siendo la zona de búsqueda (_zoneName).
+  List<String> _zoneNames = const [];
   // Colonia, alcaldía o CP: centro y radio (las zonas conocidas no los llevan; el motor ya las tiene)
   Map<String, double>? _zoneCenter;
   double? _zoneRadiusKm;
@@ -1296,10 +1300,14 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           'limit_by': _limitBy,
           if (_limitBy == 'places') 'max_places': _maxPlaces,
           'travel_date': d.toIso8601String(),
+          // Horario de la jornada (el motor lo usa en la fase 2; el límite del grupo ya sale de aquí)
+          if (_scheduleSet) 'start_time': _fmtTime(_startTime!),
+          if (_scheduleSet) 'end_time': _fmtTime(_endTime!),
         },
         invitees: invitees,
-        respondWindow: Duration(hours: _groupDeadlines.$1),
-        voteWindow: Duration(hours: _groupDeadlines.$2),
+        respondWindow: Duration(minutes: _groupDeadlines.$1),
+        voteWindow: Duration(minutes: _groupDeadlines.$2),
+        decideBy: _groupDecideBy,
       );
       if (!mounted) return;
       setState(() => _isSavingTrip = false);
@@ -3856,6 +3864,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     // Zona: la de la etiqueta (del texto o del botón); el motor busca ahí y sale del inicio hacia ella
     final zoneChip = _customMoodController.chips.where((c) => c.kind == 'zone').firstOrNull;
     _zoneName = zoneChip == null ? null : (zoneChip.data?['zone'] ?? zoneChip.value)?.toString();
+    _zoneNames = zonasEntendidas([
+      for (final c in _customMoodController.chips)
+        (c.kind, (c.kind == 'zone' ? (c.data?['zone'] ?? c.value) : c.value)?.toString()),
+    ]);
     final zc = zoneChip?.data?['center'];
     _zoneCenter = zc is Map && zc['lat'] is num && zc['lng'] is num
         ? {'lat': (zc['lat'] as num).toDouble(), 'lng': (zc['lng'] as num).toDouble()}
@@ -4336,7 +4348,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         UnderstoodPart('origin', 'desde ${_selectedOriginName.trim()}',
             hint: 'Toca para cambiar el inicio.',
             onTap: () => setState(() => _askFields = {..._askFields, 'endpoints'})),
-      if ((_zoneName ?? '').trim().isNotEmpty) UnderstoodPart('zone', 'zona ${_zoneName!.trim()}'),
+      if (_zoneNames.length > 1)
+        UnderstoodPart('zone', textoZonas(_zoneNames), hint: 'Lleva al menos una parada en cada una, en este orden.')
+      else if ((_zoneName ?? '').trim().isNotEmpty)
+        UnderstoodPart('zone', 'zona ${_zoneName!.trim()}'),
     ];
   }
 
@@ -4566,7 +4581,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     // «Ver todo el detalle» muestra en esta misma vista todo lo que se tomó de la descripción
     final ask = _showAllDetail
         ? {..._askFields, 'shape', 'endpoints', 'transport_mode', 'limit', 'travel_date', 'schedule'}
-        : _askFields;
+        : {
+            ..._askFields,
+            // Plan en grupo para hoy: la hora de inicio marca hasta cuándo pueden responder y votar
+            if (_groupNeedsStartTime) 'schedule',
+          };
     final sections = <Widget>[
       if (ask.contains('confirm_places') && _placesToConfirm.isNotEmpty)
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -4611,6 +4630,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           _buildGroupDeadlines(),
         ],
       ]),
+      // Amigos ya nombrados en la descripción: los plazos se ven igual (antes solo aparecían al
+      // elegir amigos aquí, y si no cabían el botón quedaba apagado sin decir por qué).
+      if (!ask.contains('friends') && _isAiGroup)
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          label('PLAZOS DEL GRUPO'),
+          _buildGroupDeadlines(),
+        ]),
       if (_showAllDetail && (_requiredPlaces.isNotEmpty || _placesNotFound.isNotEmpty))
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           label('LUGARES QUE SÍ O SÍ QUIERES VISITAR'),
@@ -5744,65 +5770,50 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   }
 
   // --- Plazos del plan con IA en grupo ---
-  // Responder y votar tienen que terminar antes del día del plan (a más tardar a las 8:00),
-  // si no el plan ocurriría antes de que el grupo vote.
-  static const List<int> _deadlineChoices = [1, 6, 24];
+  // Responder y votar tienen que terminar antes de que empiece el plan (la hora de inicio si se
+  // eligió; si no, las 8:00 de ese día). Así se puede organizar un plan para hoy con plazos cortos.
+  DateTime get _groupDecideBy => groupDecideBy(_selectedTravelDate,
+      startMinutes: _scheduleSet ? _startTime!.hour * 60 + _startTime!.minute : null);
 
-  DateTime get _groupCloseLimit => DateTime(_selectedTravelDate.year, _selectedTravelDate.month, _selectedTravelDate.day, 8);
+  int get _groupMinutesAvailable => groupMinutesAvailable(_groupDecideBy, DateTime.now());
 
-  int get _groupHoursAvailable => _groupCloseLimit.difference(DateTime.now()).inMinutes ~/ 60;
+  /// Plazos que sí caben: si no caben los elegidos, se acorta primero el mayor.
+  (int, int) get _groupDeadlines => fitGroupDeadlines(_respondMins, _voteMins, _groupMinutesAvailable);
 
-  /// Plazos que sí caben antes del día del plan: si no caben los elegidos, se acorta primero el mayor.
-  (int, int) get _groupDeadlines {
-    var r = _respondHours;
-    var v = _voteHours;
-    final avail = _groupHoursAvailable;
-    int smaller(int h) => _deadlineChoices.lastWhere((c) => c < h, orElse: () => h);
-    while (r + v > avail) {
-      final nr = r >= v ? smaller(r) : r;
-      final nv = r >= v ? v : smaller(v);
-      if (nr == r && nv == v) {
-        // El mayor ya es el mínimo: se acorta el otro
-        final r2 = smaller(r), v2 = smaller(v);
-        if (r2 == r && v2 == v) break;
-        r = r2;
-        v = v2;
-      } else {
-        r = nr;
-        v = nv;
-      }
-    }
-    return (r, v);
-  }
+  bool get _groupDeadlinesFit => groupDeadlinesFit(_respondMins, _voteMins, _groupMinutesAvailable);
 
-  bool get _groupDeadlinesFit {
-    final (r, v) = _groupDeadlines;
-    return r + v <= _groupHoursAvailable;
+  /// Plan en grupo para hoy sin hora de inicio: hay que pedirla para saber hasta cuándo votan.
+  bool get _groupNeedsStartTime {
+    final now = DateTime.now();
+    final d = _selectedTravelDate;
+    return _isAiGroup && !_scheduleSet && d.year == now.year && d.month == now.month && d.day == now.day;
   }
 
   String _shortWhen(DateTime d) {
     const days = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
     final hh = '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    final now = DateTime.now();
+    if (d.year == now.year && d.month == now.month && d.day == now.day) return 'hoy a las $hh';
     return '${days[d.weekday - 1]} ${d.day}, $hh';
   }
 
-  Widget _buildDeadlineRow(String label, int hours, int other, ValueChanged<int> onPick) {
-    final avail = _groupHoursAvailable;
+  Widget _buildDeadlineRow(String label, int minutes, int other, ValueChanged<int> onPick) {
+    final avail = _groupMinutesAvailable;
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 8,
       runSpacing: 8,
       children: [
         SizedBox(width: 118, child: Text(label, style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.onyx))),
-        for (final o in const [(1, '1 hora'), (6, '6 horas'), (24, '1 día')])
+        for (final o in kGroupDeadlineChoices)
           Opacity(
-            // Opción que no cabe antes del día del plan
-            opacity: o.$1 + other <= avail ? 1 : 0.4,
+            // Opción que no cabe antes de que empiece el plan
+            opacity: o + other <= avail ? 1 : 0.4,
             child: OhtliChoiceChip(
-              label: o.$2,
-              selected: hours == o.$1,
+              label: groupDeadlineLabel(o),
+              selected: minutes == o,
               onTap: () {
-                if (o.$1 + other <= avail) onPick(o.$1);
+                if (o + other <= avail) onPick(o);
               },
             ),
           ),
@@ -5810,36 +5821,38 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     );
   }
 
-  /// Plazos del plan en grupo, debajo de la fecha: primero el día del plan y luego cuánto tienen
-  /// para responder y votar, siempre antes de ese día.
+  /// Plazos del plan en grupo: cuánto tienen para responder y votar, siempre antes de que empiece
+  /// el plan. Si no caben, dice por qué y qué cambiar (la hora de inicio o la fecha).
   Widget _buildGroupDeadlines() {
     final (r, v) = _groupDeadlines;
     final fits = _groupDeadlinesFit;
     final now = DateTime.now();
-    final respondBy = now.add(Duration(hours: r));
-    final voteBy = respondBy.add(Duration(hours: v));
+    final respondBy = now.add(Duration(minutes: r));
+    final voteBy = respondBy.add(Duration(minutes: v));
+    final startLabel = _scheduleSet ? _fmtTime(_startTime!) : null;
+    final before = startLabel != null ? 'antes de que empiece el plan ($startLabel)' : 'antes del día del plan';
     return OhtliSurface(
       radius: 22,
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildDeadlineRow('Para responder', r, v, (h) => setState(() {
-                _respondHours = h;
-                _voteHours = v;
+          _buildDeadlineRow('Para responder', r, v, (m) => setState(() {
+                _respondMins = m;
+                _voteMins = v;
               })),
           const SizedBox(height: 10),
-          _buildDeadlineRow('Para votar', v, r, (h) => setState(() {
-                _voteHours = h;
-                _respondHours = r;
+          _buildDeadlineRow('Para votar', v, r, (m) => setState(() {
+                _voteMins = m;
+                _respondMins = r;
               })),
           const SizedBox(height: 12),
           fits
               ? _plannerNote(Icons.event_available_rounded,
-                  'Responden hasta el ${_shortWhen(respondBy)} y votan hasta el ${_shortWhen(voteBy)}, antes del día del plan. '
+                  'Responden hasta ${_shortWhen(respondBy)} y votan hasta ${_shortWhen(voteBy)}, $before. '
                   'Si todos responden o votan antes, no esperamos al plazo.')
               : _plannerNote(Icons.warning_amber_rounded,
-                  'No da tiempo de responder y votar antes del día del plan. Elige una fecha más adelante.'),
+                  groupDeadlinesProblem(travelDate: _selectedTravelDate, now: now, startLabel: startLabel)),
         ],
       ),
     );
@@ -5937,7 +5950,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           if (surprise) ...[
             const SizedBox(height: 10),
             Text(
-              'Es una sorpresa: no le avisamos hasta que la publiques. Como son mejores amigos, el plan puede tomar en cuenta sus gustos.',
+              'Es una sorpresa: desde que guardes el plan verá en sus planes una tarjeta cerrada con tu nombre, sin los lugares. Se abre, y le avisamos, cuando la publiques. Como son mejores amigos, el plan puede tomar en cuenta sus gustos.',
               style: OhtliUi.body(size: 12.5),
             ),
           ],

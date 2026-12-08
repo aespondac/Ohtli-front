@@ -3,6 +3,7 @@
 import '../../services/place_affinity.dart';
 import '../../services/saved_places.dart';
 import '../../services/feedback_service.dart';
+import '../../services/place_local_changes.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:convert';
@@ -88,8 +89,10 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
 
   /// [keepClosed]: los pedidos por id (guardados, paradas de un viaje) se conservan aunque hayan
   /// cerrado, para mostrarlos en gris y marcados; en el catálogo general no aparecen.
+  /// Lo recién aprobado desde este dispositivo (p. ej. una foto donada) va encima de lo que llegue:
+  /// las copias del catálogo tardan minutos en ponerse al día (ver PlaceLocalChanges).
   static List<Poi> _parsePois(List raw, {bool keepClosed = false}) => raw
-      .map((item) => Poi.fromMap(Map<String, dynamic>.from(item as Map)))
+      .map((item) => Poi.fromMap(PlaceLocalChanges.apply(Map<String, dynamic>.from(item as Map))))
       .where((p) => p.isValidCulturalPlace || (keepClosed && p.isClosedPermanently))
       .toList();
 
@@ -143,6 +146,35 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
     return list;
   }
 
+  static bool _listeningLocalChanges = false;
+
+  /// Cuando se aprueba un cambio desde este dispositivo, el catálogo en memoria se rehace con él encima
+  /// (desde la copia del navegador) y el lugar, si vino aparte por su id, se vuelve a pedir.
+  static void _listenLocalChanges() {
+    if (_listeningLocalChanges) return;
+    _listeningLocalChanges = true;
+    PlaceLocalChanges.changed.addListener(() {
+      final poiId = PlaceLocalChanges.changed.value;
+      if (poiId == null) return;
+      if (_extraPois.remove(poiId) != null) {
+        _requestedIds.remove(poiId);
+        unawaited(_fetchMissingPois([poiId]).then((ok) {
+          if (ok) catalogVersion.value++;
+        }));
+      }
+      if (!kIsWeb || !_globalPoisCache.any((p) => p.poiId == poiId)) return;
+      try {
+        final cached = web.window.localStorage.getItem('ohtli_cached_pois_v2');
+        if (cached == null || cached.isEmpty) return;
+        final decoded = jsonDecode(cached);
+        _globalPoisCache = _parseCatalog(decoded is List ? {'pois': decoded} : decoded);
+        catalogVersion.value++;
+      } catch (e) {
+        debugPrint('No se pudo rehacer el catálogo con el cambio aprobado: $e');
+      }
+    });
+  }
+
   /// Catálogo vivo desde la API. El tiempo de espera cubre el arranque en frío (~1 min).
   static Future<List<Poi>> _fetchApiCatalog({bool forceRefresh = false}) async {
     final uri = Uri.parse('$_apiUrl/v1/pois${forceRefresh ? "?refresh=true" : ""}');
@@ -157,6 +189,7 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
   // Una sola descarga compartida del catálogo (precarga + pantalla), sin duplicar peticiones.
   // Primero la copia estática (rápida); luego la API actualiza en segundo plano.
   static Future<List<Poi>> _loadCatalog({bool forceRefresh = false}) {
+    _listenLocalChanges();
     if (!forceRefresh && _inflightCatalog != null) return _inflightCatalog!;
     final future = () async {
       if (!forceRefresh) {

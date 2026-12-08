@@ -187,9 +187,11 @@ NotificationLook describeNotification(Map<String, dynamic> data) {
         fromSystem: true,
         icon: Icons.alarm_rounded,
         color: OhtliColors.stormyTeal,
-        message: data['type'] == 'group_trip_remind_vote'
-            ? 'Queda 1 hora para votar la ruta de "$tripTitle".'
-            : 'Queda 1 hora para responder la invitación a "$tripTitle".',
+        // El motor escribe cuánto queda de verdad (en planes de hoy puede ser menos de una hora)
+        message: (data['message'] as String?) ??
+            (data['type'] == 'group_trip_remind_vote'
+                ? 'Se acaba el plazo para votar la ruta de "$tripTitle".'
+                : 'Se acaba el plazo para responder la invitación a "$tripTitle".'),
       );
     case 'group_trip_ready':
       return NotificationLook(

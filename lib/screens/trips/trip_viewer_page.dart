@@ -18,6 +18,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import '../../models/trip_model.dart';
 import '../../services/trip_service.dart';
+import '../../services/surprise_lock.dart';
 import '../../services/photo_storage.dart';
 import '../../theme/colors.dart';
 import '../../widgets/ohtli_place_photo_stack.dart';
@@ -262,21 +263,8 @@ class _TripViewerPageState extends State<TripViewerPage> {
 
 
   bool _checkIsLocked(Trip t, bool isSurpriseForMe, bool isAuthor) {
-    if (!isSurpriseForMe || isAuthor) {
-      return false;
-    }
-    if (t.unlockOnPublish && t.status == 'published') {
-      return false;
-    }
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    final unlockDate = uid != null ? t.surpriseUnlockDates[uid] : null;
-    if (unlockDate == null) {
-      return false;
-    }
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final unlockDay = DateTime(unlockDate.year, unlockDate.month, unlockDate.day);
-    return today.isBefore(unlockDay);
+    if (!isSurpriseForMe || isAuthor) return false;
+    return isSurpriseLockedFor(t, FirebaseAuth.instance.currentUser?.uid);
   }
 
   @override
@@ -3467,6 +3455,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
         setState(() {
           _isLoading = false;
         });
+        _loadAuthorProfile(); // para decir quién la prepara
         return;
       }
 
@@ -3491,6 +3480,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
             setState(() {
               _isLoading = false;
             });
+            _loadAuthorProfile(); // para decir quién la prepara
             return;
           }
 
@@ -7252,20 +7242,26 @@ class _TripViewerPageState extends State<TripViewerPage> {
   Widget _buildLockedSurpriseView(bool isDark) {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     final unlockDate = uid != null ? _trip!.surpriseUnlockDates[uid] : null;
-    if (unlockDate == null) return const SizedBox.shrink();
+    // «Al publicar»: no hay cuenta regresiva, se abre cuando el autor la publique.
+    final bool onPublish = _trip!.unlockOnPublish;
+    if (!onPublish && unlockDate == null) return const SizedBox.shrink();
 
-    final diff = unlockDate.difference(DateTime.now());
-    final days = diff.inDays;
-    final hours = diff.inHours % 24;
-    final minutes = diff.inMinutes % 60;
-    
     String countdownStr = "";
-    if (days > 0) {
-      countdownStr = "$days días, $hours hrs y $minutes min";
-    } else if (hours > 0) {
-      countdownStr = "$hours horas y $minutes minutos";
+    if (onPublish) {
+      final who = (_authorProfile?['displayName'] as String?)?.trim();
+      countdownStr = (who == null || who.isEmpty) ? 'Cuando la publiquen' : 'Cuando $who la publique';
     } else {
-      countdownStr = "$minutes minutos";
+      final diff = unlockDate!.difference(DateTime.now());
+      final days = diff.inDays;
+      final hours = diff.inHours % 24;
+      final minutes = diff.inMinutes % 60;
+      if (days > 0) {
+        countdownStr = "$days días, $hours hrs y $minutes min";
+      } else if (hours > 0) {
+        countdownStr = "$hours horas y $minutes minutos";
+      } else {
+        countdownStr = "$minutes minutos";
+      }
     }
 
     return Center(
@@ -7328,7 +7324,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
               child: Column(
                 children: [
                   Text(
-                    'Se abrirá en:',
+                    onPublish ? 'Se abrirá:' : 'Se abrirá en:',
                     style: GoogleFonts.inter(
                       fontSize: 11.5,
                       fontWeight: FontWeight.bold,

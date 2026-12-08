@@ -29,6 +29,8 @@ const Map<String, String> kCandidateReasons = {
   'revisar_tipo': 'Otro tipo de lugar',
   // Overture o las reseñas lo dan como solo para adultos; nunca se marca solo (agents/recolector/solo_adultos.py)
   'posible_solo_adultos': 'Posible solo para adultos',
+  // Un reporte de la app que el administrador mandó desde «Reportes de lugares» (api/admin_places.send_report_to_review)
+  'reporte_comunidad': 'Reporte de la comunidad',
 };
 
 /// Alcaldías que acepta el motor al corregir (revision.py → ALCALDIAS).
@@ -83,6 +85,8 @@ const Map<String, String> kAgentNames = {
   'interprete': 'Intérprete',
   'orquestador': 'Orquestador',
   'recomendador': 'Recomendador',
+  // Quien reportó en la app; el administrador lo manda desde «Reportes de lugares»
+  'comunidad': 'Comunidad',
 };
 
 /// Nombre corto de los datos que más sugieren los agentes (el panel usa las etiquetas del motor).
