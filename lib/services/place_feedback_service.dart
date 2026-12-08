@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'contribution_titles.dart';
 import 'group_trip_service.dart';
 import 'photo_storage.dart';
+import 'place_local_changes.dart';
 import 'poi_suggestion_service.dart';
 
 /// Aportes de la comunidad a un lugar del catálogo (`place_feedback/{id}`), que el administrador
@@ -334,6 +335,16 @@ class PlaceFeedbackService {
   /// motor en su catálogo y en el del front, y le avisa a quien la donó.
   static Future<void> approvePhoto(PlaceFeedback f) async {
     await PoiSuggestionService.postAdmin('/v1/admin/place-feedback/${f.id}/approve', const {});
+    // Los mismos campos que escribe el motor (api/admin_places.approve_place_feedback): así la foto
+    // nueva se ve al momento en este dispositivo, sin esperar a que el catálogo se renueve
+    final url = f.photoUrl ?? '';
+    if (url.isNotEmpty) {
+      PlaceLocalChanges.record(f.poiId, {
+        'photo_url': url,
+        'photo_source': 'community',
+        if (f.byName.trim().isNotEmpty) 'photo_credit': f.byName.trim(),
+      });
+    }
   }
 
   /// Manda un reporte pendiente a «Lugares por verificar» (motor: api/admin_places.send_report_to_review).

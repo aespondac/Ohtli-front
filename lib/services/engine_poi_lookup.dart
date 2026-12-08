@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/poi_model.dart';
 import 'app_check_headers.dart';
+import 'place_local_changes.dart';
 
 /// Ficha vigente de un lugar del catálogo: la del motor (`/v1/pois?ids=`), la misma fuente que la
 /// lista de Lugares.
@@ -64,7 +65,8 @@ class EnginePoiLookup {
     final out = <String, Map<String, dynamic>>{};
     for (final item in list) {
       if (item is! Map) continue;
-      final m = Map<String, dynamic>.from(item);
+      // Lo recién aprobado desde este dispositivo va encima mientras el motor renueva su caché
+      final m = PlaceLocalChanges.apply(Map<String, dynamic>.from(item));
       final id = (m['poi_id'] ?? '').toString();
       if (id.isNotEmpty) out[id] = m;
     }
