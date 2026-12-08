@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../utils/web_helpers.dart' show pickFile;
 import 'place_feedback_sheets.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -1655,9 +1656,11 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
       messenger.showSnackBar(const SnackBar(content: Text('Inicia sesión para donar una foto.')));
       return;
     }
+    // La galería se abre ya, en el mismo toque; el recortador llega aparte (ver pickFile)
+    final picking = pickFile(accept: 'image/*');
     await traveler.loadLibrary();
     if (!mounted) return;
-    final dataUrl = await traveler.pickAndCropPhoto(context);
+    final dataUrl = await traveler.cropPickedPhoto(context, picking);
     if (dataUrl == null) return;
     await donatePhotoNow(messenger, poiId: poi.poiId, poiName: poi.name, dataUrl: dataUrl);
   }

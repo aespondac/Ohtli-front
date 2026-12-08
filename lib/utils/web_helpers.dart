@@ -52,25 +52,49 @@ class PickedFile {
 }
 
 /// Abre el selector de archivos del navegador. Devuelve null si se cancela.
+///
+/// - El `<input>` se agrega a la página (oculto) mientras se elige: Safari en iPhone y iPad no avisa
+///   del archivo elegido («change») si el input no está en el documento, y la foto se perdía sin
+///   ningún mensaje (donaciones de fotos, 8-dic-2026). Se quita al terminar.
+/// - Hay que llamarla dentro del mismo toque, antes de cualquier `await` (p. ej. cargar una biblioteca
+///   diferida): pasado ese momento, Safari ya no abre la galería.
 Future<PickedFile?> pickFile({String accept = '*/*'}) {
   final completer = Completer<PickedFile?>();
   final input = web.HTMLInputElement()
     ..type = 'file'
-    ..accept = accept;
+    ..accept = accept
+    ..setAttribute(kFilePickerAttribute, '');
+  input.style
+    ..position = 'fixed'
+    ..left = '-10000px'
+    ..top = '0'
+    ..width = '1px'
+    ..height = '1px'
+    ..opacity = '0';
+  void finish(PickedFile? file, [Object? error]) {
+    input.remove();
+    if (completer.isCompleted) return;
+    if (error != null) {
+      completer.completeError(error);
+    } else {
+      completer.complete(file);
+    }
+  }
+
   input.onchange = ((web.Event _) {
     final file = input.files?.item(0);
     if (file == null) {
-      if (!completer.isCompleted) completer.complete(null);
+      finish(null);
       return;
     }
     final reader = web.FileReader();
     reader.onload = ((web.Event _) {
       final result = reader.result;
       final bytes = result == null ? Uint8List(0) : (result as JSArrayBuffer).toDart.asUint8List();
-      if (!completer.isCompleted) completer.complete(PickedFile(file.name, file.type, bytes));
+      finish(PickedFile(file.name, file.type, bytes));
     }).toJS;
     reader.onerror = ((web.Event _) {
-      if (!completer.isCompleted) completer.completeError(StateError('No se pudo leer el archivo'));
+      finish(null, StateError('No se pudo leer el archivo'));
     }).toJS;
     reader.readAsArrayBuffer(file);
   }).toJS;
@@ -78,9 +102,13 @@ Future<PickedFile?> pickFile({String accept = '*/*'}) {
   input.addEventListener(
     'cancel',
     ((web.Event _) {
-      if (!completer.isCompleted) completer.complete(null);
+      finish(null);
     }).toJS,
   );
+  web.document.body?.append(input);
   input.click();
   return completer.future;
 }
+
+/// Atributo del `<input>` que agrega [pickFile] a la página mientras se elige (para las pruebas).
+const String kFilePickerAttribute = 'data-ohtli-picker';
