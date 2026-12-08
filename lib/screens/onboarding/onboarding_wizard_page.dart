@@ -23,6 +23,7 @@ import '../../services/friend_requests.dart';
 import '../../widgets/ohtli_ui.dart';
 import '../../widgets/poi_detail_dialog.dart';
 import '../../widgets/feedback_dialog.dart';
+import '../../widgets/ohtli_account_switcher.dart';
 import '../../widgets/phone_verification_field.dart';
 import '../../widgets/two_factor_card.dart';
 import '../../widgets/image_cropper_dialog.dart';
@@ -40,10 +41,14 @@ class OnboardingWizardPage extends StatefulWidget {
   /// el perfil de gustos real de la persona no cambia.
   final bool sandbox;
 
+  /// Cierra la sesión (botón de cuenta arriba a la derecha). Sin él no se muestra el botón.
+  final VoidCallback? onLogout;
+
   const OnboardingWizardPage({
     super.key,
     required this.onCompleted,
     this.sandbox = false,
+    this.onLogout,
   });
 
   static List<double> _buildDeterministic768dFallback(String recipeText) {
@@ -796,6 +801,8 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
                           'paso': '${_currentStep + 1} de $_totalSteps · ${_stepMeta[_currentStep]["label"]}',
                         },
                       ),
+                      if (widget.onLogout != null && !widget.sandbox)
+                        OhtliAccountMenuButton(onLogout: widget.onLogout!),
                     ],
                   ),
                   const SizedBox(height: 22),

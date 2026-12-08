@@ -1050,6 +1050,14 @@ class _MainNavigationControllerState extends State<MainNavigationController> {
     } else if (_currentScreen == OhtliScreen.onboarding) {
       activeView = OnboardingWizardPage(
         onCompleted: _goHomeAfterAuth,
+        onLogout: () async {
+          try {
+            _afterLogout();
+            await FirebaseAuth.instance.signOut();
+          } catch (e) {
+            print("Error al cerrar sesión: $e");
+          }
+        },
       );
     } else if (_currentScreen == OhtliScreen.places) {
       final user = FirebaseAuth.instance.currentUser;
