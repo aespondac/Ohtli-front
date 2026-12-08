@@ -12,14 +12,27 @@ String? optionsNoteOf(Object? result) {
   return t.isEmpty ? null : t;
 }
 
-/// La descripción con que se pidieron unas rutas (request.mood_text), sin lo que la app le suma
-/// («Intereses: …») ni el texto por defecto de cuando no se escribió nada. null si no hay.
+/// La descripción con que se pidieron unas rutas (request.mood_text), sin la línea vieja
+/// «Intereses: …» (antes la app pegaba ahí las etiquetas) ni el texto por defecto de cuando no se
+/// escribió nada. null si no hay.
 String? descriptionOfRequest(Map? request) {
   final raw = request?['mood_text'];
   if (raw is! String) return null;
   final text = raw.split('\nIntereses:').first.trim();
   if (text.isEmpty || text.startsWith('Intereses:') || text == 'Conocer lo mejor de la Ciudad de México') return null;
   return text;
+}
+
+/// Etiquetas de un pedido guardado: el campo `tags` (las elegidas a mano) o, en un pedido viejo,
+/// las de la última línea «Intereses: …» del texto.
+List<String> tagsOfRequest(Map? request) {
+  final tags = request?['tags'];
+  if (tags is List) return [for (final t in tags) if (t.toString().trim().isNotEmpty) t.toString().trim()];
+  final raw = request?['mood_text'];
+  if (raw is! String) return const [];
+  final i = raw.lastIndexOf('Intereses:');
+  if (i < 0 || (i > 0 && raw[i - 1] != '\n')) return const [];
+  return [for (final t in raw.substring(i + 'Intereses:'.length).split(',')) if (t.trim().isNotEmpty) t.trim()];
 }
 
 /// «1 alternativa», «2 alternativas».

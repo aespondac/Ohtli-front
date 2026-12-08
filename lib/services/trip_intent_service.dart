@@ -299,6 +299,51 @@ class IntentQuestion {
   }
 }
 
+/// Lo que el motor llenará por su cuenta porque el texto no lo dijo (`relleno` de la lectura
+/// completa): se muestra en «Esto entendí» antes de calcular.
+class IntentFill {
+  /// transport_mode, schedule, limit, budget_strategy o shape.
+  static const Set<String> fields = {'transport_mode', 'schedule', 'limit', 'budget_strategy', 'shape'};
+
+  final String field;
+  final dynamic value;
+
+  /// Texto listo para mostrar («En transporte público»).
+  final String text;
+
+  /// `habitual` (lo que la persona suele pedir) o `defecto`.
+  final String source;
+
+  const IntentFill(this.field, this.value, this.text, this.source);
+
+  /// Horario del relleno como («10:00», «17:30»): acepta «10:00-17:30», [inicio, fin] o un mapa con
+  /// start/end (o start_time/end_time). null si no trae las dos horas.
+  (String, String)? get times {
+    final v = value;
+    String? a, b;
+    if (v is String) {
+      final p = v.split(RegExp(r'\s*[-–]\s*'));
+      if (p.length == 2) (a, b) = (p[0], p[1]);
+    } else if (v is List && v.length == 2) {
+      (a, b) = (v[0]?.toString(), v[1]?.toString());
+    } else if (v is Map) {
+      a = (v['start'] ?? v['start_time'])?.toString();
+      b = (v['end'] ?? v['end_time'])?.toString();
+    }
+    final hhmm = RegExp(r'^([01]?\d|2[0-3]):[0-5]\d$');
+    if (a == null || b == null || !hhmm.hasMatch(a.trim()) || !hhmm.hasMatch(b.trim())) return null;
+    return (a.trim(), b.trim());
+  }
+
+  static IntentFill? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final field = (raw['campo'] ?? '').toString();
+    final text = (raw['texto'] ?? '').toString().trim();
+    if (!fields.contains(field) || text.isEmpty) return null;
+    return IntentFill(field, raw['valor'], text, raw['fuente'] == 'habitual' ? 'habitual' : 'defecto');
+  }
+}
+
 class TripIntent {
   final IntentEndpoint? origin;
   final IntentEndpoint? destination;
@@ -333,6 +378,9 @@ class TripIntent {
   /// Preguntas de la lectura completa, para «Completa tu plan».
   final List<IntentQuestion> questions;
 
+  /// Lo que el motor llenará por su cuenta (uno por campo). Vacío si el motor no lo manda.
+  final List<IntentFill> fills;
+
   const TripIntent({
     this.origin,
     this.destination,
@@ -355,6 +403,7 @@ class TripIntent {
     this.readingId,
     this.interests,
     this.questions = const [],
+    this.fills = const [],
   });
 
   static final RegExp _readingIdRe = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
@@ -408,6 +457,7 @@ class TripIntent {
               !(q.kind == 'hours' && off('schedule')))
             q,
       ],
+      fills: fills,
     );
   }
 
@@ -462,6 +512,13 @@ class TripIntent {
             IntentConflict((c['kind'] ?? '').toString(), (c['message'] ?? '').toString(),
                 start: (c['start'] as num?)?.toInt(), end: (c['end'] as num?)?.toInt()),
       ],
+      fills: () {
+        final seen = <String>{};
+        return [
+          for (final x in (j['relleno'] as List?) ?? const [])
+            if (IntentFill.fromJson(x) case final f? when seen.add(f.field)) f,
+        ];
+      }(),
       readingId: readingIdFrom(j['lectura_id']),
       interests: j['interests'] is List
           ? [

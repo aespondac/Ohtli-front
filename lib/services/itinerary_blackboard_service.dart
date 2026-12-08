@@ -72,6 +72,8 @@ class ItineraryBlackboardService {
     Map<String, dynamic>? adminOptions,
     // Lo que la persona definió (descripción o a mano); lo demás lo eligen los agentes.
     List<String>? definedFields,
+    // Etiquetas que la persona eligió a mano (no las detectadas en su texto): van aparte del texto.
+    List<String>? tags,
     // Id de la lectura del planificador (/v1/trip-intent) que prellenó este plan: el Intérprete
     // compara lo que entendió con lo que la persona mandó (sus correcciones por campo).
     String? intentReadingId,
@@ -145,6 +147,7 @@ class ItineraryBlackboardService {
       'wants_directions': ?wantsDirections,
       'with_kids': ?withKids,
       'defined_fields': ?definedFields,
+      if (tags != null && tags.isNotEmpty) 'tags': tags,
       'lectura_id': ?intentReadingId,
       'lectura_revisada': ?intentReadingReviewed,
       'dismissed_tags': ?dismissedTags,

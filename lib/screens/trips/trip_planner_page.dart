@@ -3,6 +3,7 @@
 import '../../services/labs_invite.dart';
 import '../../services/feedback_service.dart';
 import '../../widgets/discard_reason_sheet.dart';
+import '../../widgets/understood_line.dart';
 import '../../services/user_private_data.dart';
 import '../../services/saved_places.dart';
 import 'dart:async';
@@ -20,7 +21,6 @@ import '../../models/poi_model.dart';
 import '../../models/trip_model.dart';
 import '../../services/itinerary_blackboard_service.dart';
 import '../../services/option_trip.dart';
-import '../../services/mood_idea_service.dart';
 import '../../services/place_search.dart';
 import '../../services/trip_intent_service.dart';
 import '../../services/zone_search.dart';
@@ -186,7 +186,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // «Cuéntanos tu viaje»: los datos detectados se vuelven etiquetas dentro del texto
   final PromptChipController _customMoodController = PromptChipController();
   final TextEditingController _budgetController = TextEditingController(text: '450');
-  int _ideaIndex = 0;
 
   PlannerStep _currentStep = PlannerStep.describe;
 
@@ -272,17 +271,23 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         'schedule': _scheduleSet ? '${_fmtTime(_startTime!)}-${_fmtTime(_endTime!)}' : '',
       };
 
-  /// Lo que la persona definió: lo que dijo en su descripción y lo que cambió a mano después.
-  /// Sin descripción (plan con el formulario de siempre) no se manda: todo cuenta como definido.
-  List<String>? _definedFields() {
+  /// Lo que la persona definió: lo que dijo en su descripción, lo que cambió a mano después y las
+  /// partes de «Esto entendí» que abrió. Siempre se manda: sin lectura no definió nada y todo queda
+  /// a criterio de los agentes (el motor nunca supone «todo definido»).
+  List<String> _definedFields() {
     final snap = _intentSnapshot;
-    if (_intent == null || snap == null) return null;
+    if (_intent == null || snap == null) return const [];
     final now = _planSignature();
     return {
       for (final k in now.keys)
-        if (_prefilled.contains(k) || now[k] != snap[k]) k,
+        if (_prefilled.contains(k) || now[k] != snap[k] || _touchedFills.contains(k)) k,
     }.toList();
   }
+
+  // «Esto entendí»: lo que el motor llenará por su cuenta (relleno de la lectura) y las partes que
+  // la persona abrió para cambiarlas (cuentan como definidas).
+  List<IntentFill> _fills = [];
+  final Set<String> _touchedFills = {};
   final List<RequiredPlace> _requiredPlaces = [];
   final Set<String> _dismissedPlaceIds = {};
   List<String> _placesNotFound = [];
@@ -677,15 +682,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     return [for (final t in _moodTagKeywords.keys) if (detected.contains(t) || _pickedTags.contains(t)) t];
   }
 
-  /// Lo que se manda al motor como intención: el texto y, aparte, las etiquetas.
+  /// Lo que se manda al motor como intención: solo el texto de la persona. Las etiquetas que eligió
+  /// a mano van aparte (`tags`); las que salen de su texto ya las lee el motor.
   String get _moodForEngine {
     final text = _customMoodController.plainText.trim();
-    final tags = _activeTags;
-    if (text.isEmpty && tags.isEmpty) return 'Conocer lo mejor de la Ciudad de México';
-    if (tags.isEmpty) return text;
-    if (text.isEmpty) return 'Intereses: ${tags.join(', ')}';
-    return '$text\nIntereses: ${tags.join(', ')}';
+    return text.isEmpty ? 'Conocer lo mejor de la Ciudad de México' : text;
   }
+
+  /// Etiquetas elegidas a mano, en el orden del catálogo (sin las que después quitó).
+  List<String> get _tagsForEngine =>
+      [for (final t in _moodTagKeywords.keys) if (_pickedTags.contains(t) && !_dismissedTags.contains(t)) t];
 
   @override
   void initState() {
@@ -796,6 +802,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     final text = descriptionOfRequest(_routeRequest);
     if (text == null) return;
     _customMoodController.text = text;
+    // Etiquetas del pedido: vuelven como elegidas las que el texto no dice por sí solo (un pedido
+    // viejo las traía pegadas al texto, detectadas y elegidas juntas).
+    final inText = moodTagsFor(text);
+    _pickedTags
+      ..clear()
+      ..addAll(tagsOfRequest(_routeRequest).where((t) => _moodTagKeywords.containsKey(t) && !inText.contains(t)));
     _scheduleDetect();
   }
 
@@ -1240,6 +1252,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           if (route.destination != null && _destinationName.isNotEmpty) 'destination_name': _destinationName,
           'topology': route.topology,
           'mood_text': route.mood,
+          if (_tagsForEngine.isNotEmpty) 'tags': _tagsForEngine,
+          'defined_fields': _definedFields(),
           'transport_mode': _selectedTransportMode,
           'budget_strategy': _budgetStrategy,
           'limit_by': _limitBy,
@@ -1346,6 +1360,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         accessibility: _accessibilityTouched || _accessibility != null ? _accessibility : null,
         layers: _layers.isEmpty ? null : _layers.toList(),
         definedFields: _definedFields(),
+        tags: _tagsForEngine,
         // Solo si el plan salió de una lectura de la descripción y el motor le dio id
         intentReadingId: _intent?.readingId,
         intentReadingReviewed: readingReviewedFor(_intent?.readingId, _readingReviewed),
@@ -1362,8 +1377,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       _failJob(e.message ?? ItineraryBlackboardService.apiUnavailableMessage);
     } catch (e) {
       debugPrint('Error solicitando job al Blackboard: $e');
+      if (_intent == null) _restoreDescription();
       setState(() {
-        _currentStep = _intent != null ? PlannerStep.complete : PlannerStep.preferences;
+        _currentStep = _intent != null ? PlannerStep.complete : PlannerStep.describe;
       });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2084,14 +2100,15 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               onPressed: _launchBlackboardJob,
             ),
             OhtliSecondaryButton(
-              label: 'Ajustar preferencias',
+              label: _intent != null ? 'Ajustar el plan' : 'Cambiar mi descripción',
               icon: Icons.tune_rounded,
               onPressed: () {
                 _jobSubscription?.cancel();
                 _jobWatchdog?.cancel();
+                if (_intent == null) _restoreDescription();
                 setState(() {
                   _jobError = null;
-                  _currentStep = _intent != null ? PlannerStep.complete : PlannerStep.preferences;
+                  _currentStep = _intent != null ? PlannerStep.complete : PlannerStep.describe;
                 });
               },
             ),
@@ -2172,15 +2189,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // ==========================================
   // PASO 0: DESCRIBE TU VIAJE (plan con IA)
   // ==========================================
-  static const Map<String, String> _missingLabels = {
-    'origin': 'Punto de inicio',
-    'destination': 'Punto final',
-    'transport_mode': 'Cómo te mueves',
-    'limit': 'Presupuesto o número de lugares',
-    'travel_date': 'Fecha',
-    'schedule': 'Horario',
-  };
-
   Widget _buildDescribeStep(bool isMobile) {
     final text = _customMoodController.plainText.trim();
     final hasConflicts = _liveConflicts.isNotEmpty || _endpointIssues.isNotEmpty;
@@ -2338,6 +2346,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 ),
               ),
               ),
+              _buildTagsRow(),
               _buildAdminOptionsRow(),
               SizedBox(height: isMobile ? 4 : 8),
               // Controles avanzados: discretos, al final
@@ -2347,17 +2356,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 spacing: 4,
                 runSpacing: 2,
                 children: [
-                  TextButton.icon(
-                    onPressed: _intentLoading
-                        ? null
-                        : () => setState(() {
-                              _manualMode = false;
-                              _currentStep = PlannerStep.startingPoint;
-                            }),
-                    icon: const Icon(Icons.tune_rounded, size: 16),
-                    label: const Text('Formulario completo'),
-                    style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText),
-                  ),
                   TextButton.icon(
                     onPressed: _intentLoading
                         ? null
@@ -2749,6 +2747,15 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           if (!_customMoodController.chips.any((c) => c.kind == 'layer' && c.data?['layer'] == key))
             (icon, label, () => _placeChip(PromptChip(kind: 'layer', text: words, label: label, icon: icon, pinned: true,
                 data: {'layer': key}), null)),
+      ]),
+      // Gustos: etiquetas que la persona elige a mano (van aparte del texto, en `tags`)
+      ('Gustos', Icons.local_offer_outlined, [
+        for (final t in _moodTagKeywords.keys)
+          if (!_activeTags.contains(t))
+            (Icons.add_rounded, t, () => setState(() {
+                  _dismissedTags.remove(t);
+                  _pickedTags.add(t);
+                })),
       ]),
       ('Con quién', Icons.groups_rounded, [
         (Icons.group_add_rounded, 'Amigos', _addFriendsChip),
@@ -3540,6 +3547,35 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     });
   }
 
+  /// Gustos del día, bajo la caja: los que salen del texto y los elegidos a mano. Con × se quitan
+  /// (uno detectado queda como descartado: dismissed_tags; uno elegido deja de mandarse).
+  Widget _buildTagsRow() {
+    final active = _activeTags;
+    if (active.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Text('Tu día incluye', style: OhtliUi.body(size: 12)),
+        for (final t in active)
+          InputChip(
+            key: ValueKey('tag_$t'),
+            label: Text(t),
+            labelStyle: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: OhtliColors.accentText),
+            backgroundColor: OhtliColors.stormyTeal.withValues(alpha: 0.08),
+            side: BorderSide(color: OhtliColors.stormyTeal.withValues(alpha: 0.3)),
+            shape: const StadiumBorder(),
+            visualDensity: VisualDensity.compact,
+            deleteIcon: const Icon(Icons.close_rounded, size: 14),
+            deleteButtonTooltipMessage: 'Quitar',
+            onDeleted: () => setState(() {
+              _pickedTags.remove(t);
+              if (_detectedTags.contains(t)) _dismissedTags.add(t);
+            }),
+          ),
+      ]),
+    );
+  }
+
   /// Lo que el administrador fijó, bajo la caja: se quita con su ×.
   Widget _buildAdminOptionsRow() {
     if (!isSuperUser() || _adminOptions.isEmpty) return const SizedBox.shrink();
@@ -4159,8 +4195,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       _showAllDetail = false;
     });
     if (_companions == 'amigos') _loadFriendOptions();
-    if (_askFields.isEmpty && _completeReady) {
-      // Nada que preguntar: directo a calcular
+    if (_askFields.isEmpty && _completeReady && _understoodParts.isEmpty) {
+      // Nada que preguntar ni que avisar: directo a calcular
       if (_isAiGroup) {
         setState(() => _currentStep = PlannerStep.complete);
       } else {
@@ -4268,6 +4304,8 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         filled.add('destination');
       }
       _prefilled = filled;
+      _fills = it.fills;
+      _touchedFills.clear();
       _intent = it;
       _readingReviewed = false;
       _intentSnapshot = _planSignature();
@@ -4297,6 +4335,96 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   /// misma fijó sin ubicarlo (p. ej. «ida y vuelta» sin decir desde dónde). Lo demás (forma, medio,
   /// presupuesto, horario, punto de partida) queda a libre criterio de los agentes, con lo que la
   /// persona suele hacer; «Ver todo el detalle» lo muestra para quien quiera fijarlo.
+  // «Esto entendí»: qué control abre cada campo del relleno en «Completa tu plan».
+  static const Map<String, String> _fillSection = {
+    'transport_mode': 'transport_mode',
+    'schedule': 'schedule',
+    'limit': 'limit',
+    'budget_strategy': 'limit',
+    'shape': 'shape',
+  };
+
+  /// Partes de «Esto entendí»: lo que el motor llenará por su cuenta (se puede tocar para cambiarlo),
+  /// y de dónde sale y por qué zona va, si la descripción lo dijo.
+  List<UnderstoodPart> get _understoodParts {
+    final fills = [
+      for (final f in _fills)
+        if (!_touchedFills.contains(f.field) && !_prefilled.contains(f.field)) f,
+    ];
+    if (fills.isEmpty) return const [];
+    return [
+      for (final f in fills)
+        UnderstoodPart(f.field, f.text,
+            hint: f.source == 'habitual' ? 'Es lo que sueles pedir. Toca para cambiarlo.' : 'Lo elegimos por ti. Toca para cambiarlo.',
+            onTap: () => _openFill(f)),
+      if (_prefilled.contains('origin') && _selectedOriginName.trim().isNotEmpty && !_askFields.contains('endpoints'))
+        UnderstoodPart('origin', 'desde ${_selectedOriginName.trim()}',
+            hint: 'Toca para cambiar el inicio.',
+            onTap: () => setState(() => _askFields = {..._askFields, 'endpoints'})),
+      if ((_zoneName ?? '').trim().isNotEmpty) UnderstoodPart('zone', 'zona ${_zoneName!.trim()}'),
+    ];
+  }
+
+  /// Tocar una parte de «Esto entendí»: el control arranca en lo que el motor iba a poner, se abre
+  /// en esta misma vista y el dato cuenta como definido por la persona.
+  void _openFill(IntentFill f) {
+    setState(() {
+      _applyFillValue(f);
+      _touchedFills.add(f.field);
+      _askFields = {..._askFields, _fillSection[f.field]!};
+    });
+  }
+
+  void _applyFillValue(IntentFill f) {
+    final v = f.value;
+    switch (f.field) {
+      case 'transport_mode':
+        if (v is String && kPlannerModes.any((m) => m.id == v)) {
+          _selectedTransportMode = v;
+          _transportModeTouched = true;
+        }
+      case 'schedule':
+        final t = f.times;
+        if (t != null) {
+          TimeOfDay parse(String x) => TimeOfDay(hour: int.parse(x.split(':')[0]), minute: int.parse(x.split(':')[1]));
+          _startTime = parse(t.$1);
+          _endTime = parse(t.$2);
+        }
+      case 'limit':
+        final budget = v is num ? v : (v is Map ? v['budget'] : null);
+        final places = v is Map ? v['max_places'] : null;
+        if (v is Map && v['limit_by'] == 'places' && places is num) {
+          _limitBy = 'places';
+          _maxPlaces = places.toInt().clamp(2, 8);
+        } else if (budget is num && budget > 0) {
+          _limitBy = 'budget';
+          _budgetMxn = budget.toDouble();
+          _budgetController.text = budget.toStringAsFixed(0);
+          _budgetTouched = true;
+        }
+      case 'budget_strategy':
+        if (v == 'ahorro' || v == 'presupuesto') _budgetStrategy = v as String;
+      case 'shape':
+        // Las mismas formas que se mandan al motor (core/topology.py)
+        switch (v) {
+          case 'anillo':
+            _selectedTopology = 'anillo';
+          case 'radio':
+            _selectedTopology = 'radio';
+            _openEnds = 'inicio';
+          case 'fin':
+            _selectedTopology = 'radio';
+            _openEnds = 'fin';
+          case 'elipse':
+            _selectedTopology = 'radio';
+            _openEnds = 'ambos';
+          case 'libre':
+            _selectedTopology = 'radio';
+            _openEnds = 'libre';
+        }
+    }
+  }
+
   Set<String> _computeAskFields(TripIntent it) {
     return {
       if (_placesToConfirm.isNotEmpty) 'confirm_places',
@@ -4519,13 +4647,16 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           _buildRequiredPlacesSurface(),
         ]),
     ];
+    final understood = _understoodParts;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Expanded(child: Text('Solo nos falta un paso más', style: OhtliUi.title(size: isMobile ? 24 : 30))),
+            Expanded(
+                child: Text(_askFields.isEmpty && understood.isNotEmpty ? 'Esto entendí' : 'Solo nos falta un paso más',
+                    style: OhtliUi.title(size: isMobile ? 24 : 30))),
             TextButton(
               onPressed: () => setState(() => _showAllDetail = !_showAllDetail),
               style: TextButton.styleFrom(foregroundColor: OhtliColors.subtleText, padding: const EdgeInsets.symmetric(horizontal: 8)),
@@ -4534,7 +4665,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             ),
           ],
         ),
-        if (!_showAllDetail && _freeLabels.isNotEmpty) ...[
+        if (understood.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          UnderstoodLine(key: const ValueKey('understood_line'), parts: understood, showLabel: _askFields.isNotEmpty),
+        ] else if (!_showAllDetail && _freeLabels.isNotEmpty) ...[
           const SizedBox(height: 10),
           Text('Lo que no mencionaste (${_freeLabels.join(', ')}) lo elegimos según lo que sueles hacer.',
               style: OhtliUi.body(size: 13)),
@@ -4554,68 +4688,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           ),
         ),
       ],
-    );
-  }
-
-  /// Resumen arriba del formulario: qué se llenó con la descripción y qué falta revisar.
-  Widget _buildIntentSummary({bool showMissing = true}) {
-    final it = _intent!;
-    final missing = <String>{
-      for (final m in it.missing)
-        if (!_prefilled.contains(m) && _missingLabels.containsKey(m)) _missingLabels[m]!,
-      if (_fixesOrigin && _selectedOriginCoords == null) _missingLabels['origin']!,
-      if (_needsDate) _missingLabels['travel_date']!,
-    }.toList();
-    final got = <String>[
-      if (_prefilled.contains('origin')) 'Inicio: $_selectedOriginName',
-      if (_prefilled.contains('destination')) 'Final: $_destinationName',
-      if (_prefilled.contains('transport_mode'))
-        kPlannerModes.firstWhere((m) => m.id == _selectedTransportMode).label,
-      if (_prefilled.contains('limit'))
-        _limitBy == 'places' ? '$_maxPlaces lugares' : '\$${_budgetMxn.toStringAsFixed(0)} por persona',
-      if (_prefilled.contains('travel_date')) _shortDate(_selectedTravelDate),
-      if (_scheduleSet) '${_fmtTime(_startTime!)} a ${_fmtTime(_endTime!)}',
-      for (final p in _requiredPlaces) p.name,
-    ];
-    return OhtliSurface(
-      radius: 20,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            Icon(Icons.auto_awesome_rounded, size: 16, color: OhtliColors.accentText),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(got.isEmpty ? 'Usamos tu descripción como estilo del día' : 'Lo llenamos con tu descripción',
-                  style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
-            ),
-            TextButton(
-              onPressed: () => setState(() => _currentStep = PlannerStep.describe),
-              child: Text('Editar', style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: OhtliColors.accentText)),
-            ),
-          ]),
-          if (got.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final g in got)
-                Chip(
-                  avatar: Icon(Icons.check_rounded, size: 15, color: OhtliColors.accentText),
-                  label: Text(g),
-                  labelStyle: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.accentText),
-                  backgroundColor: OhtliColors.stormyTeal.withValues(alpha: 0.10),
-                  side: BorderSide.none,
-                  shape: const StadiumBorder(),
-                  visualDensity: VisualDensity.compact,
-                ),
-            ]),
-          ],
-          if (showMissing && missing.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text('Revisa y completa: ${missing.join(' · ')}', style: OhtliUi.body(size: 12.5)),
-          ],
-        ],
-      ),
     );
   }
 
@@ -5434,7 +5506,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             ),
           ),
           TextButton(
-            onPressed: () => setState(() => _manualMode = !_manualMode),
+            onPressed: () => setState(() {
+              _manualMode = false;
+              _currentStep = PlannerStep.describe;
+            }),
             style: TextButton.styleFrom(foregroundColor: OhtliColors.accentText),
             child: Text(ai ? 'Hacerlo yo' : 'Usar IA', style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700)),
           ),
@@ -5448,10 +5523,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildModeBanner(),
-        if (!_manualMode && _intent != null) ...[
-          const SizedBox(height: 16),
-          _buildIntentSummary(),
-        ],
         const SizedBox(height: 20),
         Text('¿Desde dónde inicia tu recorrido?', style: OhtliUi.title(size: isMobile ? 24 : 30)),
         const SizedBox(height: 6),
@@ -6008,65 +6079,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     );
   }
 
-  Widget _buildPreferencesStep(bool isMobile) {
-    if (_manualMode) return _buildManualDateStep(isMobile);
-    Widget label(String text) => Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Text(text, style: OhtliUi.eyebrow(OhtliColors.subtleText)),
-        );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('¿Cuál es la vibra y el presupuesto de tu día?', style: OhtliUi.title(size: isMobile ? 24 : 30)),
-        const SizedBox(height: 6),
-        Text('Cuéntanos qué te late hoy y cuánto quieres gastar. Con eso te proponemos varias rutas para elegir.',
-            style: OhtliUi.body(size: 14)),
-        const SizedBox(height: 28),
-
-        // Fecha del viaje
-        label('FECHA DEL VIAJE'),
-        _buildTravelDateSurface(),
-        const SizedBox(height: 28),
-        label('HORARIO'),
-        _buildScheduleSurface(),
-        const SizedBox(height: 28),
-        label('INDICACIONES'),
-        _buildDirectionsToggle(),
-        if (_requiredPlaces.isNotEmpty || _placesNotFound.isNotEmpty) ...[
-          const SizedBox(height: 28),
-          label('LUGARES QUE SÍ O SÍ QUIERES VISITAR'),
-          _buildRequiredPlacesSurface(),
-        ],
-        if (_isAiGroup) ...[
-          const SizedBox(height: 18),
-          label('PLAZOS DEL GRUPO'),
-          _buildGroupDeadlines(),
-        ],
-        const SizedBox(height: 28),
-
-        // Qué limita el plan: presupuesto o número de lugares
-        _buildLimitSection(),
-        const SizedBox(height: 28),
-
-        // Estilo del día: el texto manda; las etiquetas se suman solas al detectarse o al elegirse
-        label('ESTILO DEL DÍA'),
-        _buildMoodComposer(isMobile),
-        const SizedBox(height: 28),
-
-        // Lanzar generación con IA
-        Align(
-          alignment: Alignment.centerRight,
-          child: OhtliPrimaryButton(
-            label: _isAiGroup ? 'Invitar y esperar respuestas' : 'Calcular opciones de viaje',
-            icon: _isAiGroup ? Icons.groups_rounded : Icons.auto_awesome_rounded,
-            highlight: true,
-            loading: _isAiGroup && _isSavingTrip,
-            onPressed: _isAiGroup ? (_isSavingTrip || !_groupDeadlinesFit ? null : _createAiGroup) : _launchBlackboardJob,
-          ),
-        ),
-      ],
-    );
-  }
+  /// Último paso del plan a mano: la fecha. (El plan con IA ya no pasa por aquí: sale de
+  /// «Cuéntanos tu viaje» y «Esto entendí».)
+  Widget _buildPreferencesStep(bool isMobile) => _buildManualDateStep(isMobile);
 
   Widget _plannerNote(IconData icon, String text) => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -6133,115 +6148,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
 
   /// Estilo del día: un solo campo para escribir la idea; debajo, las etiquetas que se
   /// detectan en el texto (o que se eligen) y sugerencias en una fila que se desliza.
-  Widget _buildMoodComposer(bool isMobile) {
-    final active = _activeTags;
-    final suggestions = [for (final t in _moodTagKeywords.keys) if (!active.contains(t)) t];
-    return OhtliSurface(
-      radius: 22,
-      padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TextField(
-            controller: _customMoodController,
-            minLines: isMobile ? 3 : 2,
-            maxLines: 6,
-            style: GoogleFonts.inter(fontSize: 15, color: OhtliColors.onyx, height: 1.5),
-            cursorColor: OhtliColors.stormyTeal,
-            decoration: InputDecoration(
-              hintText: 'Cuéntanos tu día ideal: qué quieres ver, comer o sentir…',
-              hintStyle: GoogleFonts.inter(fontSize: 14.5, color: OhtliColors.subtleText),
-              border: InputBorder.none,
-              isDense: true,
-            ),
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  active.isEmpty ? 'Las etiquetas aparecen solas al escribir, o elige abajo.' : 'Tu día incluye',
-                  style: OhtliUi.body(size: 12),
-                ),
-              ),
-              TextButton.icon(
-                onPressed: _ideaLoading ? null : _giveMoodIdea,
-                icon: _ideaLoading
-                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: OhtliColors.stormyTeal))
-                    : const Icon(Icons.auto_awesome_rounded, size: 16),
-                label: Text(_ideaLoading ? 'Pensando…' : 'Dame una idea'),
-                style: TextButton.styleFrom(
-                  foregroundColor: OhtliColors.accentText,
-                  backgroundColor: OhtliColors.stormyTeal.withValues(alpha: 0.10),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                  shape: const StadiumBorder(),
-                  textStyle: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700),
-                ),
-              ),
-            ],
-          ),
-          if (active.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final t in active)
-                  InputChip(
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    visualDensity: VisualDensity.compact,
-                    label: Text(t),
-                    selected: true,
-                    showCheckmark: false,
-                    labelStyle: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700, color: OhtliColors.accentText),
-                    selectedColor: OhtliColors.stormyTeal.withValues(alpha: 0.14),
-                    side: BorderSide(color: OhtliColors.stormyTeal.withValues(alpha: 0.35)),
-                    shape: const StadiumBorder(),
-                    deleteIcon: const Icon(Icons.close_rounded, size: 15),
-                    deleteIconColor: OhtliColors.accentText,
-                    deleteButtonTooltipMessage: 'Quitar $t',
-                    onDeleted: () => setState(() {
-                      _pickedTags.remove(t);
-                      _dismissedTags.add(t);
-                    }),
-                  ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 12),
-          // Sugerencias en una fila que se desliza, recortada al borde de la tarjeta
-          SizedBox(
-            height: 40,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              clipBehavior: Clip.hardEdge,
-              itemCount: suggestions.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (_, i) {
-                final t = suggestions[i];
-                return ActionChip(
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  visualDensity: VisualDensity.compact,
-                  avatar: Icon(Icons.add_rounded, size: 15, color: OhtliColors.subtleText),
-                  label: Text(t),
-                  labelStyle: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.onyx),
-                  backgroundColor: OhtliColors.innerCardBg,
-                  side: BorderSide(color: OhtliColors.cardBorder),
-                  shape: const StadiumBorder(),
-                  onPressed: () => setState(() {
-                    _dismissedTags.remove(t);
-                    _pickedTags.add(t);
-                  }),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   String _transportModeHint(String id) {
     switch (id) {
       case 'bike':
@@ -6258,91 +6164,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         return 'Todo el recorrido a pie, en un radio cercano a tu punto de partida.';
     }
   }
-
-  // Ideas de ejemplo por estilo para "Dame una idea"
-  static const Map<String, List<String>> _moodIdeas = {
-    'Bohemio y Cafés': [
-      'Una mañana tranquila entre cafés de especialidad, librerías de viejo y calles arboladas para caminar sin prisa.',
-      'Café de olla para empezar, una galería pequeña y terminar con pan dulce en una terraza con buena vista.',
-      'Barrios bohemios, cafeterías con historia y alguna tienda de vinilos para perderme un rato.',
-    ],
-    'Muralismo e Historia': [
-      'Murales de Rivera y Orozco, edificios coloniales y un buen lugar para comer cerca del Centro.',
-      'Quiero entender la historia de la ciudad a través de su arte público y sus museos más emblemáticos.',
-      'Un recorrido por palacios y murales con pausas para un café y algo típico.',
-    ],
-    'Cantinas Tradicionales': [
-      'Tarde de cantinas clásicas con botana, música en vivo y algo de historia entre una y otra.',
-      'Probar pulque y mezcal en lugares de tradición, caminando entre barrios con carácter.',
-      'Empezar con una comida corrida y terminar en una cantina con mucho ambiente.',
-    ],
-    'Senderos Verdes y Calma': [
-      'Un día al aire libre entre parques, jardines y lagos, con poco tráfico y ritmo relajado.',
-      'Caminar por bosques urbanos, sentarme a leer y comer algo ligero cerca de la naturaleza.',
-      'Viveros, jardines botánicos y miradores para desconectarme de la ciudad.',
-    ],
-    'Gastronomía y Mercados': [
-      'Recorrer mercados tradicionales probando antojitos, frutas y dulces mexicanos.',
-      'Tacos, tortas y un buen postre, visitando fondas y mercados con historia.',
-      'Comer como local: mercado por la mañana, fonda al mediodía y café por la tarde.',
-    ],
-    'Arquitectura y Museos': [
-      'Museos de arte y arquitectura moderna con edificios icónicos y buenas vistas.',
-      'Un día de museos con pausas en cafés de diseño y paseos por avenidas emblemáticas.',
-      'Ver contrastes entre lo colonial y lo contemporáneo, terminando en un mirador.',
-    ],
-  };
-
-  bool _ideaLoading = false;
-  final List<String> _givenIdeas = [];
-
-  /// Todo lo elegido en el asistente, para que la idea encaje con el plan.
-  Map<String, dynamic> _ideaContext() => {
-        'origin_name': _fixesOrigin && _selectedOriginName.trim().isNotEmpty ? _selectedOriginName.trim() : null,
-        'destination_name': _fixesDestination && _destinationName.trim().isNotEmpty ? _destinationName.trim() : null,
-        'topology': _selectedTopology,
-        'open_ends': _openEnds,
-        'transport_mode': _selectedTransportMode,
-        'limit_by': _limitBy == 'places' ? 'places' : 'budget',
-        if (_limitBy == 'places') 'max_places': _maxPlaces else 'budget': _budgetMxn,
-        'budget_strategy': _budgetStrategy,
-        'travel_date': _selectedTravelDate.toIso8601String(),
-        'companions': _companions,
-        'with_kids': _withKids,
-        if (_companions == 'amigos') 'group_size': _invitedIds.length + 1,
-        'tags': _activeTags,
-        'current_text': _customMoodController.plainText.trim(),
-        'previous_ideas': _givenIdeas.length > 6 ? _givenIdeas.sublist(_givenIdeas.length - 6) : _givenIdeas,
-      };
-
-  /// Idea del día redactada con Gemini a partir del plan; si el motor no responde, una de respaldo.
-  Future<void> _giveMoodIdea() async {
-    if (_ideaLoading) return;
-    setState(() => _ideaLoading = true);
-    final idea = await MoodIdeaService.fetch(_ideaContext());
-    if (!mounted) return;
-    setState(() {
-      _ideaLoading = false;
-      _customMoodController.setPlain(idea ?? _fallbackIdea());
-      _givenIdeas.add(_customMoodController.plainText);
-      _dismissedTags.clear();
-    });
-  }
-
-  String _fallbackIdea() {
-    final all = [for (final l in _moodIdeas.values) ...l];
-    // Primero las ideas que hablan de lo que ya marcó la persona
-    final related = _activeTags.isEmpty
-        ? all
-        : all.where((idea) {
-            final f = _fold(idea);
-            return _activeTags.any((t) => _moodTagKeywords[t]!.any((k) => keywordIn(f, k)));
-          }).toList();
-    final pool = related.isEmpty ? all : related;
-    return pool[_ideaIndex++ % pool.length];
-  }
-
-
 
   Widget _buildTopologyOption({
     required String key,
