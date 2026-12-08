@@ -3995,7 +3995,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       return;
     }
     setState(() => _detecting = true);
-    final it = await TripIntentService.interpret(plain, near: _selectedOriginCoords, fast: true);
+    TripIntent? it;
+    try {
+      it = await TripIntentService.interpret(plain, near: _selectedOriginCoords, fast: true);
+    } on TripIntentRejected {
+      it = null; // cuenta o red bloqueadas: se avisa al pulsar «Armar mi plan»
+    }
     if (!mounted) return;
     if (seq == _detectSeq) setState(() => _detecting = false);
     if (seq != _detectSeq || plain != _customMoodController.plainText) return;
@@ -4135,12 +4140,40 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     }
   }
 
+  /// El motor rechazó el texto (intento de darle instrucciones al asistente) o la cuenta está
+  /// suspendida: se explica y, si se suspendió, se cierra la sesión.
+  Future<void> _showIntentRejected(TripIntentRejected r) async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !r.suspended,
+      builder: (ctx) => AlertDialog(
+        icon: Icon(r.code == 'texto_rechazado' ? Icons.shield_outlined : Icons.block_rounded, color: OhtliColors.warning),
+        title: Text(switch (r.code) {
+          'cuenta_suspendida' => 'Cuenta suspendida',
+          'red_bloqueada' => 'Conexión bloqueada',
+          _ => 'No usamos ese texto',
+        }),
+        content: Text(r.message, style: GoogleFonts.inter(height: 1.45)),
+        actions: [FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(r.suspended ? 'Cerrar sesión' : 'Entendido'))],
+      ),
+    );
+    if (r.suspended) await FirebaseAuth.instance.signOut();
+  }
+
   Future<void> _analyzeDescription({bool ignoreConflicts = false}) async {
     final text = _customMoodController.plainText.trim();
     if (text.length < 3) return;
     _detectTimer?.cancel();
     setState(() => _intentLoading = true);
-    final read = await TripIntentService.interpret(text, near: _selectedOriginCoords);
+    TripIntent? read;
+    try {
+      read = await TripIntentService.interpret(text, near: _selectedOriginCoords);
+    } on TripIntentRejected catch (r) {
+      if (!mounted) return;
+      setState(() => _intentLoading = false);
+      await _showIntentRejected(r);
+      return;
+    }
     if (!mounted) return;
     // Lo dejado como texto sigue siendo parte de la intención (categorías, tono, datos); solo los
     // conflictos que se dejaron como texto se omiten

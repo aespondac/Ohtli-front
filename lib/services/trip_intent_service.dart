@@ -33,11 +33,45 @@ class TripIntentService {
         if (res.statusCode == 200) {
           return TripIntent.fromJson(jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>);
         }
+        final rejected = TripIntentRejected.fromResponse(res.statusCode, res.bodyBytes);
+        if (rejected != null) throw rejected;
         if (res.statusCode >= 400 && res.statusCode < 500) return null;
+      } on TripIntentRejected {
+        rethrow;
       } catch (_) {}
     }
     return null;
   }
+}
+
+/// El motor rechazó el texto por parecer un intento de darle instrucciones al asistente (422
+/// `texto_rechazado`) o la cuenta o su red están suspendidas (403 `cuenta_suspendida` /
+/// `red_bloqueada`). Motor: core/abuse.py.
+class TripIntentRejected implements Exception {
+  final String code;
+  final String message;
+  final int strikes;
+  final int limit;
+  const TripIntentRejected(this.code, this.message, {this.strikes = 0, this.limit = 0});
+
+  bool get suspended => code == 'cuenta_suspendida';
+
+  static TripIntentRejected? fromResponse(int status, List<int> bodyBytes) {
+    if (status != 422 && status != 403) return null;
+    try {
+      final detail = (jsonDecode(utf8.decode(bodyBytes)) as Map)['detail'];
+      if (detail is! Map) return null;
+      final code = '${detail['code'] ?? ''}';
+      if (!const {'texto_rechazado', 'cuenta_suspendida', 'red_bloqueada'}.contains(code)) return null;
+      return TripIntentRejected(code, '${detail['message'] ?? ''}',
+          strikes: (detail['strikes'] as num?)?.toInt() ?? 0, limit: (detail['limit'] as num?)?.toInt() ?? 0);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  String toString() => message;
 }
 
 /// Lugar del catálogo (botón «+ Lugar»).

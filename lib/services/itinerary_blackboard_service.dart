@@ -1,3 +1,4 @@
+import 'trip_intent_service.dart' show TripIntentRejected;
 import 'user_private_data.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -209,6 +210,12 @@ class ItineraryBlackboardService {
         // Límite de rutas por hora (429): el otro servidor diría lo mismo, no se reintenta
         if (res.statusCode == 429) {
           limitMessage = rateLimitMessage(int.tryParse(res.headers['retry-after'] ?? ''));
+          break;
+        }
+        // Texto rechazado por el guardia contra inyección, o cuenta/red suspendida (core/abuse.py)
+        final rejected = TripIntentRejected.fromResponse(res.statusCode, res.bodyBytes);
+        if (rejected != null) {
+          limitMessage = rejected.message;
           break;
         }
       } catch (err) {

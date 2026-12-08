@@ -12,6 +12,7 @@ import '../../theme/colors.dart';
 import '../../widgets/deferred_view.dart';
 import '../../widgets/maintenance_gate.dart';
 import '../trips/trip_screens.dart' deferred as trips;
+import 'abuse_page.dart';
 import 'admin_inbox_page.dart';
 import 'explore_featured_page.dart';
 import 'limbo_page.dart';
@@ -329,6 +330,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
       _toolRow(Icons.manage_search_rounded, 'Auditoría de viajes', 'Por qué un viaje no cumplió lo pedido', () => _open(const TripAuditPage())),
       _toolRow(Icons.restore_from_trash_rounded, 'Lugares fuera del catálogo', 'Los que sacaron el administrador o el Recolector; devuélvelos',
           () => _open(const LimboPage())),
+      _toolRow(Icons.gpp_maybe_outlined, 'Cuentas sancionadas', 'Intentos de manipular al asistente; devuelve cuentas',
+          () => _open(const AbusePage())),
       _toolRow(Icons.construction_rounded, 'Mantenimiento', 'Programar ventanas y el mensaje del aviso', () => _open(const MaintenancePage())),
     ];
     return Container(
