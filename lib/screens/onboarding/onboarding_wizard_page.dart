@@ -203,7 +203,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   // Lugares ya mostrados en los pares: no se repiten al recargar
   final Set<String> _pairShown = {};
   int _pairReroll = 0;
-  // La persona prefirió buscar por su cuenta
+  // La persona pidió buscar un lugar por su cuenta
   bool _pairsSkipped = false;
   List<Poi> _catalog = const [];
   bool _catalogLoading = false;
@@ -1275,10 +1275,60 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         Center(
           child: TextButton(
             onPressed: () => setState(() => _pairsSkipped = true),
-            child: Text("Prefiero buscar mis lugares",
+            child: Text("Buscar un lugar en específico",
                 style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.subtleText)),
           ),
         ),
+      ],
+    );
+  }
+
+  /// Al terminar los pares: cuántos se sumaron, otra ronda o buscar uno en específico.
+  Widget _buildPairsDone() {
+    final n = _seedPlaceIds.length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        const SizedBox(height: 24),
+        Container(
+          width: 64,
+          height: 64,
+          decoration: BoxDecoration(color: OhtliColors.stormyTeal, shape: BoxShape.circle),
+          child: const Icon(Icons.check_rounded, size: 34, color: Colors.white),
+        ),
+        const SizedBox(height: 16),
+        Text(n == 0 ? "Listo" : (n == 1 ? "Listo, sumaste 1 lugar" : "Listo, sumaste $n lugares"),
+            textAlign: TextAlign.center,
+            style: GoogleFonts.outfit(fontSize: 24, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
+        const SizedBox(height: 6),
+        Text("Se guardaron en Mis lugares. Puedes seguir o elegir más.",
+            textAlign: TextAlign.center,
+            style: GoogleFonts.inter(fontSize: 14, color: OhtliColors.subtleText)),
+        const SizedBox(height: 22),
+        FilledButton.icon(
+          onPressed: () => setState(() {
+            // Otra ronda con lugares que no se han mostrado
+            _pairs = null;
+            _pairCats.clear();
+            _pairIndex = 0;
+            _pairReroll++;
+          }),
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: Text("Ver otros dos", style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
+          style: FilledButton.styleFrom(
+            backgroundColor: OhtliColors.stormyTeal,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            shape: const StadiumBorder(),
+          ),
+        ),
+        const SizedBox(height: 8),
+        TextButton.icon(
+          onPressed: () => setState(() => _pairsSkipped = true),
+          icon: Icon(Icons.search_rounded, size: 18, color: OhtliColors.accentText),
+          label: Text("Buscar un lugar en específico",
+              style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
+        ),
+        const SizedBox(height: 24),
       ],
     );
   }
@@ -1300,12 +1350,13 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           ),
           const SizedBox(height: 18),
           _buildContrastCard(width),
+        ] else if (!_pairsSkipped && _contrastPlaces.isNotEmpty) ...[
+          _buildPairsDone(),
         ] else ...[
         _buildStepHeader(
           eyebrow: "Empecemos por los lugares",
-          title: _pairsSkipped || _contrastPlaces.isEmpty ? "¿Qué lugares te llaman?" : "¿Quieres sumar más?",
-          description:
-              "Busca los que conoces o quieres conocer; toca «Ver» para conocer cada uno. Si alguno no va contigo, márcalo con el pulgar abajo. También puedes seguir sin agregar más.",
+          title: "Busca un lugar",
+          description: "Uno que conozcas o quieras conocer. Si alguno no va contigo, márcalo con el pulgar abajo.",
         ),
         const SizedBox(height: 18),
         TextField(
@@ -1333,8 +1384,18 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           ),
         ),
         const SizedBox(height: 14),
+        if (_placeQuery.trim().isEmpty)
+          Center(
+            child: TextButton.icon(
+              onPressed: () => setState(() => _pairsSkipped = false),
+              icon: Icon(Icons.compare_arrows_rounded, size: 18, color: OhtliColors.accentText),
+              label: Text("Volver a elegir entre dos",
+                  style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
+            ),
+          )
+        else ...[
         _buildGroupLabel(
-          _placeQuery.trim().isEmpty ? "Sugeridos para ti" : "Resultados",
+          "Resultados",
           trailing: _buildSelectionCounter(_seedPlaceIds.length),
         ),
         const SizedBox(height: 12),
@@ -1372,11 +1433,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
                 ),
             ],
           ),
-        const SizedBox(height: 12),
-        Text(
-          "Opcional, pero ayuda mucho: elige 3 o más.",
-          style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText),
-        ),
+        ],
         ],
       ],
     );
