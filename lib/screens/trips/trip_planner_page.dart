@@ -1313,7 +1313,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           if (_avoidCategories.isNotEmpty) 'avoid_categories': _avoidCategories.toList(),
           'stay_factor': ?_stayFactor,
           if (_withKids) 'with_kids': true,
-          if (_accessibilityTouched || _accessibility != null) 'accessibility': ?_accessibility,
+          // Accesibilidad: solo si el organizador la encendió a mano. Un «no» suyo no apaga la de un invitado
+          // (sin el campo el motor revisa el perfil de todos, el suyo incluido), y lo que viene solo de su
+          // perfil privado no queda en el grupo, que leen los invitados.
+          if (_accessibilityTouched && _accessibility == true) 'accessibility': true,
           if (_layers.isNotEmpty) 'layers': _layers.toList(),
           'lectura_id': ?_intent?.readingId,
           'lectura_revisada': ?readingReviewedFor(_intent?.readingId, _readingReviewed),
