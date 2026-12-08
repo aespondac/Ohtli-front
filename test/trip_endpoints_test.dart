@@ -206,4 +206,55 @@ void main() {
       expect(optionGoogleMapsUrl(route: const [], start: escom, travelMode: 'walking'), isEmpty);
     });
   });
+
+  group('traslados de una alternativa (Cómo llegar en planes)', () {
+    const tepepan = {'name': 'Arenal Tepepan', 'lat': 19.287, 'lng': -99.153};
+    final route = [
+      {'name': 'Casa Frisac', 'lat': 19.2930, 'lng': -99.1650, 'arrival_time': '18:25', 'departure_time': '19:40',
+        'travel_time_from_prev_mins': 25, 'travel_distance_from_prev_km': 1.9, 'transport_mode': 'walking'},
+      {'name': 'Kiosco', 'lat': 19.2932, 'lng': -99.1651, 'arrival_time': '19:41',
+        'travel_time_from_prev_mins': 1, 'travel_distance_from_prev_km': 0.02, 'transport_mode': 'walking'},
+      {'name': 'Jardín', 'location': {'lat': 19.2890, 'lng': -99.1690}, 'departure_time': '22:00',
+        'travel_time_from_prev_mins': 12, 'travel_distance_from_prev_km': 0.9, 'transport_mode': 'metro'},
+    ];
+
+    test('salida, tramos entre paradas y regreso, en orden', () {
+      final legs = optionLegs(
+          route: route, start: tepepan, end: tepepan,
+          finalLeg: {'to': 'origin', 'mins': 25, 'km': 1.8, 'transport_mode': 'walking'});
+      expect(legs.map((l) => l.kind), ['salida', 'entre', 'entre', 'regreso']);
+      final salida = legs.first;
+      expect(salida.fromName, 'Arenal Tepepan');
+      expect(salida.from, (lat: 19.287, lng: -99.153));
+      expect(salida.toName, 'Casa Frisac');
+      expect(salida.mins, 25);
+      expect(salida.leaveAt, '18:00', reason: 'llega 18:25 tras 25 min');
+      expect(legs[1].km, 0.02, reason: 'paradas pegadas: la tarjeta no ofrece Cómo llegar');
+      expect(legs[2].mode, 'metro');
+      expect(legs[2].to, (lat: 19.2890, lng: -99.1690), reason: 'ubicación en location');
+      expect(legs[2].leaveAt, '19:41');
+      expect(legs.last.toName, 'Arenal Tepepan');
+      expect(legs.last.leaveAt, '22:00');
+    });
+
+    test('sin inicio aparte ni último tramo: solo entre paradas', () {
+      final legs = optionLegs(route: route, start: {'lat': 19.2930, 'lng': -99.1650});
+      expect(legs.map((l) => l.kind), ['entre', 'entre']);
+    });
+
+    test('ruta abierta: el último tramo va al punto final', () {
+      final legs = optionLegs(
+          route: route, start: tepepan, end: const {'name': 'Bosque de Tlalpan', 'lat': 19.29, 'lng': -99.19},
+          finalLeg: {'to': 'destination', 'mins': 14, 'km': 1.1});
+      expect(legs.last.kind, 'final');
+      expect(legs.last.toName, 'Bosque de Tlalpan');
+      expect(legs.last.mode, 'walking');
+    });
+
+    test('ya en el fin (menos de 50 m) o sin paradas: sin ese tramo', () {
+      expect(optionLegs(route: route, end: tepepan, finalLeg: {'to': 'origin', 'km': 0.01}).map((l) => l.kind),
+          ['entre', 'entre']);
+      expect(optionLegs(route: const [], start: tepepan), isEmpty);
+    });
+  });
 }

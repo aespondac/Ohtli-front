@@ -35,7 +35,7 @@ import '../../services/trip_transfers.dart';
 import '../../services/route_paths.dart' show LatLng, optionPieces;
 import '../../services/route_directions.dart' show plannedDeparture;
 import '../../widgets/route_directions_sheet.dart';
-import '../../services/trip_endpoints.dart' show kSameEndpointMeters, metersBetween, optionEndpointsOf, optionGoogleMapsUrl;
+import '../../services/trip_endpoints.dart' show OptionLeg, optionEndpointsOf, optionGoogleMapsUrl, optionLegs;
 import '../../theme/cdmx_photos.dart';
 import '../../theme/colors.dart';
 import '../../widgets/ohtli_ui.dart';
@@ -748,46 +748,45 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     } catch (_) {}
   }
 
-  /// Ubicación de una parada del motor (en la parada o en `location`), para «Cómo llegar».
-  static LatLng? _stopPoint(Map s) {
-    for (final raw in [s, s['location'], s['coords'], s['coordinates']]) {
-      if (raw is! Map) continue;
-      final lat = raw['lat'] ?? raw['latitude'], lng = raw['lng'] ?? raw['longitude'];
-      if (lat is num && lng is num) return (lat: lat.toDouble(), lng: lng.toDouble());
-    }
-    return null;
-  }
-
   /// Día del plan: el de la solicitud (planes abiertos desde Mis viajes) o el del formulario.
   DateTime get _planTravelDate =>
       DateTime.tryParse((_routeRequest?['travel_date'] ?? '').toString()) ?? _selectedTravelDate;
 
+  /// Los traslados de una alternativa (salida, entre paradas y al fin), con lo que necesita su
+  /// «Cómo llegar»: los mismos en la tarjeta del carrusel y en el detalle.
+  List<OptionLeg> _planLegs(Map<String, dynamic> option) {
+    final ends = _optionEndpoints(option);
+    return optionLegs(
+      route: (option['route'] as List?) ?? const [],
+      start: ends.start,
+      end: ends.end,
+      finalLeg: option['final_leg'],
+      optionMode: option['transport_mode']?.toString(),
+    );
+  }
+
   /// «Cómo llegar» en un traslado del plan: la misma hoja que en los viajes (una ruta de Ohtli y una
   /// de Google Maps). El aviso sale la primera vez en cada plan.
-  Widget _planDirectionsButton({
-    required String fromName,
-    required LatLng? from,
-    required String toName,
-    required LatLng? to,
-    required String modeId,
-    String? leaveAt,
-    required bool isDark,
-  }) {
+  void _openPlanDirections(OptionLeg leg) {
     String query(String name, LatLng? p) => p != null ? '${p.lat},${p.lng}' : '$name, Ciudad de México';
+    showRouteDirectionsSheet(
+      context,
+      noticeScope: 'plan:${_activeJobId ?? 'nuevo'}',
+      fromLabel: leg.fromName,
+      toLabel: leg.toName,
+      origin: query(leg.fromName, leg.from),
+      destination: query(leg.toName, leg.to),
+      fromPoint: leg.from,
+      toPoint: leg.to,
+      modeId: normalizeTransferMode(plannerModeOf(leg.mode).id),
+      departure: plannedDeparture(_planTravelDate, leg.leaveAt),
+      isDark: OhtliSettings.instance.isDarkMode,
+    );
+  }
+
+  Widget _planDirectionsButton(OptionLeg leg, {required bool isDark}) {
     return TextButton.icon(
-      onPressed: () => showRouteDirectionsSheet(
-        context,
-        noticeScope: 'plan:${_activeJobId ?? 'nuevo'}',
-        fromLabel: fromName,
-        toLabel: toName,
-        origin: query(fromName, from),
-        destination: query(toName, to),
-        fromPoint: from,
-        toPoint: to,
-        modeId: normalizeTransferMode(modeId),
-        departure: plannedDeparture(_planTravelDate, leaveAt),
-        isDark: isDark,
-      ),
+      onPressed: () => _openPlanDirections(leg),
       style: TextButton.styleFrom(
         foregroundColor: isDark ? Color.lerp(OhtliColors.stormyTeal, Colors.white, 0.5) : OhtliColors.stormyTeal,
         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -7172,9 +7171,106 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     );
   }
 
-  // Trazado visual de la ruta en la tarjeta del carrusel
+  // Trazado visual de la ruta en la tarjeta del carrusel: las paradas y, entre ellas, cada traslado
+  // con su «Cómo llegar» (también la salida desde el inicio y la llegada al fin), como en el detalle.
   Widget _buildCardRouteTrail(List<dynamic> stops, Map<String, dynamic> option, int index) {
     if (stops.isEmpty) return const SizedBox.shrink();
+    final legs = _planLegs(option);
+    final salida = legs.where((l) => l.kind == 'salida').firstOrNull;
+    final entre = legs.where((l) => l.kind == 'entre').toList();
+    final fin = legs.where((l) => l.kind == 'final' || l.kind == 'regreso').firstOrNull;
+    String short(String s) => s.length > 20 ? '${s.substring(0, 18)}...' : s;
+
+    Widget stopChip(int i) {
+      final stop = stops[i] as Map<String, dynamic>;
+      final stopName = (stop['name'] ?? 'Lugar').toString();
+      return InkWell(
+        onTap: () => _openStopPoiModal(stop),
+        borderRadius: BorderRadius.circular(30),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(color: Colors.white.withOpacity(0.12)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 16,
+                height: 16,
+                decoration: const BoxDecoration(color: OhtliColors.stormyTeal, shape: BoxShape.circle),
+                child: Center(
+                  child: Text('${i + 1}', style: GoogleFonts.inter(fontSize: 9, fontWeight: FontWeight.w900, color: Colors.white)),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(short(stopName), style: GoogleFonts.inter(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Inicio o fin del recorrido cuando es un punto aparte de las paradas.
+    Widget endChip(IconData icon, String name) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 13, color: OhtliColors.stormyTeal),
+              const SizedBox(width: 5),
+              Text(short(name), style: GoogleFonts.inter(fontSize: 11, color: Colors.white70, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        );
+
+    // Un traslado: su medio y minutos; al tocarlo, «Cómo llegar». Entre paradas pegadas (menos de
+    // 50 m) no hay camino que indicar.
+    Widget legPill(OptionLeg? leg) {
+      if (leg == null) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Icon(Icons.arrow_forward_rounded, color: Colors.white.withOpacity(0.4), size: 13),
+        );
+      }
+      final canRoute = leg.km > 0.05;
+      final pill = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+        decoration: BoxDecoration(
+          color: OhtliColors.stormyTeal.withValues(alpha: canRoute ? 0.3 : 0.12),
+          borderRadius: BorderRadius.circular(30),
+          border: Border.all(color: OhtliColors.stormyTeal.withValues(alpha: canRoute ? 0.65 : 0.25)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(plannerModeOf(leg.mode).icon, size: 12, color: Colors.white70),
+            const SizedBox(width: 3),
+            Text('${leg.mins} min', style: GoogleFonts.inter(fontSize: 10.5, fontWeight: FontWeight.w700, color: Colors.white)),
+            if (canRoute) ...[
+              const SizedBox(width: 3),
+              const Icon(Icons.directions_rounded, size: 12, color: Colors.white),
+            ],
+          ],
+        ),
+      );
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 5),
+        child: !canRoute
+            ? pill
+            : Tooltip(
+                message: 'Cómo llegar a ${leg.toName}',
+                child: InkWell(onTap: () => _openPlanDirections(leg), borderRadius: BorderRadius.circular(30), child: pill),
+              ),
+      );
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -7228,74 +7324,17 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: stops.asMap().entries.map((entry) {
-                final i = entry.key;
-                final stop = entry.value as Map<String, dynamic>;
-                final stopName = (stop['name'] ?? 'Lugar').toString();
-                final isLast = i == stops.length - 1;
-
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    InkWell(
-                      onTap: () {
-                        _openStopPoiModal(stop);
-                      },
-                      borderRadius: BorderRadius.circular(30),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(30),
-                          border: Border.all(color: Colors.white.withOpacity(0.12)),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 16,
-                              height: 16,
-                              decoration: const BoxDecoration(
-                                color: OhtliColors.stormyTeal,
-                                shape: BoxShape.circle,
-                              ),
-                              child: Center(
-                                child: Text(
-                                  '${i + 1}',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.w900,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              stopName.length > 20 ? '${stopName.substring(0, 18)}...' : stopName,
-                              style: GoogleFonts.inter(
-                                fontSize: 11,
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (!isLast) ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: Icon(
-                          Icons.arrow_forward_rounded,
-                          color: Colors.white.withOpacity(0.4),
-                          size: 13,
-                        ),
-                      ),
-                    ],
-                  ],
-                );
-              }).toList(),
+              children: [
+                if (salida != null) ...[endChip(Icons.trip_origin_rounded, salida.fromName), legPill(salida)],
+                for (int i = 0; i < stops.length; i++) ...[
+                  stopChip(i),
+                  if (i < stops.length - 1) legPill(i < entre.length ? entre[i] : null),
+                ],
+                if (fin != null) ...[
+                  legPill(fin),
+                  endChip(fin.kind == 'regreso' ? Icons.u_turn_left_rounded : Icons.flag_rounded, fin.toName),
+                ],
+              ],
             ),
           ),
         ],
@@ -7648,9 +7687,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       );
     }
 
+    // Los traslados con su «Cómo llegar», los mismos que en la tarjeta del carrusel.
+    final legs = _planLegs(option);
+    final betweenLegs = legs.where((l) => l.kind == 'entre').toList();
+
     Widget walkConnector(int idx) {
-      final stop = rawStops[idx] as Map<String, dynamic>;
       final nextStop = rawStops[idx + 1] as Map<String, dynamic>;
+      final leg = idx < betweenLegs.length ? betweenLegs[idx] : null;
       final nextWalkMins = (nextStop['travel_time_from_prev_mins'] as num?)?.toInt() ?? 10;
       final nextDistKm = (nextStop['travel_distance_from_prev_km'] as num?)?.toDouble() ?? 0.8;
       // Medio de este tramo según el motor (los tramos cortos van a pie aunque el medio sea otro).
@@ -7671,17 +7714,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               ),
             ),
             // Paradas pegadas (menos de 50 m): no hay camino que indicar.
-            if (nextDistKm > 0.05) ...[
+            if (leg != null && leg.km > 0.05) ...[
               const SizedBox(width: 4),
-              _planDirectionsButton(
-                fromName: (stop['name'] ?? 'Parada ${idx + 1}').toString(),
-                from: _stopPoint(stop),
-                toName: (nextStop['name'] ?? 'Parada ${idx + 2}').toString(),
-                to: _stopPoint(nextStop),
-                modeId: legMode.id,
-                leaveAt: (stop['departure_time'] ?? stop['arrival_time'])?.toString(),
-                isDark: isDark,
-              ),
+              _planDirectionsButton(leg, isDark: isDark),
             ],
           ],
         ),
@@ -7691,23 +7726,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     // Salida del punto de partida a la primera parada (cuando es un punto aparte), con su «Cómo
     // llegar»: el viaje guardado la lleva como primer traslado (ver departureLeg).
     Widget? departureConnector() {
-      if (rawStops.isEmpty || rawStops.first is! Map) return null;
+      final leg = legs.where((l) => l.kind == 'salida').firstOrNull;
+      if (leg == null) return null;
       final first = rawStops.first as Map<String, dynamic>;
-      final mins = (first['travel_time_from_prev_mins'] as num?)?.toInt() ?? 0;
-      final km = (first['travel_distance_from_prev_km'] as num?)?.toDouble() ?? 0.0;
+      final mins = leg.mins, km = leg.km;
       final start = _optionEndpoints(option).start;
-      final startPoint = _latLngOf(start);
-      final firstPoint = _stopPoint(first);
-      if (km <= 0.05 || startPoint == null) return null;
-      if (firstPoint != null &&
-          metersBetween(startPoint.lat, startPoint.lng, firstPoint.lat, firstPoint.lng) < kSameEndpointMeters) {
-        return null;
-      }
-      final legMode = plannerModeOf((first['transport_mode'] ?? option['transport_mode'])?.toString() ?? 'walking');
+      final legMode = plannerModeOf(leg.mode);
       final cost = (first['transport_cost_mxn'] as num?)?.toDouble() ?? 0.0;
-      final arrival = parseClockMinutes(first['arrival_time']?.toString());
-      final leave = arrival == null || arrival < mins ? null : arrival - mins;
-      String two(int n) => n.toString().padLeft(2, '0');
       return Padding(
         padding: const EdgeInsets.only(left: 46, bottom: 8),
         child: Row(
@@ -7723,15 +7748,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
               ),
             ),
             const SizedBox(width: 4),
-            _planDirectionsButton(
-              fromName: (start?['name'] ?? 'Punto de partida').toString(),
-              from: startPoint,
-              toName: (first['name'] ?? 'Parada 1').toString(),
-              to: firstPoint,
-              modeId: legMode.id,
-              leaveAt: leave == null ? null : '${two(leave ~/ 60)}:${two(leave % 60)}',
-              isDark: isDark,
-            ),
+            _planDirectionsButton(leg, isDark: isDark),
           ],
         ),
       );
@@ -7746,9 +7763,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       final cost = (leg['transport_cost_mxn'] as num?)?.toDouble() ?? 0.0;
       final toOrigin = leg['to'] == 'origin';
       final where = toOrigin ? 'Regreso al punto de partida' : 'Llegada al punto final';
-      final last = rawStops.isEmpty ? null : rawStops.last as Map<String, dynamic>;
-      final end = _optionEndpoints(option).end;
-      final endPoint = _latLngOf(end);
+      final endLeg = legs.where((l) => l.kind == 'final' || l.kind == 'regreso').firstOrNull;
       final how = km <= 0.05
           ? 'ya estás ahí'
           : '$mins min · ${km.toStringAsFixed(1)} km ${legMode.id == 'walking' ? 'a pie' : legMode.label.toLowerCase()}'
@@ -7765,17 +7780,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: textSecondary),
               ),
             ),
-            if (km > 0.05 && last != null && endPoint != null) ...[
+            if (endLeg != null) ...[
               const SizedBox(width: 4),
-              _planDirectionsButton(
-                fromName: (last['name'] ?? 'Última parada').toString(),
-                from: _stopPoint(last),
-                toName: (end?['name'] ?? (toOrigin ? 'Punto de partida' : 'Punto final')).toString(),
-                to: endPoint,
-                modeId: legMode.id,
-                leaveAt: (last['departure_time'] ?? last['arrival_time'])?.toString(),
-                isDark: isDark,
-              ),
+              _planDirectionsButton(endLeg, isDark: isDark),
             ],
           ],
         ),
