@@ -76,6 +76,9 @@ class EditorPresence {
   String get firstName => name.split(RegExp(r'\s+')).first;
 }
 
+/// Id fijo del aviso de una sorpresa en las notificaciones del destinatario (uno por viaje).
+String surpriseNotificationId(String tripId) => 'surprise_plan_$tripId';
+
 class TripService {
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   final FirebaseStorage _storage = FirebaseStorage.instance;
@@ -187,26 +190,19 @@ class TripService {
       final String authorName = authorData?['displayName'] ?? 'Viajero Ohtli';
       final String? authorPhoto = authorData?['photoURL'];
 
-      // Handle surprise plan notifications for multiple recipients
+      // Sorpresa: un aviso por destinatario al publicarla. Antes se buscaba si ya existía leyendo
+      // las notificaciones del otro, pero las reglas solo dejan leerlas a su dueño: la consulta
+      // fallaba y el aviso (y su push) nunca se creaba. Con un id fijo por viaje no se duplica: si
+      // ya existe, las reglas rechazan reescribirlo y se omite, como en new_publication.
       if (trip.isSurprise && trip.surpriseTargetIds.isNotEmpty) {
-        final batch = _firestore.batch();
-        for (var targetId in trip.surpriseTargetIds) {
-          final existing = await _firestore
-              .collection('users')
-              .doc(targetId)
-              .collection('notifications')
-              .where('tripId', isEqualTo: trip.id)
-              .where('type', isEqualTo: 'surprise_plan')
-              .get();
-
-          if (existing.docs.isEmpty) {
-            final notifRef = _firestore
+        for (final targetId in trip.surpriseTargetIds) {
+          try {
+            await _firestore
                 .collection('users')
                 .doc(targetId)
                 .collection('notifications')
-                .doc();
-
-            batch.set(notifRef, {
+                .doc(surpriseNotificationId(trip.id))
+                .set({
               'type': 'surprise_plan',
               'senderId': authorId,
               'senderName': authorName,
@@ -220,10 +216,11 @@ class TripService {
                   ? Timestamp.fromDate(trip.surpriseUnlockDates[targetId]!)
                   : FieldValue.serverTimestamp(),
             });
+          } catch (_) {
+            // Ya avisado antes
           }
         }
-        await batch.commit();
-        return; // Do not notify other followers for surprise plans
+        return; // A los seguidores no se les avisa de una sorpresa
       }
 
       // 2. Seguidores del autor: su propia lista en users/{authorId}/social/graph

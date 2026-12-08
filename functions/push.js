@@ -99,10 +99,11 @@ function describePush(data) {
       const won = str(d.titleName) ? ` Ganaste el título ${str(d.titleName)}.` : '';
       return { title: 'Tu lugar ya está en Ohtli', body: `${str(d.poiName) || 'El lugar que sugeriste'} ya es parte de Ohtli.${won}` };
     }
+    // El cuerpo (del motor) dice cuánto queda: en planes de hoy puede ser menos de una hora.
     case 'group_trip_remind_respond':
-      return { title: 'Queda 1 hora para responder', body: message || `Responde la invitación a "${trip}" antes de que cierre.` };
+      return { title: 'Se acaba el plazo para responder', body: message || `Responde la invitación a "${trip}" antes de que cierre.` };
     case 'group_trip_remind_vote':
-      return { title: 'Queda 1 hora para votar', body: message || `Vota por tu ruta favorita de "${trip}" antes de que cierre.` };
+      return { title: 'Se acaba el plazo para votar', body: message || `Vota por tu ruta favorita de "${trip}" antes de que cierre.` };
     case 'group_trip_ready':
       return { title: 'Ya pueden votar', body: message || `Las rutas de "${trip}" están listas: vota por tu favorita.` };
     case 'group_trip_created':

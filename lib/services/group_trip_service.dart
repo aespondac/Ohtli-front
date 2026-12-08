@@ -15,6 +15,9 @@ const String kGroupKindManual = 'manual';
 /// Plan con IA: las rutas salen de los gustos de quienes aceptan y luego se vota.
 const String kGroupKindAi = 'ai';
 
+/// Plan en grupo cancelado (nadie aceptó a tiempo): ya no se responde.
+const String kGroupStatusCancelled = 'cancelled';
+
 /// Solicitud de viaje en grupo (`group_trips/{id}`).
 ///
 /// La lista de invitados ([invitedIds], [members]) la controla quien organiza; las respuestas,
@@ -255,6 +258,7 @@ class GroupTripService {
     required List<FriendOption> invitees,
     required Duration respondWindow,
     required Duration voteWindow,
+    DateTime? decideBy,
   }) async {
     final uid = FirebaseAuth.instance.currentUser!.uid;
     final host = await me();
@@ -277,6 +281,8 @@ class GroupTripService {
       'params': params,
       'respondBy': Timestamp.fromDate(respondBy),
       'voteBy': Timestamp.fromDate(respondBy.add(voteWindow)),
+      // Límite para decidir (inicio del plan): el motor no alarga la votación más allá.
+      if (decideBy != null) 'decideBy': Timestamp.fromDate(decideBy),
       'status': 'inviting',
       'createdAt': FieldValue.serverTimestamp(),
     });
@@ -363,10 +369,24 @@ class GroupTripService {
     }
   }
 
+  /// Te suma como coautor al viaje ya creado de un grupo en el que aceptaste (las reglas solo
+  /// dejan agregarse a uno mismo, y solo con la respuesta 'accepted'). No pasa nada si ya estabas.
+  static Future<void> joinTrip(String hostId, String tripId, {String? name}) async {
+    final uid = FirebaseAuth.instance.currentUser!.uid;
+    final who = name ?? (await me()).name;
+    await _db.collection('users').doc(hostId).collection('trips').doc(tripId).update({
+      'coAuthorIds': FieldValue.arrayUnion([uid]),
+      'coAuthorNames': FieldValue.arrayUnion([who]),
+    });
+  }
+
   /// Responder la invitación o retirarse después de aceptar. Para no ir hace falta [reason]
-  /// (se le muestra al grupo). En un plan a mano, aceptar te suma como coautor del viaje y
-  /// retirarte te quita; en uno con IA, retirarte quita tu voto e intención.
-  static Future<void> respond(GroupTrip g, {required bool accept, String intention = '', String reason = ''}) async {
+  /// (se le muestra al grupo). Si el viaje ya existe (a mano desde el inicio; con IA, una vez
+  /// cerrada la votación), aceptar te suma como coautor y retirarte te quita; en uno con IA,
+  /// retirarte también quita tu voto e intención. Devuelve el id del viaje al que te sumaste.
+  /// Un plan cancelado ya no se responde (las reglas tampoco lo dejan).
+  static Future<String?> respond(GroupTrip g, {required bool accept, String intention = '', String reason = ''}) async {
+    if (g.status == kGroupStatusCancelled) throw StateError('Este plan se canceló: ya no se puede responder.');
     final uid = FirebaseAuth.instance.currentUser!.uid;
     final mine = await me();
     final answer = accept ? 'accepted' : 'declined';
@@ -382,11 +402,15 @@ class GroupTripService {
       if (!accept && g.intentions.containsKey(uid)) 'intentions.$uid': FieldValue.delete(),
       if (!accept && g.votes.containsKey(uid)) 'votes.$uid': FieldValue.delete(),
     });
-    if (accept && g.isManual && g.tripId != null) {
-      await _db.collection('users').doc(g.hostId).collection('trips').doc(g.tripId).update({
-        'coAuthorIds': FieldValue.arrayUnion([uid]),
-        'coAuthorNames': FieldValue.arrayUnion([mine.name]),
-      });
+    // Aceptar tarde (con IA, después de la votación) también te suma al viaje ya creado.
+    // [g] puede venir de antes de que se creara: se vuelve a leer para no perder el viaje.
+    String? joinedTripId;
+    if (accept) {
+      final tripId = g.tripId ?? (g.isManual ? null : (await get(g.id))?.tripId);
+      if (tripId != null) {
+        await joinTrip(g.hostId, tripId, name: mine.name);
+        joinedTripId = tripId;
+      }
     }
     // Retirarse de un viaje ya creado: deja de ser coautor
     if (!accept && wasAccepted && g.tripId != null) {
@@ -428,7 +452,7 @@ class GroupTripService {
         'senderName': mine.name,
         'senderPhoto': ?mine.photo,
         'groupTripId': g.id,
-        'tripId': ?g.tripId,
+        'tripId': ?(joinedTripId ?? g.tripId),
         'tripOwnerId': g.hostId,
         'tripTitle': g.title,
         'isPlan': true,
@@ -436,5 +460,6 @@ class GroupTripService {
         'timestamp': FieldValue.serverTimestamp(),
       });
     } catch (_) {}
+    return joinedTripId;
   }
 }

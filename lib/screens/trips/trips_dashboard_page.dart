@@ -18,6 +18,7 @@ import '../../utils/friendly_errors.dart';
 import '../../utils/itinerary_result.dart';
 import '../../models/trip_model.dart';
 import '../../services/trip_service.dart';
+import '../../services/surprise_lock.dart';
 import '../../widgets/trip_card.dart';
 import '../../widgets/surprise_polaroid_card.dart';
 import '../../widgets/trip_polaroid.dart';
@@ -314,19 +315,15 @@ class _TripsDashboardPageState extends State<TripsDashboardPage> {
     });
   }
 
-  bool _isSurpriseLocked(Trip trip) {
-    final DateTime? unlockDate = trip.surpriseUnlockDates[_userId];
-    if (trip.unlockOnPublish) return trip.status != 'published';
-    if (unlockDate == null) return false;
-    final now = DateTime.now();
-    return DateTime(now.year, now.month, now.day).isBefore(DateTime(unlockDate.year, unlockDate.month, unlockDate.day));
-  }
+  bool _isSurpriseLocked(Trip trip) => isSurpriseLockedFor(trip, _userId);
 
   void _openTrip(Trip trip) {
     if (trip.status == 'published') TripActivity.instance.markTripSeen(trip.id);
+    // Quien recibe la sorpresa solo la ve (no la edita), aunque siga en borrador.
+    final bool readOnly = trip.status == 'published' || isSurpriseRecipient(trip, _userId);
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (context) => trip.status == 'published' ? TripViewerPage(trip: trip) : TripEditorPage(trip: trip)),
+      MaterialPageRoute(builder: (context) => readOnly ? TripViewerPage(trip: trip) : TripEditorPage(trip: trip)),
     ).then((_) {
       if (trip.status == 'published') TripActivity.instance.markTripSeen(trip.id);
       if (mounted) setState(() {});
@@ -1462,15 +1459,7 @@ class _TripsDashboardPageState extends State<TripsDashboardPage> {
       itemBuilder: (context, index) {
         final trip = trips[index];
         final DateTime? unlockDate = trip.surpriseUnlockDates[_userId];
-        bool isLocked = true;
-        if (trip.unlockOnPublish) {
-          isLocked = trip.status != 'published';
-        } else if (unlockDate != null) {
-          isLocked = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day)
-              .isBefore(DateTime(unlockDate.year, unlockDate.month, unlockDate.day));
-        } else {
-          isLocked = false;
-        }
+        final bool isLocked = _isSurpriseLocked(trip);
         
         final bool isOpened = trip.surpriseOpenedBy.contains(_userId);
 

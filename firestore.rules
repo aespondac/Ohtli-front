@@ -54,13 +54,22 @@ service cloud.firestore {
              .difference(resource.data.get('surpriseOpenedBy', []).toSet())
              .hasOnly([request.auth.uid]);
     }
-    // Miembro del viaje: dueño, coautor o destinatario de la sorpresa.
+    // Destinatario de una sorpresa: ¿ya se abrió para él? (misma regla que isSurpriseLockedFor
+    // en el front). «Al publicar»: hasta que se publique; con fecha: desde ese momento; sin fecha:
+    // abierta. Antes de abrirse solo ve la tarjeta (el doc del viaje), no el contenido ni los mensajes.
+    function surpriseOpenFor(trip) {
+      let dates = trip.get('surpriseUnlockDates', {});
+      return trip.get('unlockOnPublish', false) == true
+        ? trip.get('status', '') == 'published'
+        : (!(request.auth.uid in dates) || request.time >= dates[request.auth.uid]);
+    }
+    // Miembro del viaje: dueño, coautor o destinatario de la sorpresa (ya abierta).
     function isTripMember(ownerId, tripId) {
       let trip = get(/databases/$(database)/documents/users/$(ownerId)/trips/$(tripId)).data;
       return request.auth != null && (
         request.auth.uid == ownerId ||
         request.auth.uid in trip.get('coAuthorIds', []) ||
-        request.auth.uid in trip.get('surpriseTargetIds', [])
+        (request.auth.uid in trip.get('surpriseTargetIds', []) && surpriseOpenFor(trip))
       );
     }
     // Quien edita el viaje: el dueño o un coautor (votan en las propuestas de lugares).
@@ -85,6 +94,7 @@ service cloud.firestore {
              .difference(request.resource.data.get('coAuthorIds', []).toSet()).size() == 0
         && get(/databases/$(database)/documents/group_trips/$(data.groupTripId)).data.hostId == data.get('userId', '')
         && request.auth.uid in get(/databases/$(database)/documents/group_trips/$(data.groupTripId)).data.get('invitedIds', [])
+        && get(/databases/$(database)/documents/group_trips/$(data.groupTripId)).data.get('status', '') != 'cancelled'
         && get(/databases/$(database)/documents/group_trips/$(data.groupTripId)).data.get('responses', {})
              .get(request.auth.uid, '') == 'accepted';
     }
@@ -318,11 +328,12 @@ service cloud.firestore {
         
         // Trip Details Content
         match /details/content {
-          // Read: Owner, co-author, surprise target, or public if parent trip is published & public
+          // Read: Owner, co-author, surprise target (solo ya abierta), or public if parent trip is published & public
           allow read: if ((request.auth != null && (
             request.auth.uid == userId || 
             (get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.coAuthorIds != null && request.auth.uid in get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.coAuthorIds) ||
-            (get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.surpriseTargetIds != null && request.auth.uid in get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.surpriseTargetIds)
+            (get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.surpriseTargetIds != null && request.auth.uid in get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.surpriseTargetIds
+              && surpriseOpenFor(get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data))
           )) || (
             get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.status == 'published' && 
             get(/databases/$(database)/documents/users/$(userId)/trips/$(tripId)).data.visibility == 'public'
@@ -626,6 +637,8 @@ service cloud.firestore {
         ||
         (request.auth.uid in resource.data.get('invitedIds', [])
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['responses', 'intentions', 'votes', 'declineReasons'])
+          // Un plan cancelado ya no se responde
+          && resource.data.get('status', '') != 'cancelled'
           && onlyOwnKeyChanged('responses')
           && onlyOwnKeyChanged('intentions')
           && onlyOwnKeyChanged('votes')
