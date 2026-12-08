@@ -1564,23 +1564,29 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         const SizedBox(height: 28),
         _buildGroupLabel("¿Qué tipo de lugares prefieres?"),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final (id, label, icon) in const [
-              ("iconico", "Los imprescindibles", Icons.account_balance_outlined),
-              ("joyas_ocultas", "Joyas escondidas de barrio", Icons.explore_outlined),
-              ("equilibrado", "De todo un poco", Icons.balance_outlined),
-            ])
-              OhtliChoiceChip(
-                label: label,
-                icon: icon,
-                selected: _discoveryStyle == id,
-                onTap: () => setState(() => _discoveryStyle = id),
-              ),
-          ],
-        ),
+        Builder(builder: (context) {
+          const gap = 10.0;
+          final stacked = width < 520;
+          final cardWidth = stacked ? width : (width - gap * 2) / 3;
+          return Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final o in _discoveryOptions)
+                SizedBox(
+                  width: cardWidth,
+                  child: _DiscoveryCard(
+                    title: o.$2,
+                    example: o.$3,
+                    photos: o.$4,
+                    height: stacked ? 120 : 170,
+                    selected: _discoveryStyle == o.$1,
+                    onTap: () => setState(() => _discoveryStyle = o.$1),
+                  ),
+                ),
+            ],
+          );
+        }),
         const SizedBox(height: 28),
         _buildGroupLabel("En una frase, ¿qué te gusta hacer en la ciudad?"),
         const SizedBox(height: 6),
@@ -1640,6 +1646,19 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
       ],
     );
   }
+
+  // Fotos de lugares del catálogo (Wikimedia Commons, con crédito en su ficha)
+  static const String _fotoBellasArtes =
+      'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e0/Atardecer_En_Bellas_Artes_Vertical_%28128312121%29.jpeg/500px-Atardecer_En_Bellas_Artes_Vertical_%28128312121%29.jpeg';
+  static const String _fotoCuemanco =
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/6/69/MERCADO_DE_FLORES_Y_PLANTAS_XOCHIMILCO_2_%28BY_LION%29_-_panoramio.jpg/500px-MERCADO_DE_FLORES_Y_PLANTAS_XOCHIMILCO_2_%28BY_LION%29_-_panoramio.jpg';
+
+  /// discovery_style del motor: (clave, título, ejemplo, fotos).
+  static const List<(String, String, String, List<String>)> _discoveryOptions = [
+    ("iconico", "Los imprescindibles", "Como el Palacio de Bellas Artes", [_fotoBellasArtes]),
+    ("joyas_ocultas", "Joyas escondidas de barrio", "Como el mercado de flores de Cuemanco", [_fotoCuemanco]),
+    ("equilibrado", "De todo un poco", "Un poco de cada uno", [_fotoBellasArtes, _fotoCuemanco]),
+  ];
 
   /// Claves de core/gustos_evitados.py del motor (CATEGORIAS).
   static const List<(String, String, IconData)> _dislikeOptions = [
@@ -2184,6 +2203,117 @@ class _ContrastOption extends StatelessWidget {
                     ),
                   ),
                 ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Opción de «¿Qué tipo de lugares prefieres?» con la foto de un lugar que la representa.
+class _DiscoveryCard extends StatelessWidget {
+  const _DiscoveryCard({
+    required this.title,
+    required this.example,
+    required this.photos,
+    required this.height,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String title;
+  final String example;
+  final List<String> photos;
+  final double height;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$title. $example',
+      excludeSemantics: true,
+      child: Material(
+        color: OhtliColors.innerCardBg,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: height,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                LayoutBuilder(
+                  builder: (context, c) => Row(
+                    children: [
+                      for (final url in photos)
+                        Expanded(
+                          child: Image.network(
+                            CdmxPhotos.sized(url, c.maxWidth / photos.length, ratio),
+                            fit: BoxFit.cover,
+                            height: double.infinity,
+                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Color(0xC0000000)],
+                      stops: [0.3, 1],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 14,
+                  right: 14,
+                  bottom: 12,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(title,
+                          style: GoogleFonts.outfit(fontSize: 17, height: 1.15, fontWeight: FontWeight.w800, color: Colors.white)),
+                      const SizedBox(height: 2),
+                      Text(example,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.white70)),
+                    ],
+                  ),
+                ),
+                if (selected)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: OhtliColors.accentText, width: 3),
+                    ),
+                  ),
+                if (selected)
+                  Positioned(
+                    top: 10,
+                    right: 10,
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: OhtliColors.stormyTeal,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                      child: const Icon(Icons.check_rounded, size: 17, color: Colors.white),
+                    ),
+                  ),
               ],
             ),
           ),
