@@ -1,12 +1,16 @@
 import 'dart:convert';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../models/poi_model.dart';
+import '../../services/photo_storage.dart';
 import '../../services/place_candidates_service.dart';
 import '../../theme/colors.dart';
 import '../../utils/friendly_errors.dart';
 import '../../widgets/ohtli_ui.dart';
+import '../trips/trip_traveler_tools.dart' deferred as traveler;
+import 'place_field_pickers.dart';
 
 /// El motor dice en español qué no aceptó («Horario: …», «Ya se decidió: …»): eso se muestra tal cual,
 /// para que la persona sepa qué corregir. Lo demás (red, 500 sin detalle) usa el aviso genérico.
@@ -183,6 +187,7 @@ class _PlaceFieldsEditorState extends State<PlaceFieldsEditor> {
   String _query = '';
   bool _showPublic = true;
   bool _showInternal = false;
+  bool _uploading = false;
 
   static const _textTypes = {'texto', 'texto_largo', 'url', 'horario', 'entero', 'numero', 'ubicacion', 'mapa', 'json'};
 
@@ -265,12 +270,68 @@ class _PlaceFieldsEditorState extends State<PlaceFieldsEditor> {
     return q.isEmpty || _norm('${f.label} ${f.key}').contains(q);
   }
 
+  FieldSpec? _spec(String key) {
+    for (final f in widget.fields) {
+      if (f.key == key) return f;
+    }
+    return null;
+  }
+
+  /// Sube una foto desde el equipo y deja su enlace en «Foto (URL)». Si el crédito está vacío, pone a
+  /// quien la subió. Nada se guarda en el lugar hasta que se guarda la ficha.
+  Future<void> _uploadPhoto(FieldSpec f) async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    await traveler.loadLibrary();
+    if (!mounted) return;
+    final dataUrl = await traveler.pickAndCropPhoto(context, aspectRatio: 4 / 3);
+    if (dataUrl == null || !mounted) return;
+    setState(() => _uploading = true);
+    try {
+      final id = DateTime.now().millisecondsSinceEpoch;
+      final url = await PhotoStorage.uploadDataUrl('place_donations/${user.uid}/admin_$id.jpg', dataUrl);
+      if (!mounted) return;
+      _use(f, url);
+      final credit = _spec('photo_credit');
+      if (credit != null && credit.editable && (_value('photo_credit') ?? '').toString().trim().isEmpty) {
+        _use(credit, (user.displayName ?? '').trim().isEmpty ? 'Ohtli' : user.displayName!.trim());
+      }
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(friendlyError(e, fallback: 'No se pudo subir la foto. Intenta de nuevo.'))));
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  /// Arma el horario eligiendo días y horas (place_field_pickers) y lo deja en formato OSM.
+  Future<void> _buildHours(FieldSpec f) async {
+    final osm = await buildOpeningHours(context, current: (_value(f.key) ?? '').toString());
+    if (osm != null && mounted) _use(f, osm);
+  }
+
+  Widget _toolButton(String label, IconData icon, VoidCallback? onPressed, {bool busy = false}) => Align(
+    alignment: Alignment.centerLeft,
+    child: TextButton.icon(
+      onPressed: onPressed,
+      icon: busy
+          ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+          : Icon(icon, size: 16),
+      label: Text(label, style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700)),
+      style: TextButton.styleFrom(
+        foregroundColor: OhtliColors.stormyTeal,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        minimumSize: const Size(0, 30),
+      ),
+    ),
+  );
+
   Widget _editor(FieldSpec f) {
     final enabled = widget.enabled;
     final error = widget.errors[f.key];
     if (_textTypes.contains(f.type)) {
       final multi = f.type == 'texto_largo' || f.type == 'mapa' || f.type == 'json';
-      return TextField(
+      final field = TextField(
         controller: _controller(f),
         enabled: enabled,
         minLines: multi ? 2 : 1,
@@ -294,6 +355,46 @@ class _PlaceFieldsEditorState extends State<PlaceFieldsEditor> {
           }
         },
       );
+      // Horario: se puede armar con días y horas. Foto: se puede subir desde el equipo.
+      if (f.type == 'horario') {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [field, _toolButton('Armar horario', Icons.schedule_rounded, enabled ? () => _buildHours(f) : null)],
+        );
+      }
+      if (f.key == 'photo_url') {
+        final url = (_value(f.key) ?? '').toString();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (url.startsWith('https://'))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.network(
+                      url,
+                      height: 120,
+                      width: 160,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              ),
+            field,
+            _toolButton(
+              url.isEmpty ? 'Subir foto' : 'Subir otra foto',
+              Icons.add_a_photo_outlined,
+              enabled && !_uploading ? () => _uploadPhoto(f) : null,
+              busy: _uploading,
+            ),
+          ],
+        );
+      }
+      return field;
     }
     if (f.type == 'si_no') {
       final v = _value(f.key);
@@ -331,16 +432,40 @@ class _PlaceFieldsEditorState extends State<PlaceFieldsEditor> {
     if (f.type == 'lista') {
       final items = (_value(f.key) is List) ? (_value(f.key) as List).map((e) => e.toString()).toList() : <String>[];
       if (f.options != null) {
-        return Wrap(
-          spacing: 6,
-          runSpacing: 6,
+        // Solo lo elegido; las opciones se abren en una ventana con buscador (antes se pintaban todas)
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final o in f.options!)
-              FilterChip(
-                label: Text(optionLabel(f, o), style: GoogleFonts.inter(fontSize: 12)),
-                selected: items.contains(o),
-                onSelected: enabled ? (on) => _set(f, on ? [...items, o] : items.where((x) => x != o).toList()) : null,
+            if (items.isEmpty)
+              Text('Nada elegido', style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText))
+            else
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final it in items)
+                    InputChip(
+                      label: Text(optionLabel(f, it), style: GoogleFonts.inter(fontSize: 12)),
+                      onDeleted: enabled ? () => _set(f, items.where((x) => x != it).toList()) : null,
+                    ),
+                ],
               ),
+            _toolButton(
+              'Elegir de ${f.options!.length} opciones',
+              Icons.checklist_rounded,
+              enabled
+                  ? () async {
+                      final picked = await pickFieldOptions(
+                        context,
+                        title: f.label,
+                        options: f.options!,
+                        selected: items,
+                        labelOf: (o) => optionLabel(f, o),
+                      );
+                      if (picked != null && mounted) _set(f, picked);
+                    }
+                  : null,
+            ),
           ],
         );
       }
