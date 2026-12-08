@@ -7670,16 +7670,19 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: textSecondary),
               ),
             ),
-            const SizedBox(width: 4),
-            _planDirectionsButton(
-              fromName: (stop['name'] ?? 'Parada ${idx + 1}').toString(),
-              from: _stopPoint(stop),
-              toName: (nextStop['name'] ?? 'Parada ${idx + 2}').toString(),
-              to: _stopPoint(nextStop),
-              modeId: legMode.id,
-              leaveAt: (stop['departure_time'] ?? stop['arrival_time'])?.toString(),
-              isDark: isDark,
-            ),
+            // Paradas pegadas (menos de 50 m): no hay camino que indicar.
+            if (nextDistKm > 0.05) ...[
+              const SizedBox(width: 4),
+              _planDirectionsButton(
+                fromName: (stop['name'] ?? 'Parada ${idx + 1}').toString(),
+                from: _stopPoint(stop),
+                toName: (nextStop['name'] ?? 'Parada ${idx + 2}').toString(),
+                to: _stopPoint(nextStop),
+                modeId: legMode.id,
+                leaveAt: (stop['departure_time'] ?? stop['arrival_time'])?.toString(),
+                isDark: isDark,
+              ),
+            ],
           ],
         ),
       );
