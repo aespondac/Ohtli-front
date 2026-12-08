@@ -1297,9 +1297,25 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           'limit_by': _limitBy,
           if (_limitBy == 'places') 'max_places': _maxPlaces,
           'travel_date': d.toIso8601String(),
-          // Horario de la jornada (el motor lo usa en la fase 2; el límite del grupo ya sale de aquí)
+          // Lo mismo que manda un plan individual (_launchBlackboardJob), con los nombres del payload
+          // del motor: el motor arma el plan del grupo con todo lo que pidió el organizador. Si se
+          // agrega algo allá, va aquí también (y en PASSTHROUGH_PARAMS de api/group_trips.py).
           if (_scheduleSet) 'start_time': _fmtTime(_startTime!),
           if (_scheduleSet) 'end_time': _fmtTime(_endTime!),
+          if (_requiredPlaces.isNotEmpty) 'required_poi_ids': [for (final p in _requiredPlaces) p.poiId],
+          if (_dismissedPlaceIds.isNotEmpty) 'dismissed_poi_ids': _dismissedPlaceIds.toList(),
+          'zone_name': ?_zoneName,
+          'zone_center': ?_zoneCenter,
+          'zone_radius_km': ?_zoneRadiusKm,
+          if (_avoidCategories.isNotEmpty) 'avoid_categories': _avoidCategories.toList(),
+          'stay_factor': ?_stayFactor,
+          if (_withKids) 'with_kids': true,
+          if (_accessibilityTouched || _accessibility != null) 'accessibility': ?_accessibility,
+          if (_layers.isNotEmpty) 'layers': _layers.toList(),
+          'lectura_id': ?_intent?.readingId,
+          'lectura_revisada': ?readingReviewedFor(_intent?.readingId, _readingReviewed),
+          'dismissed_tags': ?dismissedDetectedTags(_moodTagKeywords.keys,
+              detected: _detectedTags, dismissed: _dismissedTags, picked: _pickedTags),
         },
         invitees: invitees,
         respondWindow: Duration(minutes: _groupDeadlines.$1),

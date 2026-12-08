@@ -130,6 +130,17 @@ service cloud.firestore {
     }
 
     // --- Viajes en grupo (group_trips/{id}) ---
+    // Al crear, solo lo que manda el asistente (createManual / createAi): un plan a mano nace
+    // «open» con su viaje ya hecho; uno con IA nace «inviting» y sin viaje. Opciones, quién
+    // participa, ganadora, job, errores y recordatorios no se pueden traer de fábrica.
+    function groupCreateFieldsOk() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['kind', 'hostId', 'hostName', 'hostPhoto', 'title', 'tripId', 'travelDate',
+          'invitedIds', 'members', 'responses', 'intentions', 'votes', 'declineReasons', 'params',
+          'respondBy', 'voteBy', 'decideBy', 'status', 'createdAt'])
+        && ((d.get('kind', '') == 'manual' && d.get('status', '') == 'open' && d.get('tripId', '') is string && d.get('tripId', '') != '')
+          || (d.get('kind', '') == 'ai' && d.get('status', '') == 'inviting' && !('tripId' in d)));
+    }
     // Cambia solo la llave del propio usuario dentro de un mapa (respuesta, intención, voto).
     function onlyOwnKeyChanged(field) {
       return request.resource.data.get(field, {}).diff(resource.data.get(field, {})).affectedKeys()
@@ -623,6 +634,7 @@ service cloud.firestore {
         ) && !inMaintenance();
       allow create: if (request.auth != null
         && request.resource.data.hostId == request.auth.uid
+        && groupCreateFieldsOk()
         && !(request.auth.uid in request.resource.data.get('invitedIds', []))
         && request.resource.data.get('responses', {}).size() == 0
         && request.resource.data.get('intentions', {}).size() == 0
@@ -630,10 +642,11 @@ service cloud.firestore {
         && request.resource.data.get('declineReasons', {}).size() == 0
         ) && !inMaintenance();
       allow update: if (request.auth != null && (
+        // Quien organiza solo vota (su propia llave, en votación). El estado, las opciones, quién
+        // participa, la ganadora, los plazos y el viaje creado los escribe el motor (Admin SDK).
         (request.auth.uid == resource.data.hostId
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['hostId', 'responses', 'intentions', 'declineReasons'])
-          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['votes'])
-              || (onlyOwnKeyChanged('votes') && resource.data.get('status', '') == 'voting')))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['votes'])
+          && onlyOwnKeyChanged('votes') && resource.data.get('status', '') == 'voting')
         ||
         (request.auth.uid in resource.data.get('invitedIds', [])
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['responses', 'intentions', 'votes', 'declineReasons'])
