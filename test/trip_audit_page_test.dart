@@ -48,9 +48,14 @@ void main() {
     };
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: TripAuditDetail(data: data))));
     await tester.pump();
-    expect(find.textContaining('Centro Histórico'), findsWidgets);
+    // Sin cronología del motor, abre en las causas probables.
     expect(find.text('Causas probables'), findsOneWidget);
+    expect(find.textContaining('Centro Histórico'), findsWidgets);
+    await tester.tap(find.text('Alternativas (1)'));
+    await tester.pump();
     expect(find.textContaining('relleno'), findsOneWidget);
+    await tester.tap(find.text('Registro'));
+    await tester.pump();
     await tester.scrollUntilVisible(find.text('Cómo se entendió el pedido'), 300);
     expect(find.textContaining('Gemini + reglas'), findsOneWidget);
     expect(find.textContaining('radio 3.1 km'), findsOneWidget);
@@ -63,5 +68,94 @@ void main() {
     expect(find.textContaining('intento 1 global'), findsOneWidget);
     await tester.scrollUntilVisible(find.textContaining('itinerary_chosen'), 300);
     expect(find.textContaining('alternativa 1'), findsWidgets);
+  });
+
+  Map<String, dynamic> conCronologia() => {
+    'job_id': 'job_y',
+    'has_audit': true,
+    'findings': [
+      {'code': 'POCAS_PARADAS', 'severity': 'media', 'agent': 'generador', 'message': 'Una sola parada.', 'evidence': {}},
+    ],
+    'job': {
+      'status': 'completed',
+      'created_at': '2026-12-07T20:19:35Z',
+      'request': {'mood_text': 'un museo y un café', 'budget': 1000, 'transport_mode': 'walking'},
+      'result': {'options': []},
+    },
+    'audit': {},
+    'events': [],
+    'timeline': {
+      'total_ms': 59000,
+      'tiempos_exactos': false,
+      'resumen': {'mensajes': 2, 'negados': 1, 'decisiones': 2, 'vueltas': 1, 'vueltas_conservadas': 0},
+      'etapas': [
+        {'id': 'comparador', 'nombre': 'Comparador', 'ms': 24000, 'desde_ms': 1800, 'pasos': 2, 'tono': 'aviso', 'hallazgos': [], 'incluye': 'interprete'},
+        {'id': 'evaluador', 'nombre': 'Evaluador', 'ms': 21000, 'desde_ms': 30600, 'pasos': 3, 'tono': 'mal', 'hallazgos': []},
+      ],
+      'pasos': [
+        {'n': 1, 'etapa': 'comparador', 'agente': 'comparador', 'tipo': 'decision', 'tono': 'ok', 'titulo': 'Amplió el radio para museum',
+         'detalle': '1 → 5 lugares', 'datos': {'factor': 2.5}},
+        {'n': 2, 'etapa': 'comparador', 'agente': 'comparador', 'para': 'generador', 'tipo': 'entrega', 'tono': 'ok',
+         'titulo': 'Entrega 91 candidatos', 'ms': 24000},
+        {'n': 3, 'etapa': 'evaluador', 'agente': 'evaluador', 'tipo': 'decision', 'tono': 'neutro', 'titulo': 'Vuelta 1: eligió «corregir candidatos»',
+         'vuelta': 1, 't_ms': 30600,
+         'opciones': [
+           {'nombre': 'acortar estancias', 'valor': 33.0, 'elegida': false},
+           {'nombre': 'corregir candidatos', 'valor': 31.2, 'elegida': true},
+         ]},
+        {'n': 4, 'etapa': 'evaluador', 'agente': 'generador', 'para': 'comparador', 'tipo': 'mensaje', 'tono': 'aviso', 'vuelta': 1,
+         'titulo': 'Pide quitar lugares de camino que desvían',
+         'respuesta': {'tono': 'aviso', 'titulo': 'Se niega', 'detalle': 'todos los lugares de camino medidos guían'}},
+        {'n': 5, 'etapa': 'evaluador', 'agente': 'evaluador', 'tipo': 'resultado', 'tono': 'mal', 'vuelta': 1,
+         'titulo': 'Vuelta 1: no mejoró, se queda con la versión anterior', 'detalle': 'gravedad 34 → 38.75', 'ms': 9771},
+      ],
+    },
+  };
+
+  Future<void> abrir(WidgetTester tester, {Size size = const Size(900, 1400)}) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: TripAuditDetail(data: conCronologia()))));
+    await tester.pump();
+  }
+
+  testWidgets('con cronología abre en ella: etapas, decisiones con lo considerado y mensajes con su respuesta', (tester) async {
+    await abrir(tester);
+    expect(find.text('59.0 s'), findsOneWidget);
+    expect(find.text('mensajes entre agentes · 1 negado'), findsOneWidget);
+    expect(find.text('Comparador (con el Intérprete)'), findsOneWidget);
+    expect(find.textContaining('Tiempos estimados'), findsOneWidget);
+    expect(find.text('Vuelta 1: eligió «corregir candidatos»'), findsOneWidget);
+    expect(find.text('Lo que consideró (utilidad)'), findsOneWidget);
+    expect(find.text('acortar estancias'), findsOneWidget);
+    expect(find.text('Pide quitar lugares de camino que desvían'), findsOneWidget);
+    expect(find.textContaining('se niega: ', findRichText: true), findsOneWidget);
+    expect(find.text('Causas probables'), findsNothing); // en ancho angosto, las causas van en su pestaña
+    await tester.tap(find.text('Ver datos'));
+    await tester.pump();
+    expect(find.textContaining('"factor": 2.5'), findsOneWidget);
+  });
+
+  testWidgets('los filtros dejan solo mensajes o solo una etapa', (tester) async {
+    await abrir(tester);
+    await tester.tap(find.text('Mensajes y entregas'));
+    await tester.pump();
+    expect(find.text('Entrega 91 candidatos'), findsOneWidget);
+    expect(find.text('Pide quitar lugares de camino que desvían'), findsOneWidget);
+    expect(find.text('Amplió el radio para museum'), findsNothing);
+    await tester.tap(find.text('Todo'));
+    await tester.tap(find.text('Evaluador').first); // la leyenda de la barra de etapas
+    await tester.pump();
+    expect(find.text('Solo Evaluador'), findsOneWidget);
+    expect(find.text('Entrega 91 candidatos'), findsNothing);
+    expect(find.text('Vuelta 1: no mejoró, se queda con la versión anterior'), findsOneWidget);
+  });
+
+  testWidgets('en pantalla ancha las causas acompañan a la cronología', (tester) async {
+    await abrir(tester, size: const Size(1400, 1400));
+    expect(find.text('Causas probables'), findsOneWidget);
+    expect(find.text('Una sola parada.'), findsOneWidget);
+    expect(find.text('Entrega 91 candidatos'), findsOneWidget);
   });
 }

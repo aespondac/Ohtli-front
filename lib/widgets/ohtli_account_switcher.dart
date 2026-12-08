@@ -385,3 +385,111 @@ class _ActionRow extends StatelessWidget {
     );
   }
 }
+
+/// Botón de cuenta para pantallas sin menú lateral (p. ej. el asistente de bienvenida):
+/// muestra la cuenta actual y deja cambiar a otra recordada, agregar otra o cerrar sesión.
+class OhtliAccountMenuButton extends StatelessWidget {
+  /// Cierra la sesión y lleva a la portada (o al inicio de sesión tras "Agregar otra cuenta").
+  final VoidCallback onLogout;
+
+  const OhtliAccountMenuButton({super.key, required this.onLogout});
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: SavedAccounts.changes,
+      builder: (context, _, _) {
+        final user = FirebaseAuth.instance.currentUser;
+        final currentSaved = user != null && SavedAccounts.isSaved(user.uid);
+        final others = SavedAccounts.list().where((a) => a.uid != user?.uid).toList();
+        final name = user?.displayName ?? '';
+        final email = user?.email ?? '';
+
+        PopupMenuItem<String> action(String value, IconData icon, String label, {Color? color}) =>
+            PopupMenuItem<String>(
+              value: value,
+              child: Row(
+                children: [
+                  Icon(icon, size: 20, color: color ?? OhtliColors.onyx.withValues(alpha: 0.7)),
+                  const SizedBox(width: 12),
+                  Text(label, style: GoogleFonts.inter(fontSize: 14, color: color ?? OhtliColors.onyx)),
+                ],
+              ),
+            );
+
+        return PopupMenuButton<String>(
+          tooltip: 'Tu cuenta: cambiar de cuenta o cerrar sesión',
+          color: OhtliColors.cardBg,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          position: PopupMenuPosition.under,
+          constraints: const BoxConstraints(minWidth: 260, maxWidth: 320),
+          itemBuilder: (_) => [
+            PopupMenuItem<String>(
+              enabled: false,
+              padding: EdgeInsets.zero,
+              child: _AccountRow(
+                name: name,
+                email: email,
+                photoURL: user?.photoURL,
+                trailing: Icon(Icons.check_rounded, size: 20, color: ohtliAccent),
+                subtitleOverride: currentSaved ? null : 'Cuenta actual · no recordada en este navegador',
+              ),
+            ),
+            for (final a in others)
+              PopupMenuItem<String>(
+                value: 'switch:${a.uid}',
+                padding: EdgeInsets.zero,
+                child: _AccountRow(
+                  name: a.name,
+                  email: a.email,
+                  photoURL: a.photoURL,
+                  needsLogin: SavedAccounts.needsLogin(a.uid),
+                  semanticsLabel: 'Cambiar a ${a.name.isNotEmpty ? a.name : a.email}',
+                  trailing: Icon(
+                    SavedAccounts.needsLogin(a.uid) ? Icons.login_rounded : Icons.swap_horiz_rounded,
+                    size: 20,
+                    color: OhtliColors.onyx.withValues(alpha: 0.45),
+                  ),
+                ),
+              ),
+            const PopupMenuDivider(),
+            if (!currentSaved && user != null)
+              action('remember', Icons.bookmark_add_outlined, 'Recordar esta cuenta'),
+            action('add', Icons.person_add_alt_1_outlined, 'Agregar otra cuenta'),
+            action('logout', Icons.logout_rounded, 'Cerrar sesión', color: OhtliColors.xoconostle),
+          ],
+          onSelected: (choice) async {
+            if (choice.startsWith('switch:')) {
+              final target = others.firstWhere((a) => 'switch:${a.uid}' == choice);
+              if (SavedAccounts.needsLogin(target.uid)) {
+                await AccountSwitchActions.addAccount(context, currentSaved: currentSaved, onLogout: onLogout);
+              } else {
+                await AccountSwitchActions.switchTo(context, target);
+              }
+              return;
+            }
+            switch (choice) {
+              case 'remember':
+                if (user != null) await AccountSwitchActions.rememberCurrent(context, user);
+              case 'add':
+                await AccountSwitchActions.addAccount(context, currentSaved: currentSaved, onLogout: onLogout);
+              case 'logout':
+                await AccountSwitchActions.logoutKeepingRemembered(onLogout);
+            }
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: SizedBox(
+              width: 32,
+              height: 32,
+              child: FittedBox(
+                child: _AccountRow(name: name, email: email, photoURL: user?.photoURL, trailing: const SizedBox())
+                    ._avatar(),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

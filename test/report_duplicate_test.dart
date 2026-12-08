@@ -16,6 +16,17 @@ void main() {
   const otro = PlaceHit('dnue_9', 'Avellaneda Café', category: 'cafe', alcaldia: 'Coyoacán');
   const sinDatos = PlaceHit('osm_7', 'Avellaneda');
 
+  test('un reporte pendiente con «Está repetido» se manda a «Posibles duplicados» una sola vez', () {
+    PlaceFeedback rep(String status, {String? outcome, String field = 'duplicate'}) => PlaceFeedback(
+        id: 'f1', type: kFeedbackReport, poiId: 'osm_1', poiName: 'Café Avellaneda', by: 'u1', byName: 'Ana', status: status,
+        issues: [PlaceIssue(field: field, kind: kIssueWrong)], duplicateOutcome: outcome);
+    expect(rep(kFeedbackPending).duplicateToRoute, isTrue);
+    expect(rep(kFeedbackPending, outcome: 'omitido:cupo').duplicateToRoute, isFalse); // ya se intentó
+    expect(rep(kFeedbackPending, field: 'phone').duplicateToRoute, isFalse);
+    expect(rep(kFeedbackInDuplicates, outcome: 'creado').duplicateToRoute, isFalse);
+    expect(rep(kFeedbackInDuplicates, outcome: 'creado').pending, isFalse); // ya no sale en «Reportes»
+  });
+
   final busquedas = <String>[];
   Future<List<PlaceHit>> buscar(String q, {Map<String, double>? near}) async {
     busquedas.add(q);

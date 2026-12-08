@@ -30,6 +30,34 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
   bool _showReviewed = false;
   final Stream<List<PlaceFeedback>> _stream = PlaceFeedbackService.watchForReview();
 
+  /// Reportes de «Está repetido» que esta bandeja ya intentó llevar a «Posibles duplicados».
+  final Set<String> _routed = {};
+
+  /// «Está repetido» va directo a «Posibles duplicados»: lo manda quien reporta. Los que quedaron
+  /// pendientes sin intentarlo (reportes anteriores o un envío que falló) los lleva la bandeja al abrirse.
+  void _routeDuplicates(List<PlaceFeedback> all) {
+    if (!isSuperUser()) return;
+    final todo = [
+      for (final f in all)
+        if (f.duplicateToRoute && _routed.add(f.id)) f
+    ];
+    if (todo.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      var moved = 0;
+      for (final f in todo) {
+        try {
+          final res = await PlaceFeedbackService.routeDuplicate(f.id);
+          if (res['status'] == kFeedbackInDuplicates) moved++;
+        } catch (_) {}
+      }
+      if (moved > 0 && mounted) {
+        _toast(moved == 1
+            ? 'Un reporte de «Está repetido» pasó a «Posibles duplicados».'
+            : '$moved reportes de «Está repetido» pasaron a «Posibles duplicados».');
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -128,7 +156,10 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
                   ),
                   if (f.issues.any((i) => i.field == 'duplicate')) ...[
                     const SizedBox(height: 8),
-                    Text('Al aprobarlo, los lugares pasan a «Posibles duplicados»: fusionar se decide ahí.',
+                    Text(
+                        f.duplicateOutcome == 'creado' || f.duplicateOutcome == 'sumado'
+                            ? 'Lo de «Está repetido» ya está en «Posibles duplicados»: fusionar se decide ahí.'
+                            : 'Al aprobarlo, los lugares pasan a «Posibles duplicados»: fusionar se decide ahí.',
                         style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600)),
                   ],
                   const SizedBox(height: 12),
@@ -252,6 +283,7 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
             return Center(child: Text(friendlyError(snap.error!, fallback: 'No se pudo cargar la bandeja.'), style: GoogleFonts.inter()));
           }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator(color: OhtliColors.stormyTeal));
+          _routeDuplicates(snap.data!);
           final items = snap.data!.where((f) => (widget.type == null || f.type == widget.type) && (_showReviewed || f.pending)).toList();
           if (items.isEmpty) {
             return Center(
@@ -375,6 +407,7 @@ class _FeedbackCard extends StatelessWidget {
     final (String statusLabel, Color tone) = switch (f.status) {
       kFeedbackApproved => ('Aprobado', OhtliColors.stormyTeal),
       kFeedbackRejected => ('Rechazado', OhtliColors.subtleText),
+      kFeedbackInDuplicates => ('En duplicados', OhtliColors.stormyTeal),
       _ => ('Pendiente', OhtliColors.accent),
     };
     return OhtliSurface(
