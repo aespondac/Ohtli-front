@@ -27,6 +27,14 @@ void main() {
       expect(OutingPref.pace.write(const []), {'travel_paces': ['moderado'], 'travel_pace': 'moderado'});
     });
 
+    test('sin respuesta no se inventa: readChosen vacía y writeChosen no guarda nada', () {
+      expect(OutingPref.companion.readChosen(const {}), isEmpty);
+      expect(OutingPref.companion.readChosen(null), isEmpty);
+      expect(OutingPref.companion.readChosen(const {'social_companion': 'solo'}), ['solo']);
+      expect(OutingPref.pace.writeChosen(const []), isEmpty);
+      expect(OutingPref.pace.writeChosen(const ['relajado']), {'travel_paces': ['relajado'], 'travel_pace': 'relajado'});
+    });
+
     test('joinOptions', () {
       expect(joinOptions(['solo']), 'solo');
       expect(joinOptions(['solo', 'amigos', 'familia']), 'solo, amigos y familia');
