@@ -220,15 +220,11 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   bool _addingAddress = false;
 
   // En una frase, qué le gusta (entra al vector de gusto; opcional)
-  String _existingBio = '';
   final TextEditingController _bioController = TextEditingController();
 
   // Lo que no va con la persona (core/gustos_evitados.py del motor: castigo suave, no entra al vector)
   final Set<String> _dislikedInterests = {};
 
-  // Gustos prellenados con los lugares elegidos (solo si la persona no los ha tocado)
-  bool _tastesTouched = false;
-  bool _tastesPrefilled = false;
 
   // Amigos en Ohtli
   List<DocumentSnapshot> _friendSuggestions = const [];
@@ -318,68 +314,8 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         });
         _checkTag(_tagController.text, immediate: true);
       }
-      final profile = data['cultural_profile'];
-      if (profile is Map && mounted) {
-        setState(() {
-          if (profile['cultural_interests'] is List) {
-            _selectedCultural
-              ..clear()
-              ..addAll((profile['cultural_interests'] as List).map((e) => e.toString()));
-          }
-          if (profile['culinary_interests'] is List) {
-            _selectedCulinary
-              ..clear()
-              ..addAll((profile['culinary_interests'] as List).map((e) => e.toString()));
-          }
-          if (profile['atmosphere_preference'] is List) {
-            _selectedAtmosphere
-              ..clear()
-              ..addAll((profile['atmosphere_preference'] as List).map((e) => e.toString()));
-          }
-          // Lista nueva o valor único de perfiles anteriores
-          // Solo lo que eligió: sin respuesta, la pregunta queda sin marcar
-          for (final (pref, target) in [
-            (OutingPref.companion, _socialCompanions),
-            (OutingPref.timeWindow, _preferredTimeWindows),
-            (OutingPref.pace, _travelPaces),
-            (OutingPref.transport, _transportPrefs),
-          ]) {
-            target
-              ..clear()
-              ..addAll(pref.readChosen(profile));
-          }
-          if (profile['discovery_style'] is String) {
-            _discoveryStyle = profile['discovery_style'];
-          }
-          if (profile['accessibility_needs'] is String) {
-            _accessibilityNeeds = profile['accessibility_needs'];
-          }
-          if (profile['free_bio'] is String) {
-            _existingBio = profile['free_bio'];
-            _bioController.text = _existingBio;
-          }
-          if (profile['disliked_interests'] is List) {
-            _dislikedInterests
-              ..clear()
-              ..addAll((profile['disliked_interests'] as List).map((e) => e.toString()));
-          }
-          if (profile['seed_negative_ids'] is List) {
-            _seedNegativeIds
-              ..clear()
-              ..addAll((profile['seed_negative_ids'] as List).map((e) => e.toString()));
-          }
-          // Ya tenía gustos: no se reemplazan con los de los lugares
-          _tastesTouched = _selectedCultural.isNotEmpty || _selectedCulinary.isNotEmpty;
-          if (profile['avg_budget_mxn'] is num) {
-            _avgBudgetOverride = (profile['avg_budget_mxn'] as num).toDouble();
-          }
-          if (profile['seed_poi_ids'] is List) {
-            _seedPlaceIds
-              ..clear()
-              ..addAll((profile['seed_poi_ids'] as List).map((e) => e.toString()));
-          }
-        });
-      }
+      // Nunca se prellenan las respuestas de un cuestionario anterior (8-dic-2026): cada vez se
+      // contesta desde cero, para que el perfil sea lo que la persona dice hoy.
     } catch (_) {}
   }
 
@@ -396,7 +332,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   }
 
   /// Orden: accesibilidad primero (para que cada quien ajuste la letra antes de todo), sus datos
-  /// (foto y nombre), luego lugares, que prellenan los gustos.
+  /// (foto y nombre), luego lugares y gustos.
   static const List<String> _stepIds = ['a11y', 'profile', 'places', 'tastes', 'outings', 'addresses', 'friends', 'privacy'];
   String get _stepId => _stepIds[_currentStep];
 
@@ -552,8 +488,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     if (step == _currentStep) return;
     final target = _stepIds[step];
     if (target == 'places') _ensureCatalog();
-    // Al pasar de Lugares a lo siguiente, los lugares elegidos marcan los gustos.
-    if (_stepId == 'places' && step > _currentStep) _prefillTastesFromPlaces();
     if (_stepId == 'profile') _saveName();
     if (target == 'friends') _loadFriendSuggestions();
     setState(() => _currentStep = step);
@@ -1101,7 +1035,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
             selected: isSelected,
             accent: accent,
             onTap: () => setState(() {
-              _tastesTouched = true;
               if (isSelected) {
                 selected.remove(id);
               } else {
@@ -1812,96 +1745,16 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   }
 
   // ==========================================================
-  // Lugares → gustos
+  // Lugares
   // ==========================================================
 
   /// Qué gusto sugiere cada categoría del catálogo (cultura/sabor y ambiente).
-  static const Map<String, List<String>> _categoryTastes = {
-    "museum": ["museos_arte"],
-    "gallery": ["museos_arte"],
-    "artwork": ["muralismo"],
-    "arts_centre": ["muralismo", "teatros_foros"],
-    "arqueologia": ["arqueologia"],
-    "place_of_worship": ["arquitectura_virreinal"],
-    "monument": ["arquitectura_virreinal"],
-    "park": ["parques_bosques"],
-    "garden": ["parques_bosques"],
-    "nature_reserve": ["parques_bosques"],
-    "theatre": ["teatros_foros"],
-    "cinema": ["teatros_foros"],
-    "viewpoint": ["fotografia_urbana"],
-    "attraction": ["fotografia_urbana"],
-    "books": ["librerias_cafes"],
-    "library": ["librerias_cafes"],
-    "marketplace": ["mercados_artesanias", "mercados_populares"],
-    "bar": ["musica_conciertos", "cantinas_tradicionales"],
-    "pub": ["musica_conciertos"],
-    "nightclub": ["musica_conciertos"],
-    "cafe": ["cafeterias_especialidad"],
-    "coffee": ["cafeterias_especialidad"],
-    "cantina": ["cantinas_tradicionales"],
-    "fast_food": ["comida_callejera"],
-    "restaurant": ["alta_gastronomia"],
-    "pulqueria": ["pulquerias"],
-    "bakery": ["panaderias_clasicas"],
-    "pastry": ["panaderias_clasicas"],
-  };
 
-  static const Map<String, String> _categoryAtmosphere = {
-    "park": "tranquilo_arbolado",
-    "garden": "tranquilo_arbolado",
-    "nature_reserve": "tranquilo_arbolado",
-    "museum": "historico",
-    "monument": "historico",
-    "place_of_worship": "historico",
-    "arqueologia": "historico",
-    "gallery": "bohemio",
-    "books": "bohemio",
-    "arts_centre": "bohemio",
-    "cafe": "bohemio",
-    "marketplace": "vibrante_concurrido",
-    "fast_food": "vibrante_concurrido",
-    "attraction": "vibrante_concurrido",
-    "bar": "festivo_nocturno",
-    "pub": "festivo_nocturno",
-    "nightclub": "festivo_nocturno",
-    "cantina": "festivo_nocturno",
-    "pulqueria": "festivo_nocturno",
-  };
+
+
 
   /// Marca los gustos que se parecen a los lugares elegidos. Solo si la persona aún no
   /// los ha tocado: nunca le quitamos lo que ya eligió.
-  void _prefillTastesFromPlaces() {
-    if (_tastesTouched || _seedPlaceIds.isEmpty) return;
-    final chosen = _catalog.where((p) => _seedPlaceIds.contains(p.poiId));
-    final culturalIds = _culturalOptions.map((o) => o["id"] as String).toSet();
-    final culinaryIds = _culinaryOptions.map((o) => o["id"] as String).toSet();
-    final cultural = <String>{};
-    final culinary = <String>{};
-    final atmosphere = <String>{};
-    for (final p in chosen) {
-      for (final id in _categoryTastes[p.category] ?? const <String>[]) {
-        if (culturalIds.contains(id)) cultural.add(id);
-        if (culinaryIds.contains(id)) culinary.add(id);
-      }
-      final a = _categoryAtmosphere[p.category];
-      if (a != null) atmosphere.add(a);
-    }
-    if (cultural.isEmpty && culinary.isEmpty && atmosphere.isEmpty) return;
-    setState(() {
-      _selectedCultural
-        ..clear()
-        ..addAll(cultural);
-      _selectedCulinary
-        ..clear()
-        ..addAll(culinary);
-      _selectedAtmosphere
-        ..clear()
-        ..addAll(atmosphere);
-      _tastesPrefilled = true;
-    });
-  }
-
   // ==========================================================
   // Paso: accesibilidad
   // ==========================================================
@@ -1989,7 +1842,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   }
 
   // ==========================================================
-  // Paso: gustos (prellenados con los lugares)
+  // Paso: gustos
   // ==========================================================
 
   Widget _buildTastesStep(double width, bool isMobile) {
@@ -2008,32 +1861,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           title: "¿Qué disfrutas de la ciudad?",
           description: "Con esto elegimos los lugares de tus rutas. Marca todo lo que te llame.",
         ),
-        if (_tastesPrefilled) ...[
-          const SizedBox(height: 16),
-          _StaggerIn(
-            index: 0,
-            child: Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: OhtliColors.accent.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: OhtliColors.accent.withValues(alpha: 0.35)),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.auto_awesome_rounded, color: OhtliColors.accent),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      "Marcamos lo que se parece a los lugares que elegiste. Ajusta lo que quieras.",
-                      style: GoogleFonts.inter(fontSize: 13.5, color: OhtliColors.onyx, height: 1.4),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
         const SizedBox(height: 22),
         _buildGroupLabel("Actividades", trailing: _buildSelectionCounter(_selectedCultural.length, min: 2)),
         const SizedBox(height: 12),
