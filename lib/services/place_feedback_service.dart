@@ -22,6 +22,24 @@ const String kFeedbackRejected = 'rejected';
 /// Un reporte que solo decía «Está repetido»: ya no espera en «Reportes», vive en «Posibles duplicados».
 const String kFeedbackInDuplicates = 'duplicates';
 
+/// Un reporte que el administrador mandó a «Lugares por verificar» (la bandeja de reportes es solo un
+/// prefiltro): ahí se ve la ficha completa con lo sugerido y se decide. Al decidir, el motor lo cierra
+/// (aprobado o rechazado) y le avisa a quien reportó (api/admin_places.close_reviewed_reports).
+const String kFeedbackInReview = 'in_review';
+
+/// «Cerró o se mudó» → «No existe o no es un lugar» (extra.status). El administrador lo puede eliminar
+/// del catálogo desde el reporte (motor: api/admin_places.remove_reported_place).
+const String kClosedNotExists = 'no_existe';
+
+/// Lo que se reportó en «Cerró o se mudó», según extra.status.
+String closedStatusText(PlaceIssue i) => switch ((i.extra['status'] ?? 'definitivo').toString()) {
+      'temporal' => 'cerró temporalmente',
+      'mudanza' => 'se mudó',
+      'reabrio' => 'volvió a abrir',
+      kClosedNotExists => 'no existe o no es un lugar',
+      _ => 'cerró definitivamente',
+    };
+
 /// 'missing' (falta) o 'wrong' (está incorrecto).
 const String kIssueMissing = 'missing';
 const String kIssueWrong = 'wrong';
@@ -49,7 +67,7 @@ const List<PlaceField> kReportableFields = [
   // values.solo_adultos_nivel (motor: api/admin_places.feedback_update, fuente «comunidad»).
   PlaceField('solo_adultos', 'Solo para adultos (+18)', '¿Es un lugar solo para adultos?'),
   PlaceField('description', 'Descripción', '¿Qué le falta o qué está mal?'),
-  PlaceField('closed', 'Cerró definitivamente', 'Cuéntanos qué sabes'),
+  PlaceField('closed', 'Cerró, se mudó o no existe', 'Cuéntanos qué sabes'),
   // Es el mismo que otros lugares del catálogo (extra.duplicateOf: lista de poi_id y nombre). Se
   // fusiona en «Posibles duplicados», no al aprobar.
   PlaceField('duplicate', 'Está repetido', '¿Con qué otros lugares es el mismo?'),
@@ -180,6 +198,10 @@ class PlaceFeedback {
   /// `omitido:<razón>`); null si todavía no se intentó.
   final String? duplicateOutcome;
 
+  /// Si el administrador eliminó el lugar del catálogo desde este reporte (`eliminado` del motor: quién,
+  /// cuándo, nota, respaldo y, si se deshizo, `restaurado`); null si no.
+  final Map<String, dynamic>? removed;
+
   const PlaceFeedback({
     required this.id,
     required this.type,
@@ -194,10 +216,23 @@ class PlaceFeedback {
     this.reviewNote,
     this.createdAt,
     this.duplicateOutcome,
+    this.removed,
   });
 
   bool get isPhoto => type == kFeedbackPhoto;
+
+  /// Quien reportó dijo que el lugar no existe o no es un lugar.
+  bool get saysNotExists => issues.any((i) => i.field == 'closed' && i.extra['status'] == kClosedNotExists);
+
+  /// El lugar se eliminó del catálogo desde este reporte y sigue fuera.
+  bool get placeRemoved => removed != null && removed!['restaurado'] == null;
   bool get pending => status == kFeedbackPending;
+
+  /// Mandado a «Lugares por verificar»: se decide allá.
+  bool get inReview => status == kFeedbackInReview;
+
+  /// «Cerró, se mudó o no existe»: el único caso en que la bandeja ofrece «Eliminar del catálogo».
+  bool get reportsClosed => issues.any((i) => i.field == 'closed');
 
   /// Pendiente con «Está repetido» que todavía no se intentó llevar a «Posibles duplicados».
   bool get duplicateToRoute => pending && duplicateOutcome == null && issues.any((i) => i.field == 'duplicate');
@@ -218,6 +253,7 @@ class PlaceFeedback {
       reviewNote: d['reviewNote']?.toString(),
       createdAt: d['createdAt'] is Timestamp ? (d['createdAt'] as Timestamp).toDate() : null,
       duplicateOutcome: d['duplicado']?.toString(),
+      removed: d['eliminado'] is Map ? Map<String, dynamic>.from(d['eliminado'] as Map) : null,
     );
   }
 }
@@ -300,14 +336,19 @@ class PlaceFeedbackService {
     await PoiSuggestionService.postAdmin('/v1/admin/place-feedback/${f.id}/approve', const {});
   }
 
-  /// Aprueba un reporte y aplica los datos corregidos ([values]: campo de /pois → valor; puede ir
-  /// vacío si se resolvió a mano). "Cerró definitivamente" marca el lugar como cerrado.
-  /// Devuelve la respuesta del motor (con `duplicado` si el aporte traía «Está repetido»).
-  static Future<Map<String, dynamic>> approveReport(PlaceFeedback f, Map<String, dynamic> values,
-      {bool closed = false, bool reopened = false}) {
-    return PoiSuggestionService.postAdmin(
-        '/v1/admin/place-feedback/${f.id}/approve', {'values': values, 'closed': closed, 'reopened': reopened});
-  }
+  /// Manda un reporte pendiente a «Lugares por verificar» (motor: api/admin_places.send_report_to_review).
+  /// Devuelve `status` (in_review), `poi_id`, `revision` y `sugerencias` (campo de la ficha → valor).
+  static Future<Map<String, dynamic>> toReview(PlaceFeedback f) =>
+      PoiSuggestionService.postAdmin('/v1/admin/place-feedback/${f.id}/to-review', const {});
+
+  /// «No existe o no es un lugar»: elimina el lugar del catálogo (sale de la app, la búsqueda y las
+  /// recomendaciones; el motor guarda un respaldo) y aprueba el reporte. [note]: por qué, para el registro.
+  static Future<Map<String, dynamic>> removePlace(PlaceFeedback f, {String note = ''}) =>
+      PoiSuggestionService.postAdmin('/v1/admin/place-feedback/${f.id}/remove-place', {'nota': note.trim()});
+
+  /// Deshace [removePlace]: el lugar vuelve al catálogo como estaba.
+  static Future<Map<String, dynamic>> restorePlace(PlaceFeedback f, {String note = ''}) =>
+      PoiSuggestionService.postAdmin('/v1/admin/place-feedback/${f.id}/restore-place', {'nota': note.trim()});
 
   static Future<void> reject(PlaceFeedback f, {String note = ''}) async {
     await _col.doc(f.id).update({

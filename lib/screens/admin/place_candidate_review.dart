@@ -99,6 +99,9 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
     return '${cleanSpaces(_name.text)}|$_category|${loc?.$1.toStringAsFixed(6)}|${loc?.$2.toStringAsFixed(6)}';
   }
 
+  /// Lo mandaron desde «Reportes de lugares»: al decidir se cierra el reporte y se le avisa a quien lo hizo.
+  bool get _fromCommunity => c.requests.any((r) => r.agent == 'comunidad');
+
   bool get _stale => !c.isExisting && _place != null && _builtKey != null && _builtKey != _key;
 
   /// Datos del alta que se editan en «Por verificar» (no en «Toda la ficha»).
@@ -223,6 +226,10 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
         if (_edits.containsKey('semantic_description')) 'Cambiaste la receta: el vector se vuelve a calcular.',
         if (!existing && _status == 'closed_temporarily') 'Entrará como cerrado temporalmente.',
         if (_stale) 'Cambiaste el nombre, la categoría o la ubicación: la descripción se vuelve a armar al guardar.',
+        if (existing && _fromCommunity)
+          changed.isEmpty
+              ? 'A quien lo reportó se le avisa que revisaste el lugar y se quedó como estaba.'
+              : 'A quien lo reportó se le avisa que su reporte se aprobó.',
         'Queda anotado que lo revisaste tú y quién lo mandó a revisión.',
       ];
     } else {
@@ -232,6 +239,8 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
             ? 'Deja de aparecer en la app y en las recomendaciones. Queda anotado quién lo sacó y por qué; '
                   'se puede volver a meter desde el motor.'
             : 'No entrará al catálogo y el alta no lo volverá a proponer.',
+        if (existing && _fromCommunity)
+          'Si el reporte no tiene razón, mejor usa «Verificar» sin cambios: el lugar se queda y se le avisa a quien lo reportó.',
         if (_note.text.trim().isNotEmpty) 'Motivo: ${_note.text.trim()}',
       ];
     }
@@ -930,7 +939,12 @@ class _PlaceCandidateReviewState extends State<PlaceCandidateReview> {
           ],
         ),
         const SizedBox(height: 4),
-        Text(c.isExisting ? 'Un agente pide tu revisión' : 'Antes de darlo de alta', style: OhtliUi.title(size: 21)),
+        Text(
+          c.isExisting
+              ? (_fromCommunity ? 'Alguien reportó este lugar' : 'Un agente pide tu revisión')
+              : 'Antes de darlo de alta',
+          style: OhtliUi.title(size: 21),
+        ),
       ],
     ),
   );

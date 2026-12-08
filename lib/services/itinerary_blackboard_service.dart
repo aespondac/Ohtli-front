@@ -56,8 +56,6 @@ class ItineraryBlackboardService {
     // los que quitó: el motor también busca nombres en mood_text y no repone los quitados.
     List<String>? requiredPoiIds,
     List<String>? dismissedPoiIds,
-    // «Con indicaciones»: la persona pidió el paso a paso (Ohtli y Google Maps) de cada traslado
-    bool? wantsDirections,
     // Van niños (chip del planificador): el Comparador quita lo solo para adultos y prefiere lo
     // familiar. Solo se manda si está activo; si no, el motor lo deduce de la intención.
     bool? withKids,
@@ -144,7 +142,6 @@ class ItineraryBlackboardService {
       'end_time': ?endTime,
       'required_poi_ids': ?requiredPoiIds,
       'dismissed_poi_ids': ?dismissedPoiIds,
-      'wants_directions': ?wantsDirections,
       'with_kids': ?withKids,
       'defined_fields': ?definedFields,
       if (tags != null && tags.isNotEmpty) 'tags': tags,

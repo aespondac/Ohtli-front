@@ -18,6 +18,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import '../../models/trip_model.dart';
 import '../../services/trip_service.dart';
+import '../../services/surprise_lock.dart';
 import '../../services/photo_storage.dart';
 import '../../theme/colors.dart';
 import '../../widgets/ohtli_place_photo_stack.dart';
@@ -262,21 +263,8 @@ class _TripViewerPageState extends State<TripViewerPage> {
 
 
   bool _checkIsLocked(Trip t, bool isSurpriseForMe, bool isAuthor) {
-    if (!isSurpriseForMe || isAuthor) {
-      return false;
-    }
-    if (t.unlockOnPublish && t.status == 'published') {
-      return false;
-    }
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    final unlockDate = uid != null ? t.surpriseUnlockDates[uid] : null;
-    if (unlockDate == null) {
-      return false;
-    }
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final unlockDay = DateTime(unlockDate.year, unlockDate.month, unlockDate.day);
-    return today.isBefore(unlockDay);
+    if (!isSurpriseForMe || isAuthor) return false;
+    return isSurpriseLockedFor(t, FirebaseAuth.instance.currentUser?.uid);
   }
 
   @override
@@ -986,21 +974,41 @@ class _TripViewerPageState extends State<TripViewerPage> {
     return null;
   }
 
-  void _openDirectionsTo(PlaceSection p) {
-    FeedbackService.directions(_catalogPoiOf(p), surface: 'trip');
-    final c = _coordsOf(p);
-    final dest = c != null
-        ? '${c.$1},${c.$2}'
-        : Uri.encodeComponent('${p.title}, Ciudad de México');
-    final t = transferBefore(_sections, _sections.indexOf(p));
-    final travelMode = t != null ? transferModeOf(t.mode).googleTravelMode : 'walking';
-    web.window.open('https://www.google.com/maps/dir/?api=1&destination=$dest&travelmode=$travelMode', '_blank');
+  /// Plan o viaje para el aviso de «Cómo llegar» (sale la primera vez en cada uno).
+  String get _directionsScope => 'trip:${_trip?.id ?? widget.tripId ?? 'muestra'}';
+
+  /// Hoja «Cómo llegar» de un traslado ([t]) entre dos extremos (ver [directionsEnds]).
+  void _showDirections(TransferSection t, DirectionsStop from, DirectionsStop to, {PlaceSection? toPlace}) {
+    showRouteDirectionsSheet(
+      context,
+      noticeScope: _directionsScope,
+      fromLabel: from.name,
+      toLabel: to.name,
+      origin: from.query,
+      destination: to.query,
+      fromPoint: from.point,
+      toPoint: to.point,
+      modeId: t.mode,
+      departure: plannedDeparture(_trip?.travelDate, from.leaveAt),
+      isDark: _dark,
+      onOpenMaps: toPlace == null ? null : () => FeedbackService.directions(_catalogPoiOf(toPlace), surface: 'trip'),
+    );
   }
 
-  /// Ubicación de una parada para pedirle la ruta al motor (null si no tiene).
-  LatLng? _legPoint(PlaceSection p) {
+  /// «Cómo llegar» a la siguiente parada en el modo viaje: la misma hoja que en su traslado (desde
+  /// la parada anterior o el punto de partida). Sin traslado, Google Maps desde donde estés.
+  void _openDirectionsTo(PlaceSection p) {
+    FeedbackService.directions(_catalogPoiOf(p), surface: 'trip');
+    final t = transferBefore(_sections, _sections.indexOf(p));
+    final ends = t == null ? null : directionsEnds(_sections, _sections.indexOf(t), _routeEnds, coordsOf: _coordsOf);
+    if (t != null && ends != null) {
+      _showDirections(t, ends.from, ends.to);
+      return;
+    }
     final c = _coordsOf(p);
-    return c == null ? null : (lat: c.$1, lng: c.$2);
+    final dest = c != null ? '${c.$1},${c.$2}' : Uri.encodeComponent('${p.title}, Ciudad de México');
+    final travelMode = t != null ? transferModeOf(t.mode).googleTravelMode : 'walking';
+    web.window.open('https://www.google.com/maps/dir/?api=1&destination=$dest&travelmode=$travelMode', '_blank');
   }
 
   /// Bloque de traslado en la lectura: un conector compacto entre paradas.
@@ -1008,11 +1016,12 @@ class _TripViewerPageState extends State<TripViewerPage> {
     final mode = transferModeOf(t.mode);
     final i = _sections.indexOf(t);
     // Si el grupo va separado, el tramo sale de la parada anterior de su misma rama.
-    final (PlaceSection? from, PlaceSection? to) = i < 0 ? (null, null) : transferEnds(_sections, i);
+    final (_, PlaceSection? to) = i < 0 ? (null, null) : transferEnds(_sections, i);
     final bv = BranchView.of(_sections);
     final lane = bv.branchOf(t.id);
     final Color tint = lane == null ? OhtliColors.stormyTeal : branchColor(bv.indexOf(lane.id));
-    final bool canRoute = from != null && to != null;
+    // Todos los traslados llevan «Cómo llegar», también la salida del punto de partida y el regreso.
+    final ends = directionsEnds(_sections, i, _routeEnds, coordsOf: _coordsOf);
     final Color sub = isDark ? Colors.white60 : OhtliColors.subtleText;
 
     return Row(
@@ -1067,22 +1076,10 @@ class _TripViewerPageState extends State<TripViewerPage> {
                   const SizedBox(height: 4),
                   Text(t.notes.trim(), style: GoogleFonts.inter(fontSize: 13, height: 1.4, color: sub)),
                 ],
-                if (canRoute && !_isPreview)
+                if (ends != null)
                   TextButton.icon(
                     // La ruta del motor y la de Google Maps (si hay cupo), paso a paso, y el enlace a Google Maps.
-                    onPressed: () => showRouteDirectionsSheet(
-                      context,
-                      fromLabel: from.title.trim().isEmpty ? 'Parada anterior' : from.title.trim(),
-                      toLabel: to.title.trim().isEmpty ? 'Siguiente parada' : to.title.trim(),
-                      origin: placeQuery(from),
-                      destination: placeQuery(to),
-                      fromPoint: _legPoint(from),
-                      toPoint: _legPoint(to),
-                      modeId: t.mode,
-                      departure: plannedDeparture(_trip?.travelDate, from.departureTime ?? from.arrivalTime),
-                      isDark: isDark,
-                      onOpenMaps: () => FeedbackService.directions(_catalogPoiOf(to), surface: 'trip'),
-                    ),
+                    onPressed: () => _showDirections(t, ends.from, ends.to, toPlace: to),
                     style: TextButton.styleFrom(
                       foregroundColor: OhtliColors.stormyTeal,
                       padding: EdgeInsets.zero,
@@ -1122,6 +1119,20 @@ class _TripViewerPageState extends State<TripViewerPage> {
     }
     final done = places.where((p) => p.arrivedAt != null || _visited.contains(p.id)).length;
     final PlaceSection? focus = here ?? next;
+    // Sin siguiente parada: el traslado que queda tras la última (al punto final o de regreso).
+    ({TransferSection t, ({DirectionsStop from, DirectionsStop to}) ends})? lastLeg;
+    if (next == null) {
+      final lastPlace = _sections.lastIndexWhere((s) => s is PlaceSection);
+      for (int i = _sections.length - 1; i > lastPlace && lastPlace >= 0; i--) {
+        final s = _sections[i];
+        if (s is TransferSection) {
+          final e = directionsEnds(_sections, i, _routeEnds, coordsOf: _coordsOf);
+          if (e != null) lastLeg = (t: s, ends: e);
+          break;
+        }
+      }
+    }
+    final finalLeg = lastLeg;
 
     Widget chip(IconData icon, String label, Future<void> Function() onTap) => ActionChip(
           avatar: Icon(icon, size: 16, color: isDark ? Color.lerp(OhtliColors.stormyTeal, Colors.white, 0.45) : OhtliColors.stormyTeal),
@@ -1327,6 +1338,19 @@ class _TripViewerPageState extends State<TripViewerPage> {
             ),
             icon: const Icon(Icons.directions_rounded, size: 18),
             label: Text('Ruta a la siguiente', style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
+          )
+        else if (finalLeg != null)
+          // En la última parada: el tramo al punto final o de regreso al inicio.
+          OutlinedButton.icon(
+            onPressed: () => _showDirections(finalLeg.t, finalLeg.ends.from, finalLeg.ends.to),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: isDark ? Color.lerp(OhtliColors.stormyTeal, Colors.white, 0.5) : OhtliColors.stormyTeal,
+              side: const BorderSide(color: OhtliColors.stormyTeal),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            icon: const Icon(Icons.directions_rounded, size: 18),
+            label: Text(_routeEnds.roundTrip ? 'Ruta de regreso' : 'Ruta al punto final',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
           ),
       ]));
       if (edit) {
@@ -3431,6 +3455,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
         setState(() {
           _isLoading = false;
         });
+        _loadAuthorProfile(); // para decir quién la prepara
         return;
       }
 
@@ -3455,6 +3480,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
             setState(() {
               _isLoading = false;
             });
+            _loadAuthorProfile(); // para decir quién la prepara
             return;
           }
 
@@ -7216,20 +7242,26 @@ class _TripViewerPageState extends State<TripViewerPage> {
   Widget _buildLockedSurpriseView(bool isDark) {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     final unlockDate = uid != null ? _trip!.surpriseUnlockDates[uid] : null;
-    if (unlockDate == null) return const SizedBox.shrink();
+    // «Al publicar»: no hay cuenta regresiva, se abre cuando el autor la publique.
+    final bool onPublish = _trip!.unlockOnPublish;
+    if (!onPublish && unlockDate == null) return const SizedBox.shrink();
 
-    final diff = unlockDate.difference(DateTime.now());
-    final days = diff.inDays;
-    final hours = diff.inHours % 24;
-    final minutes = diff.inMinutes % 60;
-    
     String countdownStr = "";
-    if (days > 0) {
-      countdownStr = "$days días, $hours hrs y $minutes min";
-    } else if (hours > 0) {
-      countdownStr = "$hours horas y $minutes minutos";
+    if (onPublish) {
+      final who = (_authorProfile?['displayName'] as String?)?.trim();
+      countdownStr = (who == null || who.isEmpty) ? 'Cuando la publiquen' : 'Cuando $who la publique';
     } else {
-      countdownStr = "$minutes minutos";
+      final diff = unlockDate!.difference(DateTime.now());
+      final days = diff.inDays;
+      final hours = diff.inHours % 24;
+      final minutes = diff.inMinutes % 60;
+      if (days > 0) {
+        countdownStr = "$days días, $hours hrs y $minutes min";
+      } else if (hours > 0) {
+        countdownStr = "$hours horas y $minutes minutos";
+      } else {
+        countdownStr = "$minutes minutos";
+      }
     }
 
     return Center(
@@ -7292,7 +7324,7 @@ class _TripViewerPageState extends State<TripViewerPage> {
               child: Column(
                 children: [
                   Text(
-                    'Se abrirá en:',
+                    onPublish ? 'Se abrirá:' : 'Se abrirá en:',
                     style: GoogleFonts.inter(
                       fontSize: 11.5,
                       fontWeight: FontWeight.bold,

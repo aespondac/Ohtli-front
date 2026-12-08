@@ -22,6 +22,7 @@ import '../../widgets/poi_detail_dialog.dart';
 import '../../widgets/trip_planner_dialog.dart';
 import '../../utils/friendly_errors.dart';
 import '../../services/app_check_headers.dart';
+import '../../widgets/suggest_place_dialog.dart';
 
 class PlacesPage extends StatefulWidget {
   final VoidCallback? onBack;
@@ -1264,6 +1265,16 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
                   },
                 ),
               ),
+            // Sugerir un lugar que no está en el catálogo (antes solo se podía desde el editor de viajes)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: _buildFilterChip(
+                label: 'Agregar lugar',
+                icon: Icons.add_location_alt_outlined,
+                isSelected: false,
+                onTap: _suggestPlace,
+              ),
+            ),
             ..._categoryFilters.map((cat) {
               final id = cat['id']!;
               final isSelected = (_selectedCategoryFilter == null && id == 'all') || (_selectedCategoryFilter == id);
@@ -1860,6 +1871,22 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
     );
   }
 
+  /// Sugerir un lugar que falta en el catálogo. Va a revisión («Lugares sugeridos» del panel).
+  Future<void> _suggestPlace({String name = ''}) async {
+    if (_isGuest) {
+      _goRegister();
+      return;
+    }
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await showDialog<SuggestedPlace>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => SuggestPlaceDialog(initialName: name),
+    );
+    if (result == null) return;
+    messenger.showSnackBar(SnackBar(content: Text('Gracias: revisaremos «${result.name}» antes de sumarlo al catálogo.')));
+  }
+
   Widget _buildEmptySearchState() {
     return Center(
       child: Padding(
@@ -1905,6 +1932,16 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
                   padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
                   textStyle: GoogleFonts.inter(fontWeight: FontWeight.w700),
                   shape: const StadiumBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextButton.icon(
+                onPressed: () => _suggestPlace(name: _searchController.text.trim()),
+                icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                label: const Text('¿Falta un lugar? Agrégalo'),
+                style: TextButton.styleFrom(
+                  foregroundColor: OhtliColors.stormyTeal,
+                  textStyle: GoogleFonts.inter(fontWeight: FontWeight.w700),
                 ),
               ),
             ],

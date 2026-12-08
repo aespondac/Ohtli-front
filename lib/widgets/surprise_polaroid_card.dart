@@ -52,12 +52,17 @@ class _SurprisePolaroidCardState extends State<SurprisePolaroidCard> with Single
 
   String get _unlockText {
     final d = widget.unlockDate;
-    if (widget.trip.unlockOnPublish && widget.trip.status != 'published') return 'Se abre cuando lo publique';
+    if (widget.trip.unlockOnPublish && widget.trip.status != 'published') {
+      final who = widget.fromName.trim();
+      // Se ve desde que el autor la guarda en borrador: aún la está armando.
+      return who.isEmpty || who == 'Un amigo' ? 'Se abre cuando la publique' : 'Se abre cuando $who la publique';
+    }
     if (d != null && widget.isLocked) {
       const months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
       final today = DateTime.now();
       final days = DateTime(d.year, d.month, d.day).difference(DateTime(today.year, today.month, today.day)).inDays;
       final when = '${d.day} ${months[d.month - 1]}';
+      if (days <= 0) return 'Se abre hoy a las ${d.hour}:${d.minute.toString().padLeft(2, '0')}';
       return days == 1 ? 'Se abre mañana · $when' : 'Se abre en $days días · $when';
     }
     return 'Ya puedes abrirlo';

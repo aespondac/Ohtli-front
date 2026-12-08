@@ -178,3 +178,151 @@ const Set<String> kTopologiesWithoutOwnEnd = {'radio', 'libre', 'anillo'};
       : point(request['destination'], (request['destination_name'] ?? 'Punto final').toString());
   return (start: start, end: (dest != null && !same(dest, start)) ? dest : lastStop);
 }
+
+/// Enlace a Google Maps de una alternativa completa: del inicio ([start]) al fin ([end]) pasando por
+/// sus paradas ([route]). El inicio y el fin (ver [optionEndpointsOf]) solo se agregan si son un
+/// punto aparte de la primera y la última parada. Hasta el 8-dic-2026 el enlace iba de la primera a
+/// la última parada: en una ruta abierta no llegaba al punto final y con una sola parada no daba ruta.
+/// Vacío si no hay paradas.
+String optionGoogleMapsUrl({
+  required List<dynamic> route,
+  Map<String, dynamic>? start,
+  Map<String, dynamic>? end,
+  required String travelMode,
+}) {
+  (double, double)? at(Object? raw) {
+    if (raw is! Map) return null;
+    final lat = raw['lat'] ?? raw['latitude'], lng = raw['lng'] ?? raw['longitude'];
+    return lat is num && lng is num ? (lat.toDouble(), lng.toDouble()) : null;
+  }
+
+  final stops = <(String, (double, double)?)>[];
+  for (int i = 0; i < route.length; i++) {
+    final s = route[i];
+    if (s is! Map) continue;
+    stops.add(((s['name'] ?? 'Parada ${i + 1}').toString(), at(s) ?? at(s['location']) ?? at(s['coords']) ?? at(s['coordinates'])));
+  }
+  if (stops.isEmpty) return '';
+  String q((String, (double, double)?) p) =>
+      p.$2 != null ? '${p.$2!.$1},${p.$2!.$2}' : Uri.encodeComponent('${p.$1}, CDMX');
+  bool apart((double, double)? e, (double, double)? stop) =>
+      e != null && (stop == null || metersBetween(e.$1, e.$2, stop.$1, stop.$2) >= kSameEndpointMeters);
+
+  final s = at(start), e = at(end);
+  final points = [
+    if (apart(s, stops.first.$2)) ('Inicio', s),
+    ...stops,
+    if (apart(e, stops.last.$2)) ('Fin', e),
+  ];
+  // Una sola parada sin inicio ni fin aparte: Google parte de donde esté la persona.
+  if (points.length == 1) {
+    return 'https://www.google.com/maps/dir/?api=1&destination=${q(points.first)}&travelmode=$travelMode';
+  }
+  final waypoints = points.length > 2 ? points.sublist(1, points.length - 1).map(q).join('|') : '';
+  return 'https://www.google.com/maps/dir/?api=1&origin=${q(points.first)}'
+      '&destination=${q(points.last)}${waypoints.isNotEmpty ? '&waypoints=$waypoints' : ''}'
+      '&travelmode=$travelMode';
+}
+
+/// Un traslado de una alternativa del planificador, para mostrarlo con su «Cómo llegar».
+/// [kind]: 'salida' (del inicio a la primera parada), 'entre' (de una parada a la siguiente),
+/// 'final' o 'regreso' (de la última parada al fin). [mode] es el medio tal como lo da el motor y
+/// [leaveAt], la hora de salida ("HH:mm") si se sabe.
+typedef OptionLeg = ({
+  String kind,
+  String fromName,
+  ({double lat, double lng})? from,
+  String toName,
+  ({double lat, double lng})? to,
+  String mode,
+  int mins,
+  double km,
+  String? leaveAt,
+});
+
+/// Los traslados de una alternativa ([route]), en orden: la salida si el inicio ([start]) es un
+/// punto aparte de la primera parada, los tramos entre paradas y el último ([finalLeg]) al fin
+/// ([end]) o de regreso, si se mueve más de 50 m. [start] y [end] son los de [optionEndpointsOf].
+List<OptionLeg> optionLegs({
+  required List<dynamic> route,
+  Map<String, dynamic>? start,
+  Map<String, dynamic>? end,
+  Object? finalLeg,
+  String? optionMode,
+}) {
+  ({double lat, double lng})? at(Object? raw) {
+    if (raw is! Map) return null;
+    final lat = raw['lat'] ?? raw['latitude'], lng = raw['lng'] ?? raw['longitude'];
+    return lat is num && lng is num ? (lat: lat.toDouble(), lng: lng.toDouble()) : null;
+  }
+
+  ({double lat, double lng})? stopAt(Map s) => at(s) ?? at(s['location']) ?? at(s['coords']) ?? at(s['coordinates']);
+  String two(int n) => n.toString().padLeft(2, '0');
+  int? clock(Object? v) {
+    final m = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch((v ?? '').toString().trim());
+    return m == null ? null : int.parse(m.group(1)!) * 60 + int.parse(m.group(2)!);
+  }
+
+  final stops = route.whereType<Map>().toList();
+  if (stops.isEmpty) return const [];
+  String nameOf(int i) => (stops[i]['name'] ?? 'Parada ${i + 1}').toString();
+  String? leaveOf(Map s) => (s['departure_time'] ?? s['arrival_time'])?.toString();
+  final out = <OptionLeg>[];
+
+  final first = stops.first;
+  final startAt = at(start), firstAt = stopAt(first);
+  final dKm = (first['travel_distance_from_prev_km'] as num?)?.toDouble() ?? 0.0;
+  final dMins = (first['travel_time_from_prev_mins'] as num?)?.toInt() ?? 0;
+  if (dKm > 0.05 &&
+      startAt != null &&
+      (firstAt == null || metersBetween(startAt.lat, startAt.lng, firstAt.lat, firstAt.lng) >= kSameEndpointMeters)) {
+    final arrival = clock(first['arrival_time']);
+    final leave = arrival == null || arrival < dMins ? null : arrival - dMins;
+    out.add((
+      kind: 'salida',
+      fromName: (start?['name'] ?? 'Punto de partida').toString(),
+      from: startAt,
+      toName: nameOf(0),
+      to: firstAt,
+      mode: (first['transport_mode'] ?? optionMode ?? 'walking').toString(),
+      mins: dMins,
+      km: dKm,
+      leaveAt: leave == null ? null : '${two(leave ~/ 60)}:${two(leave % 60)}',
+    ));
+  }
+
+  for (int i = 0; i + 1 < stops.length; i++) {
+    final next = stops[i + 1];
+    out.add((
+      kind: 'entre',
+      fromName: nameOf(i),
+      from: stopAt(stops[i]),
+      toName: nameOf(i + 1),
+      to: stopAt(next),
+      mode: (next['transport_mode'] ?? 'walking').toString(),
+      mins: (next['travel_time_from_prev_mins'] as num?)?.toInt() ?? 10,
+      km: (next['travel_distance_from_prev_km'] as num?)?.toDouble() ?? 0.8,
+      leaveAt: leaveOf(stops[i]),
+    ));
+  }
+
+  final endAt = at(end);
+  if (finalLeg is Map && endAt != null) {
+    final km = (finalLeg['km'] as num?)?.toDouble() ?? 0.0;
+    final toOrigin = finalLeg['to'] == 'origin';
+    if (km > 0.05) {
+      out.add((
+        kind: toOrigin ? 'regreso' : 'final',
+        fromName: nameOf(stops.length - 1),
+        from: stopAt(stops.last),
+        toName: (end?['name'] ?? (toOrigin ? 'Punto de partida' : 'Punto final')).toString(),
+        to: endAt,
+        mode: (finalLeg['transport_mode'] ?? 'walking').toString(),
+        mins: (finalLeg['mins'] as num?)?.toInt() ?? 0,
+        km: km,
+        leaveAt: leaveOf(stops.last),
+      ));
+    }
+  }
+  return out;
+}

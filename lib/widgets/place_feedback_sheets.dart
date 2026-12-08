@@ -79,15 +79,20 @@ Future<void> donatePhotoNow(
   required String dataUrl,
   String? tripId,
 }) async {
+  // Subir tarda unos segundos: sin este aviso parecía que no había pasado nada
+  messenger.showSnackBar(const SnackBar(content: Text('Subiendo tu foto…'), duration: Duration(minutes: 1)));
   try {
     final newTitle = await PlaceFeedbackService.donatePhoto(poiId: poiId, poiName: poiName, dataUrl: dataUrl, tripId: tripId);
+    messenger.hideCurrentSnackBar();
     messenger.showSnackBar(SnackBar(
       content: Text(newTitle
           ? 'Donaste tu foto a $poiName y ganaste el título ${kTitleDonor.name}. Si la aprobamos, ganas ${kTitleDonorApproved.name}.'
           : 'Donaste tu foto a $poiName. Te avisamos cuando la revisemos.'),
     ));
   } catch (e) {
-    messenger.showSnackBar(SnackBar(content: Text(friendlyError(e, fallback: 'No se pudo donar tu foto. Quedó solo en tu viaje.'))));
+    messenger.hideCurrentSnackBar();
+    final fallback = tripId != null ? 'No se pudo donar tu foto. Quedó solo en tu viaje.' : 'No se pudo donar tu foto. Intenta de nuevo.';
+    messenger.showSnackBar(SnackBar(content: Text(friendlyError(e, fallback: fallback))));
   }
 }
 

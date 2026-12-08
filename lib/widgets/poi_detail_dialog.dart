@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../utils/web_helpers.dart' show pickFile;
 import 'place_feedback_sheets.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -25,6 +26,7 @@ import 'photo_credit.dart';
 import 'poi_status_badge.dart';
 import '../screens/places/places_page.dart';
 import '../screens/trips/trip_screens.dart' deferred as trips;
+import '../screens/trips/trip_traveler_tools.dart' deferred as traveler;
 import 'deferred_view.dart';
 import 'poi_source_line.dart';
 import 'trip_planner_dialog.dart';
@@ -1630,6 +1632,14 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
                     selected: false,
                     onTap: _showReportSheet,
                   ),
+                  // Un lugar sin foto propia: cualquiera con sesión puede donar la suya (va a revisión)
+                  if (!widget.poi.hasOwnPhoto && widget.poi.poiId.isNotEmpty)
+                    OhtliChoiceChip(
+                      label: 'Donar una foto',
+                      icon: Icons.add_a_photo_outlined,
+                      selected: false,
+                      onTap: _donatePhoto,
+                    ),
                 ],
               ),
             ],
@@ -1637,6 +1647,22 @@ class _PoiDetailDialogState extends State<PoiDetailDialog> {
         },
       ),
     );
+  }
+
+  Future<void> _donatePhoto() async {
+    final poi = widget.poi;
+    final messenger = ScaffoldMessenger.of(context);
+    if (FirebaseAuth.instance.currentUser == null) {
+      messenger.showSnackBar(const SnackBar(content: Text('Inicia sesión para donar una foto.')));
+      return;
+    }
+    // La galería se abre ya, en el mismo toque; el recortador llega aparte (ver pickFile)
+    final picking = pickFile(accept: 'image/*');
+    await traveler.loadLibrary();
+    if (!mounted) return;
+    final dataUrl = await traveler.cropPickedPhoto(context, picking);
+    if (dataUrl == null) return;
+    await donatePhotoNow(messenger, poiId: poi.poiId, poiName: poi.name, dataUrl: dataUrl);
   }
 
   Future<void> _showReportSheet() async {

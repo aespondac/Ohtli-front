@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:web/web.dart' as web;
@@ -11,11 +13,87 @@ import '../services/trip_transfers.dart';
 import '../theme/colors.dart';
 import 'mi_line_badge.dart';
 
-/// Hoja "Cómo llegar" de un traslado: las rutas que convienen según el modo (Google Maps),
-/// el paso a paso de la elegida y el enlace para revisarla en Google Maps. En el editor,
-/// [onUseRoute] pasa la ruta elegida al traslado (tiempo, distancia y líneas).
+/// Planes y viajes en los que ya se mostró el aviso de «Cómo llegar»: [seen] con [scope] al final,
+/// sin repetir y con los [max] más recientes.
+List<String> rememberNoticeScope(List<String> seen, String scope, {int max = 300}) {
+  final out = [for (final s in seen) if (s != scope) s, scope];
+  return out.length > max ? out.sublist(out.length - max) : out;
+}
+
+/// El aviso de «Cómo llegar» se muestra la primera vez que se toca el botón en cada plan o viaje
+/// (`plan:<id>`, `trip:<id>`). Se recuerda en este navegador; si no se puede guardar, en la sesión.
+/// Antes (hasta el 8-dic-2026) salía en el formulario del plan con IA, al pedir «Con indicaciones».
+class DirectionsNotice {
+  static const _storageKey = 'ohtli_directions_notice_v1';
+  static final Set<String> _session = {};
+
+  static List<String> _stored() {
+    try {
+      final raw = web.window.localStorage.getItem(_storageKey);
+      if (raw == null) return const [];
+      return [for (final v in (jsonDecode(raw) as List)) v.toString()];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  static bool seen(String scope) => _session.contains(scope) || _stored().contains(scope);
+
+  static void markSeen(String scope) {
+    _session.add(scope);
+    try {
+      web.window.localStorage.setItem(_storageKey, jsonEncode(rememberNoticeScope(_stored(), scope)));
+    } catch (_) {}
+  }
+
+  @visibleForTesting
+  static void reset() {
+    _session.clear();
+    try {
+      web.window.localStorage.removeItem(_storageKey);
+    } catch (_) {}
+  }
+}
+
+/// Aviso de que las rutas son orientativas y de que una sale de un servicio externo (Google Maps).
+Future<void> showDirectionsNotice(BuildContext context) {
+  return showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => AlertDialog(
+      icon: const Icon(Icons.directions_rounded, color: OhtliColors.stormyTeal),
+      title: Text('Antes de ver cómo llegar', style: GoogleFonts.outfit(fontWeight: FontWeight.w800)),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Text(
+          'En cada traslado verás una ruta de Ohtli, hecha con datos abiertos (OpenStreetMap y el GTFS de la CDMX), '
+          'y otra de Google Maps, un servicio externo a Ohtli, mientras haya consultas disponibles en el mes. '
+          'Ninguna refleja siempre obras, cierres, cambios en el transporte o situaciones de riesgo, y Ohtli no '
+          'controla la información de terceros. Revisa el camino antes de salir y durante el recorrido.',
+          style: GoogleFonts.inter(fontSize: 14, height: 1.45),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Entendido')),
+      ],
+    ),
+  );
+}
+
+/// El aviso, solo la primera vez que se pide «Cómo llegar» en el plan o viaje [scope].
+Future<void> directionsNoticeOnce(BuildContext context, String scope) async {
+  if (DirectionsNotice.seen(scope)) return;
+  await showDirectionsNotice(context);
+  DirectionsNotice.markSeen(scope);
+}
+
+/// Hoja "Cómo llegar" de un traslado: una ruta de Ohtli y una de Google Maps según el modo, el
+/// paso a paso de la elegida y el enlace para revisarla en Google Maps. En el editor,
+/// [onUseRoute] pasa la ruta elegida al traslado (tiempo, distancia y líneas). La primera vez en
+/// cada plan o viaje ([noticeScope]) sale antes el aviso ([directionsNoticeOnce]).
 Future<void> showRouteDirectionsSheet(
   BuildContext context, {
+  required String noticeScope,
   required String fromLabel,
   required String toLabel,
   required String origin,
@@ -27,7 +105,9 @@ Future<void> showRouteDirectionsSheet(
   bool isDark = false,
   void Function(RouteOption option)? onUseRoute,
   VoidCallback? onOpenMaps,
-}) {
+}) async {
+  await directionsNoticeOnce(context, noticeScope);
+  if (!context.mounted) return;
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -65,7 +145,7 @@ Future<void> showRouteDirectionsSheet(
 class RouteDirectionsView extends StatefulWidget {
   final String fromLabel, toLabel, origin, destination, modeId;
 
-  /// Coordenadas de las paradas: con ellas el motor de Ohtli da la ruta gratis.
+  /// Coordenadas de las paradas: con ellas el motor de Ohtli da su ruta.
   final LatLng? fromPoint, toPoint;
   final DateTime? departure;
   final bool isDark;
@@ -104,7 +184,7 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
   late Future<DirectionsResult> _future = _load();
   int _selected = 0;
 
-  /// Una ruta gratis del motor y una de Google Maps (si quedan consultas gratis en el mes).
+  /// Una ruta del motor de Ohtli y una de Google Maps (si quedan consultas gratis en el mes).
   Future<DirectionsResult> _load() =>
       widget.loader?.call() ??
       fetchRouteChoices(
@@ -347,14 +427,14 @@ class _RouteDirectionsViewState extends State<RouteDirectionsView> {
 
   static bool _isGoogle(RouteOption r) => r.provider.startsWith('Google');
 
-  /// De dónde sale la ruta: la gratis de Ohtli (OSM + GTFS) o la de Google Maps.
+  /// De dónde sale la ruta: Ohtli (OSM + GTFS) o Google Maps.
   Widget _providerChip(RouteOption r) {
     final google = _isGoogle(r);
     final Color c = google ? const Color(0xFF4285F4) : const Color(0xFF2E9E6B);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(color: c.withValues(alpha: widget.isDark ? 0.25 : 0.12), borderRadius: BorderRadius.circular(8)),
-      child: Text(google ? 'Google Maps' : 'Ohtli · gratis',
+      child: Text(google ? 'Google Maps' : 'Ohtli',
           style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w700, color: widget.isDark ? Colors.white : c)),
     );
   }

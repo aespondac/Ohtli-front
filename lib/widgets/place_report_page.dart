@@ -14,6 +14,7 @@ import '../utils/opening_hours.dart';
 import 'address_picker_widget.dart' deferred as address_picker;
 import 'catalog_place_search.dart';
 import 'ohtli_ui.dart';
+import '../utils/web_helpers.dart' show pickFile;
 import 'place_feedback_sheets.dart';
 import 'place_search_field.dart';
 import '../screens/trips/trip_traveler_tools.dart' deferred as tools;
@@ -47,6 +48,7 @@ class _Case {
 
 const List<_Case> _cases = [
   _Case('closed', 'Cerró o se mudó', Icons.block_rounded),
+  _Case(kCaseNotExists, 'No existe o no es un lugar', Icons.location_off_outlined),
   _Case('name', 'El nombre', Icons.title_rounded),
   _Case('address', 'La dirección', Icons.signpost_outlined),
   _Case('location', 'La ubicación en el mapa', Icons.wrong_location_outlined),
@@ -62,6 +64,20 @@ const List<_Case> _cases = [
 ];
 
 _Case _caseOf(String id) => _cases.firstWhere((c) => c.id == id);
+
+/// «No existe o no es un lugar» (tienda en línea, oficina sin atención, un error del mapa): caso
+/// propio en la lista, que se envía como «closed» con status no_existe para que el administrador lo
+/// vea con «Eliminar del catálogo». Excluye a los demás casos: si no existe, no hay nada que corregir.
+const String kCaseNotExists = 'no_existe';
+
+/// Lo que se envía al reportar que el lugar no existe ([detail]: qué es en realidad, opcional).
+PlaceIssue notExistsIssue(String detail) => PlaceIssue(
+      field: 'closed',
+      kind: kIssueWrong,
+      value: detail.trim(),
+      options: const ['No existe o no es un lugar'],
+      extra: const {'status': kClosedNotExists},
+    );
 
 const _priceLevels = [('0', 'Gratis'), ('85', 'Económico · ~\$85'), ('220', 'Moderado · ~\$220'), ('450', 'Costoso · ~\$450'), ('950', 'De lujo · ~\$950')];
 const _photoIssues = [('otro_lugar', 'No es de este lugar'), ('calidad', 'Está borrosa o de mala calidad'), ('vieja', 'Está desactualizada'), ('inapropiada', 'Tiene contenido inapropiado')];
@@ -239,6 +255,8 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
         return d.options.isNotEmpty;
       case 'other':
         return text.isNotEmpty;
+      case kCaseNotExists:
+        return true;
     }
     return false;
   }
@@ -291,6 +309,8 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
         return PlaceIssue(field: id, kind: kIssueWrong, value: d.options.first, extra: {if (text.isNotEmpty) 'detail': text});
       case 'description':
         return PlaceIssue(field: id, kind: kIssueWrong, value: text, options: [for (final o in d.options) _label(_descIssues, o)]);
+      case kCaseNotExists:
+        return notExistsIssue(text);
       case 'duplicate':
         return PlaceIssue(field: id, kind: kIssueWrong, value: d.same.map((p) => p.name).join(', '), extra: {
           'duplicateOf': [
@@ -314,7 +334,7 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
     final id = _current!;
     setState(() => _sending = true);
     final issue = _issue(id);
-    FeedbackService.report(poi.poiId, closed: id == 'closed' && _d(id).options.contains('definitivo'), reason: id);
+    FeedbackService.report(poi.poiId, closed: id == kCaseNotExists || (id == 'closed' && _d(id).options.contains('definitivo')), reason: id);
     try {
       // La foto se puede reportar solo para donar otra: entonces no hace falta un reporte
       final onlyDonation = id == 'photo' && _d(id).options.isEmpty && _d(id).text.text.trim().isEmpty;
@@ -347,6 +367,12 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
             _current = next.isEmpty ? (_sent.isEmpty ? null : '_done') : next.first;
           }
         } else {
+          // «No existe» va solo: marcarlo quita lo demás que no se ha enviado, y al revés
+          if (id == kCaseNotExists) {
+            _selected.removeWhere((x) => !_sent.contains(x));
+          } else if (!_sent.contains(kCaseNotExists)) {
+            _selected.remove(kCaseNotExists);
+          }
           _selected.add(id);
         }
       });
@@ -404,7 +430,10 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
           OhtliSurface(
             radius: 20,
             padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(
+            // Material propio: sin él, el fondo de la tarjeta tapa el efecto al tocar cada casilla
+            child: Material(
+              type: MaterialType.transparency,
+              child: Column(
               children: [
                 for (final c in _cases)
                   CheckboxListTile(
@@ -412,10 +441,14 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
                     onChanged: (_) => _toggleSelected(c.id),
                     secondary: Icon(c.icon, color: OhtliColors.accentText),
                     title: Text(_caseLabel(c), style: GoogleFonts.inter(fontSize: 15, color: OhtliColors.onyx)),
+                    subtitle: c.id == kCaseNotExists
+                        ? Text('Una tienda en línea, una oficina sin atención o un error del mapa', style: OhtliUi.body(size: 12.5))
+                        : null,
                     activeColor: OhtliColors.stormyTeal,
                     controlAffinity: ListTileControlAffinity.trailing,
                   ),
               ],
+              ),
             ),
           ),
           const SizedBox(height: 14),
@@ -625,9 +658,11 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
   }
 
   Future<void> _donateReplacement(_Draft d) async {
+    // La galería se abre ya, en el mismo toque; el recortador llega aparte (ver pickFile)
+    final picking = pickFile(accept: 'image/*');
     await tools.loadLibrary();
     if (!mounted) return;
-    final dataUrl = await tools.pickAndCropPhoto(context);
+    final dataUrl = await tools.cropPickedPhoto(context, picking);
     if (dataUrl == null || !mounted) return;
     await donatePhotoNow(ScaffoldMessenger.of(context), poiId: poi.poiId, poiName: poi.name, dataUrl: dataUrl);
     if (mounted) setState(() => d.donated = true);
@@ -637,6 +672,16 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
 
   List<Widget> _body(String id, _Draft d) {
     switch (id) {
+      case kCaseNotExists:
+        return [
+          Text(
+            'Lo revisamos y, si no existe o no es un lugar al que se pueda ir, lo sacamos del catálogo: deja de '
+            'aparecer en la búsqueda y en los viajes.',
+            style: OhtliUi.body(size: 14),
+          ),
+          const SizedBox(height: 14),
+          _text(d.text, '¿Qué es en realidad? (opcional)', hint: 'p. ej. Es una tienda en línea; en esa dirección hay una casa', lines: 2),
+        ];
       case 'closed':
         return [
           _chips(_statusKinds, d.options),
@@ -1036,6 +1081,8 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
         next = d.text.text.trim().isEmpty ? (d.options.isEmpty ? null : 'Descripción en revisión') : d.text.text.trim();
       case 'duplicate':
         next = d.same.isEmpty ? null : 'Es el mismo lugar que ${d.same.map((p) => p.name).join(', ')}';
+      case kCaseNotExists:
+        next = 'No existe o no es un lugar';
       default:
         next = d.text.text.trim().isEmpty ? null : d.text.text.trim();
     }

@@ -166,15 +166,34 @@ Widget _afterPicker(List<BlockOption> options, String value, ValueChanged<String
 }
 
 /// Elige una foto del dispositivo y la recorta (3:4). Devuelve un data URL JPEG.
-Future<String?> pickAndCropPhoto(BuildContext context, {double aspectRatio = 3 / 4}) async {
-  final picked = await pickFile(accept: 'image/*');
-  if (picked == null || picked.bytes.isEmpty || !context.mounted) return null;
+Future<String?> pickAndCropPhoto(BuildContext context, {double aspectRatio = 3 / 4}) =>
+    cropPickedPhoto(context, pickFile(accept: 'image/*'), aspectRatio: aspectRatio);
+
+/// Recorta la foto que se está eligiendo con [pickFile]. Quien carga esta biblioteca (diferida) antes de
+/// elegir llama primero a `pickFile`, en el mismo toque, y pasa aquí lo que devuelve: si esperara la
+/// carga, Safari en iPhone y iPad ya no abriría la galería. Si la foto no se puede leer, lo dice.
+Future<String?> cropPickedPhoto(BuildContext context, Future<PickedFile?> picking, {double aspectRatio = 3 / 4}) async {
+  PickedFile? picked;
+  var unreadable = false;
+  try {
+    picked = await picking;
+    unreadable = picked != null && picked.bytes.isEmpty;
+  } catch (_) {
+    unreadable = true;
+  }
+  if (!context.mounted) return null;
+  if (unreadable) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No pudimos leer esa foto. Intenta con otra.')));
+    return null;
+  }
+  if (picked == null) return null;
+  final bytes = picked.bytes;
   final completer = Completer<String?>();
   showDialog<void>(
     context: context,
     barrierDismissible: false,
     builder: (_) => OhtliImageCropperDialog(
-      imageBytes: picked.bytes,
+      imageBytes: bytes,
       isCircle: false,
       aspectRatio: aspectRatio,
       onCropped: (dataUrl) {

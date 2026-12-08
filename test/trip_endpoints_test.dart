@@ -156,5 +156,105 @@ void main() {
       expect(e.end, isNull);
     });
   });
-}
 
+  group('enlace a Google Maps de una alternativa', () {
+    const escom = {'lat': 19.504, 'lng': -99.146};
+    final route = [
+      {'name': 'Bellas Artes', 'lat': 19.4352, 'lng': -99.1412},
+      {'name': 'Museo Frida Kahlo', 'location': {'lat': 19.3551, 'lng': -99.1626}},
+    ];
+
+    test('ruta abierta: del inicio a las paradas y al punto final', () {
+      final url = optionGoogleMapsUrl(route: route, start: escom, end: zocalo, travelMode: 'transit');
+      expect(url, contains('origin=19.504,-99.146'));
+      expect(url, contains('destination=19.4326,-99.1332'));
+      expect(url, contains('waypoints=19.4352,-99.1412|19.3551,-99.1626'));
+      expect(url, endsWith('&travelmode=transit'));
+    });
+
+    test('ida y vuelta: sale y regresa al mismo punto', () {
+      final url = optionGoogleMapsUrl(route: route, start: escom, end: escom, travelMode: 'walking');
+      expect(url, contains('origin=19.504,-99.146'));
+      expect(url, contains('destination=19.504,-99.146'));
+      expect(url, contains('waypoints=19.4352,-99.1412|19.3551,-99.1626'));
+    });
+
+    test('una parada con punto final: no se queda en la parada', () {
+      final url = optionGoogleMapsUrl(route: [route.first], start: escom, end: coyoacan, travelMode: 'driving');
+      expect(url, contains('origin=19.504,-99.146'));
+      expect(url, contains('destination=19.3497,-99.1622'));
+      expect(url, contains('waypoints=19.4352,-99.1412'));
+    });
+
+    test('inicio y fin en las paradas: no se repiten', () {
+      final url = optionGoogleMapsUrl(
+          route: route, start: {'lat': 19.4352, 'lng': -99.1412}, end: {'lat': 19.3551, 'lng': -99.1626}, travelMode: 'walking');
+      expect(url, contains('origin=19.4352,-99.1412'));
+      expect(url, contains('destination=19.3551,-99.1626'));
+      expect(url, isNot(contains('waypoints')));
+    });
+
+    test('una sola parada sin inicio ni fin: Google parte de donde esté la persona', () {
+      final url = optionGoogleMapsUrl(route: [route.first], travelMode: 'walking');
+      expect(url, isNot(contains('origin=')));
+      expect(url, contains('destination=19.4352,-99.1412'));
+    });
+
+    test('parada sin coordenadas: va por nombre; sin paradas, vacío', () {
+      expect(optionGoogleMapsUrl(route: [{'name': 'Mercado de Jamaica'}], end: zocalo, travelMode: 'walking'),
+          contains('origin=Mercado%20de%20Jamaica%2C%20CDMX'));
+      expect(optionGoogleMapsUrl(route: const [], start: escom, travelMode: 'walking'), isEmpty);
+    });
+  });
+
+  group('traslados de una alternativa (Cómo llegar en planes)', () {
+    const tepepan = {'name': 'Arenal Tepepan', 'lat': 19.287, 'lng': -99.153};
+    final route = [
+      {'name': 'Casa Frisac', 'lat': 19.2930, 'lng': -99.1650, 'arrival_time': '18:25', 'departure_time': '19:40',
+        'travel_time_from_prev_mins': 25, 'travel_distance_from_prev_km': 1.9, 'transport_mode': 'walking'},
+      {'name': 'Kiosco', 'lat': 19.2932, 'lng': -99.1651, 'arrival_time': '19:41',
+        'travel_time_from_prev_mins': 1, 'travel_distance_from_prev_km': 0.02, 'transport_mode': 'walking'},
+      {'name': 'Jardín', 'location': {'lat': 19.2890, 'lng': -99.1690}, 'departure_time': '22:00',
+        'travel_time_from_prev_mins': 12, 'travel_distance_from_prev_km': 0.9, 'transport_mode': 'metro'},
+    ];
+
+    test('salida, tramos entre paradas y regreso, en orden', () {
+      final legs = optionLegs(
+          route: route, start: tepepan, end: tepepan,
+          finalLeg: {'to': 'origin', 'mins': 25, 'km': 1.8, 'transport_mode': 'walking'});
+      expect(legs.map((l) => l.kind), ['salida', 'entre', 'entre', 'regreso']);
+      final salida = legs.first;
+      expect(salida.fromName, 'Arenal Tepepan');
+      expect(salida.from, (lat: 19.287, lng: -99.153));
+      expect(salida.toName, 'Casa Frisac');
+      expect(salida.mins, 25);
+      expect(salida.leaveAt, '18:00', reason: 'llega 18:25 tras 25 min');
+      expect(legs[1].km, 0.02, reason: 'paradas pegadas: la tarjeta no ofrece Cómo llegar');
+      expect(legs[2].mode, 'metro');
+      expect(legs[2].to, (lat: 19.2890, lng: -99.1690), reason: 'ubicación en location');
+      expect(legs[2].leaveAt, '19:41');
+      expect(legs.last.toName, 'Arenal Tepepan');
+      expect(legs.last.leaveAt, '22:00');
+    });
+
+    test('sin inicio aparte ni último tramo: solo entre paradas', () {
+      final legs = optionLegs(route: route, start: {'lat': 19.2930, 'lng': -99.1650});
+      expect(legs.map((l) => l.kind), ['entre', 'entre']);
+    });
+
+    test('ruta abierta: el último tramo va al punto final', () {
+      final legs = optionLegs(
+          route: route, start: tepepan, end: const {'name': 'Bosque de Tlalpan', 'lat': 19.29, 'lng': -99.19},
+          finalLeg: {'to': 'destination', 'mins': 14, 'km': 1.1});
+      expect(legs.last.kind, 'final');
+      expect(legs.last.toName, 'Bosque de Tlalpan');
+      expect(legs.last.mode, 'walking');
+    });
+
+    test('ya en el fin (menos de 50 m) o sin paradas: sin ese tramo', () {
+      expect(optionLegs(route: route, end: tepepan, finalLeg: {'to': 'origin', 'km': 0.01}).map((l) => l.kind),
+          ['entre', 'entre']);
+      expect(optionLegs(route: const [], start: tepepan), isEmpty);
+    });
+  });
+}

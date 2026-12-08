@@ -28,12 +28,15 @@ import '../../config/admin.dart' show isSuperUser;
 import '../../services/prompt_people.dart';
 import '../../services/friend_options.dart';
 import '../../services/group_trip_service.dart';
+import '../../services/group_deadlines.dart';
 import '../../services/manual_plan.dart';
 import '../../services/trip_service.dart';
 import '../../services/outing_prefs.dart';
 import '../../services/trip_transfers.dart';
 import '../../services/route_paths.dart' show LatLng, optionPieces;
-import '../../services/trip_endpoints.dart' show optionEndpointsOf;
+import '../../services/route_directions.dart' show plannedDeparture;
+import '../../widgets/route_directions_sheet.dart';
+import '../../services/trip_endpoints.dart' show OptionLeg, optionEndpointsOf, optionGoogleMapsUrl, optionLegs;
 import '../../theme/cdmx_photos.dart';
 import '../../theme/colors.dart';
 import '../../widgets/ohtli_ui.dart';
@@ -210,9 +213,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   final Set<String> _invitedIds = {};
   String? _surpriseTargetId;
 
-  // Plan con IA en grupo: plazos para responder y votar (horas) y, en la votación, el grupo.
-  int _respondHours = 6;
-  int _voteHours = 6;
+  // Plan con IA en grupo: plazos para responder y votar (minutos) y, en la votación, el grupo.
+  int _respondMins = 360;
+  int _voteMins = 360;
   GroupTrip? _group;
   StreamSubscription<GroupTrip?>? _groupSub;
   bool _leftForGroupTrip = false;
@@ -326,9 +329,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // lectura o la llamada falló; entonces se buscan las palabras de utils/mood_tags.dart.
   List<IntentInterest>? _readingInterests;
   String? _readingInterestsText;
-  // «Con indicaciones»: paso a paso del motor de Ohtli y, si hay cupo, de Google Maps (servicio
-  // externo); el aviso se muestra una vez
-  bool _wantsDirections = false;
   // Foco de cada menú de etiquetas (Ruta, Cuándo, Plan, Con quién): con él se usa con teclado
   final Map<String, FocusNode> _menuFocus = {};
   // Grupo «Admin» (solo superusuario): opciones del Agente Evaluador elegidas, por clave del motor
@@ -345,7 +345,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   double? _zoneRadiusKm;
   final Set<String> _avoidCategories = {};
   double? _stayFactor;
-  bool _directionsNoticeShown = false;
   List<(String, String)> _endpointIssues = [];
   bool _showAllDetail = false;
 
@@ -640,17 +639,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   /// Etiquetas del estilo del día y las palabras que las delatan en el texto (utils/mood_tags.dart).
   static const Map<String, List<String>> _moodTagKeywords = kMoodTagKeywords;
 
-  static String _fold(String s) {
-    const from = 'áéíóúüñÁÉÍÓÚÜÑ';
-    const to = 'aeiouunaeiouun';
-    final b = StringBuffer();
-    for (final ch in s.toLowerCase().split('')) {
-      final i = from.indexOf(ch);
-      b.write(i >= 0 ? to[i] : ch);
-    }
-    return b.toString();
-  }
-
   /// Etiquetas que leyó el motor en lo que escribió la persona (`interests`, con su tramo). Si no hay
   /// lectura de este texto ni viene una en camino, o la llamada falló, se buscan sus palabras: por
   /// palabra completa y sin contar los tramos que la lectura marcó como lugar (inicio, final, zona,
@@ -762,6 +750,56 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         _optionsNote = note;
       });
     } catch (_) {}
+  }
+
+  /// Día del plan: el de la solicitud (planes abiertos desde Mis viajes) o el del formulario.
+  DateTime get _planTravelDate =>
+      DateTime.tryParse((_routeRequest?['travel_date'] ?? '').toString()) ?? _selectedTravelDate;
+
+  /// Los traslados de una alternativa (salida, entre paradas y al fin), con lo que necesita su
+  /// «Cómo llegar»: los mismos en la tarjeta del carrusel y en el detalle.
+  List<OptionLeg> _planLegs(Map<String, dynamic> option) {
+    final ends = _optionEndpoints(option);
+    return optionLegs(
+      route: (option['route'] as List?) ?? const [],
+      start: ends.start,
+      end: ends.end,
+      finalLeg: option['final_leg'],
+      optionMode: option['transport_mode']?.toString(),
+    );
+  }
+
+  /// «Cómo llegar» en un traslado del plan: la misma hoja que en los viajes (una ruta de Ohtli y una
+  /// de Google Maps). El aviso sale la primera vez en cada plan.
+  void _openPlanDirections(OptionLeg leg) {
+    String query(String name, LatLng? p) => p != null ? '${p.lat},${p.lng}' : '$name, Ciudad de México';
+    showRouteDirectionsSheet(
+      context,
+      noticeScope: 'plan:${_activeJobId ?? 'nuevo'}',
+      fromLabel: leg.fromName,
+      toLabel: leg.toName,
+      origin: query(leg.fromName, leg.from),
+      destination: query(leg.toName, leg.to),
+      fromPoint: leg.from,
+      toPoint: leg.to,
+      modeId: normalizeTransferMode(plannerModeOf(leg.mode).id),
+      departure: plannedDeparture(_planTravelDate, leg.leaveAt),
+      isDark: OhtliSettings.instance.isDarkMode,
+    );
+  }
+
+  Widget _planDirectionsButton(OptionLeg leg, {required bool isDark}) {
+    return TextButton.icon(
+      onPressed: () => _openPlanDirections(leg),
+      style: TextButton.styleFrom(
+        foregroundColor: isDark ? Color.lerp(OhtliColors.stormyTeal, Colors.white, 0.5) : OhtliColors.stormyTeal,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(0, 30),
+        visualDensity: VisualDensity.compact,
+      ),
+      icon: const Icon(Icons.directions_rounded, size: 15),
+      label: Text('Cómo llegar', style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w700)),
+    );
   }
 
   static LatLng? _latLngOf(Map<String, dynamic>? p) {
@@ -1262,10 +1300,14 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           'limit_by': _limitBy,
           if (_limitBy == 'places') 'max_places': _maxPlaces,
           'travel_date': d.toIso8601String(),
+          // Horario de la jornada (el motor lo usa en la fase 2; el límite del grupo ya sale de aquí)
+          if (_scheduleSet) 'start_time': _fmtTime(_startTime!),
+          if (_scheduleSet) 'end_time': _fmtTime(_endTime!),
         },
         invitees: invitees,
-        respondWindow: Duration(hours: _groupDeadlines.$1),
-        voteWindow: Duration(hours: _groupDeadlines.$2),
+        respondWindow: Duration(minutes: _groupDeadlines.$1),
+        voteWindow: Duration(minutes: _groupDeadlines.$2),
+        decideBy: _groupDecideBy,
       );
       if (!mounted) return;
       setState(() => _isSavingTrip = false);
@@ -1350,7 +1392,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         startTime: _scheduleSet ? _fmtTime(_startTime!) : null,
         endTime: _scheduleSet ? _fmtTime(_endTime!) : null,
         requiredPoiIds: [for (final p in _requiredPlaces) p.poiId],
-        wantsDirections: _wantsDirections ? true : null,
         zoneName: _zoneName,
         zoneCenter: _zoneCenter,
         zoneRadiusKm: _zoneRadiusKm,
@@ -2995,62 +3036,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     }
   }
 
-  /// Indicaciones paso a paso (Ohtli y Google Maps): opción del formulario, desactivada por defecto.
-  /// Al activarla se muestra el aviso del servicio externo.
-  Widget _buildDirectionsToggle() {
-    return OhtliSurface(
-      radius: 18,
-      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-      child: SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: _wantsDirections,
-        activeThumbColor: OhtliColors.stormyTeal,
-        secondary: Icon(Icons.turn_right_rounded, color: OhtliColors.accentText),
-        title: Text('Indicaciones paso a paso',
-            style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
-        subtitle: Text('De cada traslado: una ruta de Ohtli y otra de Google Maps (servicio externo). Sin ellas por defecto.',
-            style: OhtliUi.body(size: 12)),
-        onChanged: (v) {
-          setState(() => _wantsDirections = v);
-          if (v) _showDirectionsNotice();
-        },
-      ),
-    );
-  }
-
-  /// La primera vez que aparece la etiqueta «Con indicaciones»: aviso de que parte del paso a paso
-  /// lo ofrece un servicio externo (Google Maps).
-  Future<void> _maybeShowDirectionsNotice() async {
-    if (_directionsNoticeShown || !mounted) return;
-    if (!_customMoodController.chips.any((c) => c.kind == 'directions')) return;
-    await _showDirectionsNotice();
-  }
-
-  Future<void> _showDirectionsNotice() async {
-    if (_directionsNoticeShown || !mounted) return;
-    _directionsNoticeShown = true;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        icon: const Icon(Icons.turn_right_rounded, color: OhtliColors.stormyTeal),
-        title: Text('Indicaciones de un servicio externo', style: GoogleFonts.outfit(fontWeight: FontWeight.w800)),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Text(
-            'Cada traslado trae una ruta de Ohtli, hecha con datos abiertos (OpenStreetMap y el GTFS de la CDMX), '
-            'y otra de Google Maps, un servicio externo a Ohtli, mientras haya consultas disponibles en el mes. '
-            'Ninguna refleja siempre obras, cierres, cambios en el transporte o situaciones de riesgo, y Ohtli no '
-            'controla la información de terceros. Revisa el camino antes de salir y durante el recorrido.',
-            style: OhtliUi.body(size: 14),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Entendido')),
-        ],
-      ),
-    );
-  }
-
   void _insertPinned(PromptChip chip) {
     _customMoodController.insertChip(chip);
     _scheduleDetect();
@@ -4027,13 +4012,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             kind: 'friend', text: t, label: f.name.split(' ').first, icon: Icons.person_rounded,
             photoUrl: f.photoUrl, friendUid: f.uid, warning: people.warnFor(mf)), 2));
     }
-    // Indicaciones paso a paso («con indicaciones», «paso a paso», «cómo llegar»)
-    final directions = RegExp(r'\b(con |y |quiero )?(indicaciones( paso a paso)?|paso a paso|como llegar)\b')
-        .firstMatch(_fold(plain));
-    if (directions != null) {
-      spans.add((directions.start, directions.end, (t) => PromptChip(
-            kind: 'directions', text: t, label: 'Con indicaciones', icon: Icons.turn_right_rounded), 2));
-    }
     final word = people.surpriseWord;
     if (word != null) {
       spans.add((word.$1, word.$2, (t) => PromptChip(
@@ -4052,13 +4030,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       if (kept.every((k) => sp.$2 <= k.$1 || sp.$1 >= k.$2)) kept.add(sp);
     }
     _customMoodController.applySpans([for (final k in kept) DetectedSpan(k.$1, k.$2, k.$3)]);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowDirectionsNotice());
     setState(() {
       _liveConflicts = conflicts;
       _people = people;
       _readingInterests = it?.interests;
       _readingInterestsText = plain;
-      if (_customMoodController.chips.any((c) => c.kind == 'directions')) _wantsDirections = true;
       final kinds = {for (final c in _customMoodController.chips) if (!c.pinned) c.kind};
       _endpointIssues = [for (final e in _endpointIssues) if (kinds.contains(e.$1)) e];
     });
@@ -4605,7 +4581,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     // «Ver todo el detalle» muestra en esta misma vista todo lo que se tomó de la descripción
     final ask = _showAllDetail
         ? {..._askFields, 'shape', 'endpoints', 'transport_mode', 'limit', 'travel_date', 'schedule'}
-        : _askFields;
+        : {
+            ..._askFields,
+            // Plan en grupo para hoy: la hora de inicio marca hasta cuándo pueden responder y votar
+            if (_groupNeedsStartTime) 'schedule',
+          };
     final sections = <Widget>[
       if (ask.contains('confirm_places') && _placesToConfirm.isNotEmpty)
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -4650,10 +4630,12 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           _buildGroupDeadlines(),
         ],
       ]),
-      if (_showAllDetail)
+      // Amigos ya nombrados en la descripción: los plazos se ven igual (antes solo aparecían al
+      // elegir amigos aquí, y si no cabían el botón quedaba apagado sin decir por qué).
+      if (!ask.contains('friends') && _isAiGroup)
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          label('INDICACIONES'),
-          _buildDirectionsToggle(),
+          label('PLAZOS DEL GRUPO'),
+          _buildGroupDeadlines(),
         ]),
       if (_showAllDetail && (_requiredPlaces.isNotEmpty || _placesNotFound.isNotEmpty))
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -5788,65 +5770,50 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   }
 
   // --- Plazos del plan con IA en grupo ---
-  // Responder y votar tienen que terminar antes del día del plan (a más tardar a las 8:00),
-  // si no el plan ocurriría antes de que el grupo vote.
-  static const List<int> _deadlineChoices = [1, 6, 24];
+  // Responder y votar tienen que terminar antes de que empiece el plan (la hora de inicio si se
+  // eligió; si no, las 8:00 de ese día). Así se puede organizar un plan para hoy con plazos cortos.
+  DateTime get _groupDecideBy => groupDecideBy(_selectedTravelDate,
+      startMinutes: _scheduleSet ? _startTime!.hour * 60 + _startTime!.minute : null);
 
-  DateTime get _groupCloseLimit => DateTime(_selectedTravelDate.year, _selectedTravelDate.month, _selectedTravelDate.day, 8);
+  int get _groupMinutesAvailable => groupMinutesAvailable(_groupDecideBy, DateTime.now());
 
-  int get _groupHoursAvailable => _groupCloseLimit.difference(DateTime.now()).inMinutes ~/ 60;
+  /// Plazos que sí caben: si no caben los elegidos, se acorta primero el mayor.
+  (int, int) get _groupDeadlines => fitGroupDeadlines(_respondMins, _voteMins, _groupMinutesAvailable);
 
-  /// Plazos que sí caben antes del día del plan: si no caben los elegidos, se acorta primero el mayor.
-  (int, int) get _groupDeadlines {
-    var r = _respondHours;
-    var v = _voteHours;
-    final avail = _groupHoursAvailable;
-    int smaller(int h) => _deadlineChoices.lastWhere((c) => c < h, orElse: () => h);
-    while (r + v > avail) {
-      final nr = r >= v ? smaller(r) : r;
-      final nv = r >= v ? v : smaller(v);
-      if (nr == r && nv == v) {
-        // El mayor ya es el mínimo: se acorta el otro
-        final r2 = smaller(r), v2 = smaller(v);
-        if (r2 == r && v2 == v) break;
-        r = r2;
-        v = v2;
-      } else {
-        r = nr;
-        v = nv;
-      }
-    }
-    return (r, v);
-  }
+  bool get _groupDeadlinesFit => groupDeadlinesFit(_respondMins, _voteMins, _groupMinutesAvailable);
 
-  bool get _groupDeadlinesFit {
-    final (r, v) = _groupDeadlines;
-    return r + v <= _groupHoursAvailable;
+  /// Plan en grupo para hoy sin hora de inicio: hay que pedirla para saber hasta cuándo votan.
+  bool get _groupNeedsStartTime {
+    final now = DateTime.now();
+    final d = _selectedTravelDate;
+    return _isAiGroup && !_scheduleSet && d.year == now.year && d.month == now.month && d.day == now.day;
   }
 
   String _shortWhen(DateTime d) {
     const days = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
     final hh = '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    final now = DateTime.now();
+    if (d.year == now.year && d.month == now.month && d.day == now.day) return 'hoy a las $hh';
     return '${days[d.weekday - 1]} ${d.day}, $hh';
   }
 
-  Widget _buildDeadlineRow(String label, int hours, int other, ValueChanged<int> onPick) {
-    final avail = _groupHoursAvailable;
+  Widget _buildDeadlineRow(String label, int minutes, int other, ValueChanged<int> onPick) {
+    final avail = _groupMinutesAvailable;
     return Wrap(
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 8,
       runSpacing: 8,
       children: [
         SizedBox(width: 118, child: Text(label, style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.onyx))),
-        for (final o in const [(1, '1 hora'), (6, '6 horas'), (24, '1 día')])
+        for (final o in kGroupDeadlineChoices)
           Opacity(
-            // Opción que no cabe antes del día del plan
-            opacity: o.$1 + other <= avail ? 1 : 0.4,
+            // Opción que no cabe antes de que empiece el plan
+            opacity: o + other <= avail ? 1 : 0.4,
             child: OhtliChoiceChip(
-              label: o.$2,
-              selected: hours == o.$1,
+              label: groupDeadlineLabel(o),
+              selected: minutes == o,
               onTap: () {
-                if (o.$1 + other <= avail) onPick(o.$1);
+                if (o + other <= avail) onPick(o);
               },
             ),
           ),
@@ -5854,36 +5821,38 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     );
   }
 
-  /// Plazos del plan en grupo, debajo de la fecha: primero el día del plan y luego cuánto tienen
-  /// para responder y votar, siempre antes de ese día.
+  /// Plazos del plan en grupo: cuánto tienen para responder y votar, siempre antes de que empiece
+  /// el plan. Si no caben, dice por qué y qué cambiar (la hora de inicio o la fecha).
   Widget _buildGroupDeadlines() {
     final (r, v) = _groupDeadlines;
     final fits = _groupDeadlinesFit;
     final now = DateTime.now();
-    final respondBy = now.add(Duration(hours: r));
-    final voteBy = respondBy.add(Duration(hours: v));
+    final respondBy = now.add(Duration(minutes: r));
+    final voteBy = respondBy.add(Duration(minutes: v));
+    final startLabel = _scheduleSet ? _fmtTime(_startTime!) : null;
+    final before = startLabel != null ? 'antes de que empiece el plan ($startLabel)' : 'antes del día del plan';
     return OhtliSurface(
       radius: 22,
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildDeadlineRow('Para responder', r, v, (h) => setState(() {
-                _respondHours = h;
-                _voteHours = v;
+          _buildDeadlineRow('Para responder', r, v, (m) => setState(() {
+                _respondMins = m;
+                _voteMins = v;
               })),
           const SizedBox(height: 10),
-          _buildDeadlineRow('Para votar', v, r, (h) => setState(() {
-                _voteHours = h;
-                _respondHours = r;
+          _buildDeadlineRow('Para votar', v, r, (m) => setState(() {
+                _voteMins = m;
+                _respondMins = r;
               })),
           const SizedBox(height: 12),
           fits
               ? _plannerNote(Icons.event_available_rounded,
-                  'Responden hasta el ${_shortWhen(respondBy)} y votan hasta el ${_shortWhen(voteBy)}, antes del día del plan. '
+                  'Responden hasta ${_shortWhen(respondBy)} y votan hasta ${_shortWhen(voteBy)}, $before. '
                   'Si todos responden o votan antes, no esperamos al plazo.')
               : _plannerNote(Icons.warning_amber_rounded,
-                  'No da tiempo de responder y votar antes del día del plan. Elige una fecha más adelante.'),
+                  groupDeadlinesProblem(travelDate: _selectedTravelDate, now: now, startLabel: startLabel)),
         ],
       ),
     );
@@ -5981,7 +5950,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           if (surprise) ...[
             const SizedBox(height: 10),
             Text(
-              'Es una sorpresa: no le avisamos hasta que la publiques. Como son mejores amigos, el plan puede tomar en cuenta sus gustos.',
+              'Es una sorpresa: desde que guardes el plan verá en sus planes una tarjeta cerrada con tu nombre, sin los lugares. Se abre, y le avisamos, cuando la publiques. Como son mejores amigos, el plan puede tomar en cuenta sus gustos.',
               style: OhtliUi.body(size: 12.5),
             ),
           ],
@@ -7215,9 +7184,106 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     );
   }
 
-  // Trazado visual de la ruta en la tarjeta del carrusel
+  // Trazado visual de la ruta en la tarjeta del carrusel: las paradas y, entre ellas, cada traslado
+  // con su «Cómo llegar» (también la salida desde el inicio y la llegada al fin), como en el detalle.
   Widget _buildCardRouteTrail(List<dynamic> stops, Map<String, dynamic> option, int index) {
     if (stops.isEmpty) return const SizedBox.shrink();
+    final legs = _planLegs(option);
+    final salida = legs.where((l) => l.kind == 'salida').firstOrNull;
+    final entre = legs.where((l) => l.kind == 'entre').toList();
+    final fin = legs.where((l) => l.kind == 'final' || l.kind == 'regreso').firstOrNull;
+    String short(String s) => s.length > 20 ? '${s.substring(0, 18)}...' : s;
+
+    Widget stopChip(int i) {
+      final stop = stops[i] as Map<String, dynamic>;
+      final stopName = (stop['name'] ?? 'Lugar').toString();
+      return InkWell(
+        onTap: () => _openStopPoiModal(stop),
+        borderRadius: BorderRadius.circular(30),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(color: Colors.white.withOpacity(0.12)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 16,
+                height: 16,
+                decoration: const BoxDecoration(color: OhtliColors.stormyTeal, shape: BoxShape.circle),
+                child: Center(
+                  child: Text('${i + 1}', style: GoogleFonts.inter(fontSize: 9, fontWeight: FontWeight.w900, color: Colors.white)),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(short(stopName), style: GoogleFonts.inter(fontSize: 11, color: Colors.white, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Inicio o fin del recorrido cuando es un punto aparte de las paradas.
+    Widget endChip(IconData icon, String name) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 13, color: OhtliColors.stormyTeal),
+              const SizedBox(width: 5),
+              Text(short(name), style: GoogleFonts.inter(fontSize: 11, color: Colors.white70, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        );
+
+    // Un traslado: su medio y minutos; al tocarlo, «Cómo llegar». Entre paradas pegadas (menos de
+    // 50 m) no hay camino que indicar.
+    Widget legPill(OptionLeg? leg) {
+      if (leg == null) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Icon(Icons.arrow_forward_rounded, color: Colors.white.withOpacity(0.4), size: 13),
+        );
+      }
+      final canRoute = leg.km > 0.05;
+      final pill = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+        decoration: BoxDecoration(
+          color: OhtliColors.stormyTeal.withValues(alpha: canRoute ? 0.3 : 0.12),
+          borderRadius: BorderRadius.circular(30),
+          border: Border.all(color: OhtliColors.stormyTeal.withValues(alpha: canRoute ? 0.65 : 0.25)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(plannerModeOf(leg.mode).icon, size: 12, color: Colors.white70),
+            const SizedBox(width: 3),
+            Text('${leg.mins} min', style: GoogleFonts.inter(fontSize: 10.5, fontWeight: FontWeight.w700, color: Colors.white)),
+            if (canRoute) ...[
+              const SizedBox(width: 3),
+              const Icon(Icons.directions_rounded, size: 12, color: Colors.white),
+            ],
+          ],
+        ),
+      );
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 5),
+        child: !canRoute
+            ? pill
+            : Tooltip(
+                message: 'Cómo llegar a ${leg.toName}',
+                child: InkWell(onTap: () => _openPlanDirections(leg), borderRadius: BorderRadius.circular(30), child: pill),
+              ),
+      );
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -7271,74 +7337,17 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: stops.asMap().entries.map((entry) {
-                final i = entry.key;
-                final stop = entry.value as Map<String, dynamic>;
-                final stopName = (stop['name'] ?? 'Lugar').toString();
-                final isLast = i == stops.length - 1;
-
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    InkWell(
-                      onTap: () {
-                        _openStopPoiModal(stop);
-                      },
-                      borderRadius: BorderRadius.circular(30),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(30),
-                          border: Border.all(color: Colors.white.withOpacity(0.12)),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 16,
-                              height: 16,
-                              decoration: const BoxDecoration(
-                                color: OhtliColors.stormyTeal,
-                                shape: BoxShape.circle,
-                              ),
-                              child: Center(
-                                child: Text(
-                                  '${i + 1}',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.w900,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              stopName.length > 20 ? '${stopName.substring(0, 18)}...' : stopName,
-                              style: GoogleFonts.inter(
-                                fontSize: 11,
-                                color: Colors.white,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (!isLast) ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: Icon(
-                          Icons.arrow_forward_rounded,
-                          color: Colors.white.withOpacity(0.4),
-                          size: 13,
-                        ),
-                      ),
-                    ],
-                  ],
-                );
-              }).toList(),
+              children: [
+                if (salida != null) ...[endChip(Icons.trip_origin_rounded, salida.fromName), legPill(salida)],
+                for (int i = 0; i < stops.length; i++) ...[
+                  stopChip(i),
+                  if (i < stops.length - 1) legPill(i < entre.length ? entre[i] : null),
+                ],
+                if (fin != null) ...[
+                  legPill(fin),
+                  endChip(fin.kind == 'regreso' ? Icons.u_turn_left_rounded : Icons.flag_rounded, fin.toName),
+                ],
+              ],
             ),
           ),
         ],
@@ -7387,34 +7396,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         (option['osm_route'] is Map ? (option['osm_route']['total_distance_km'] as num?)?.toDouble() : null) ??
         rawStops.fold<double>(0.0, (acc, s) => acc + (s is Map ? ((s['travel_distance_from_prev_km'] as num?)?.toDouble() ?? 0.0) : 0.0));
 
-    // Enlace opcional a Google Maps con las paradas como waypoints
-    final waypointNames = <String>[];
-    for (int i = 0; i < rawStops.length; i++) {
-      final s = rawStops[i] as Map<String, dynamic>;
-      final stopName = (s['name'] ?? 'Parada ${i + 1}').toString();
-      double? lat = (s['lat'] as num?)?.toDouble() ?? (s['latitude'] as num?)?.toDouble();
-      double? lng = (s['lng'] as num?)?.toDouble() ?? (s['longitude'] as num?)?.toDouble();
-      final loc = s['location'] ?? s['coords'] ?? s['coordinates'];
-      if (loc != null) {
-        if (loc is Map) {
-          lat ??= (loc['lat'] as num?)?.toDouble() ?? (loc['latitude'] as num?)?.toDouble();
-          lng ??= (loc['lng'] as num?)?.toDouble() ?? (loc['longitude'] as num?)?.toDouble();
-        } else {
-          try {
-            lat ??= (loc as dynamic).latitude as double?;
-            lng ??= (loc as dynamic).longitude as double?;
-          } catch (_) {}
-        }
-      }
-      waypointNames.add(lat != null && lng != null ? '$lat,$lng' : Uri.encodeComponent('$stopName, CDMX'));
-    }
-    String googleMapsDirectionsUrl = '';
-    if (waypointNames.isNotEmpty) {
-      final waypoints = waypointNames.length > 2 ? waypointNames.sublist(1, waypointNames.length - 1).join('|') : '';
-      googleMapsDirectionsUrl = 'https://www.google.com/maps/dir/?api=1&origin=${waypointNames.first}'
-          '&destination=${waypointNames.last}${waypoints.isNotEmpty ? '&waypoints=$waypoints' : ''}'
-          '&travelmode=${optionMode.googleTravelMode}';
-    }
+    // Enlace a Google Maps de todo el recorrido: del punto de partida al punto final por las paradas
+    final optionEnds = _optionEndpoints(option);
+    final googleMapsDirectionsUrl = optionGoogleMapsUrl(
+        route: rawStops, start: optionEnds.start, end: optionEnds.end, travelMode: optionMode.googleTravelMode);
 
     final textPrimary = isDark ? Colors.white : OhtliColors.onyx;
     final textSecondary = isDark ? Colors.white70 : OhtliColors.subtleText;
@@ -7715,8 +7700,13 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       );
     }
 
+    // Los traslados con su «Cómo llegar», los mismos que en la tarjeta del carrusel.
+    final legs = _planLegs(option);
+    final betweenLegs = legs.where((l) => l.kind == 'entre').toList();
+
     Widget walkConnector(int idx) {
       final nextStop = rawStops[idx + 1] as Map<String, dynamic>;
+      final leg = idx < betweenLegs.length ? betweenLegs[idx] : null;
       final nextWalkMins = (nextStop['travel_time_from_prev_mins'] as num?)?.toInt() ?? 10;
       final nextDistKm = (nextStop['travel_distance_from_prev_km'] as num?)?.toDouble() ?? 0.8;
       // Medio de este tramo según el motor (los tramos cortos van a pie aunque el medio sea otro).
@@ -7729,11 +7719,49 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           children: [
             Icon(legMode.icon, size: 15, color: OhtliColors.stormyTeal),
             const SizedBox(width: 6),
-            Text(
-              '$nextWalkMins min · ${nextDistKm.toStringAsFixed(1)} km $legLabel'
-              '${legCost > 0 ? ' · ~\$${legCost.toStringAsFixed(0)}' : ''}',
-              style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: textSecondary),
+            Flexible(
+              child: Text(
+                '$nextWalkMins min · ${nextDistKm.toStringAsFixed(1)} km $legLabel'
+                '${legCost > 0 ? ' · ~\$${legCost.toStringAsFixed(0)}' : ''}',
+                style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: textSecondary),
+              ),
             ),
+            // Paradas pegadas (menos de 50 m): no hay camino que indicar.
+            if (leg != null && leg.km > 0.05) ...[
+              const SizedBox(width: 4),
+              _planDirectionsButton(leg, isDark: isDark),
+            ],
+          ],
+        ),
+      );
+    }
+
+    // Salida del punto de partida a la primera parada (cuando es un punto aparte), con su «Cómo
+    // llegar»: el viaje guardado la lleva como primer traslado (ver departureLeg).
+    Widget? departureConnector() {
+      final leg = legs.where((l) => l.kind == 'salida').firstOrNull;
+      if (leg == null) return null;
+      final first = rawStops.first as Map<String, dynamic>;
+      final mins = leg.mins, km = leg.km;
+      final start = _optionEndpoints(option).start;
+      final legMode = plannerModeOf(leg.mode);
+      final cost = (first['transport_cost_mxn'] as num?)?.toDouble() ?? 0.0;
+      return Padding(
+        padding: const EdgeInsets.only(left: 46, bottom: 8),
+        child: Row(
+          children: [
+            Icon(Icons.trip_origin_rounded, size: 15, color: OhtliColors.stormyTeal),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                'Salida desde ${(start?['name'] ?? 'el punto de partida')} · $mins min · ${km.toStringAsFixed(1)} km '
+                '${legMode.id == 'walking' ? 'a pie' : legMode.label.toLowerCase()}'
+                '${cost > 0 ? ' · ~\$${cost.toStringAsFixed(0)}' : ''}',
+                style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: textSecondary),
+              ),
+            ),
+            const SizedBox(width: 4),
+            _planDirectionsButton(leg, isDark: isDark),
           ],
         ),
       );
@@ -7748,6 +7776,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       final cost = (leg['transport_cost_mxn'] as num?)?.toDouble() ?? 0.0;
       final toOrigin = leg['to'] == 'origin';
       final where = toOrigin ? 'Regreso al punto de partida' : 'Llegada al punto final';
+      final endLeg = legs.where((l) => l.kind == 'final' || l.kind == 'regreso').firstOrNull;
       final how = km <= 0.05
           ? 'ya estás ahí'
           : '$mins min · ${km.toStringAsFixed(1)} km ${legMode.id == 'walking' ? 'a pie' : legMode.label.toLowerCase()}'
@@ -7764,6 +7793,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: textSecondary),
               ),
             ),
+            if (endLeg != null) ...[
+              const SizedBox(width: 4),
+              _planDirectionsButton(endLeg, isDark: isDark),
+            ],
           ],
         ),
       );
@@ -7971,6 +8004,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 ),
         ),
         const SizedBox(height: 18),
+        ?departureConnector(),
         timeline,
         const SizedBox(height: 36),
         Center(

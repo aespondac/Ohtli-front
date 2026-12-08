@@ -108,7 +108,7 @@ void main() {
     expect(find.text('Reintentar'), findsOneWidget);
   });
 
-  testWidgets('una ruta gratis de Ohtli y una de Google Maps, cada una con su origen', (tester) async {
+  testWidgets('una ruta de Ohtli y una de Google Maps, cada una con su origen', (tester) async {
     final engine = parseEngineRoute({
       'profile': 'transit',
       'provider': 'GTFS de la CDMX (2026-02-16)',
@@ -125,9 +125,11 @@ void main() {
     final google = parseDirectionsResult(sampleTransit()).first;
     await tester.pumpWidget(host(view(() async => DirectionsResult([engine, google]))));
     await tester.pumpAndSettle();
-    expect(find.text('Ohtli · gratis'), findsOneWidget);
+    // Solo «Ohtli» y «Google Maps» (hasta el 8-dic-2026 decía «Ohtli · gratis»).
+    expect(find.text('Ohtli'), findsOneWidget);
+    expect(find.textContaining('gratis'), findsNothing);
     expect(find.text('Google Maps'), findsOneWidget);
-    // La primera (la gratis) va elegida: su atribución es la de OpenStreetMap y el GTFS.
+    // La primera (la de Ohtli) va elegida: su atribución es la de OpenStreetMap y el GTFS.
     final scroll = find.byType(Scrollable).first;
     await tester.scrollUntilVisible(find.textContaining('OpenStreetMap'), 200, scrollable: scroll);
     expect(find.textContaining('OpenStreetMap'), findsOneWidget);
@@ -139,5 +141,57 @@ void main() {
     await tester.pumpWidget(host(view(() async => DirectionsResult(parseDirectionsResult(sampleTransit()), widenedTransit: true))));
     await tester.pumpAndSettle();
     expect(find.textContaining('No hay ruta solo en metro'), findsOneWidget);
+  });
+
+  group('aviso de «Cómo llegar»', () {
+    test('recuerda cada plan o viaje una vez y solo los más recientes', () {
+      expect(rememberNoticeScope(const [], 'trip:a'), ['trip:a']);
+      expect(rememberNoticeScope(const ['trip:a', 'plan:b'], 'trip:a'), ['plan:b', 'trip:a']);
+      expect(rememberNoticeScope(const ['1', '2', '3'], '4', max: 3), ['2', '3', '4']);
+    });
+
+    testWidgets('sale la primera vez en cada plan o viaje, no las siguientes', (tester) async {
+      DirectionsNotice.reset();
+      addTearDown(DirectionsNotice.reset);
+      var opened = 0;
+      Future<void> press(String scope) async {
+        await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async {
+                  await directionsNoticeOnce(context, scope);
+                  opened++;
+                },
+                child: Text('Cómo llegar $scope'),
+              ),
+            ),
+          ),
+        ));
+        await tester.tap(find.text('Cómo llegar $scope'));
+        await tester.pumpAndSettle();
+      }
+
+      await press('trip:a');
+      expect(find.text('Antes de ver cómo llegar'), findsOneWidget);
+      expect(find.textContaining('Google Maps, un servicio externo'), findsOneWidget);
+      expect(opened, 0, reason: 'la hoja espera a que se lea el aviso');
+      await tester.tap(find.text('Entendido'));
+      await tester.pumpAndSettle();
+      expect(opened, 1);
+
+      // Mismo viaje: directo a la hoja.
+      await press('trip:a');
+      expect(find.text('Antes de ver cómo llegar'), findsNothing);
+      expect(opened, 2);
+
+      // Otro plan: el aviso sale otra vez.
+      await press('plan:b');
+      expect(find.text('Antes de ver cómo llegar'), findsOneWidget);
+      await tester.tap(find.text('Entendido'));
+      await tester.pumpAndSettle();
+      expect(opened, 3);
+      expect(DirectionsNotice.seen('trip:a') && DirectionsNotice.seen('plan:b'), isTrue);
+    });
   });
 }

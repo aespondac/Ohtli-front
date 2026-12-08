@@ -195,11 +195,20 @@ void openGroupTripLobby(BuildContext context, String groupId) {
 
 /// El viaje del grupo, directo en el editor (quien aceptó ya es coautor). Si no se puede leer
 /// el viaje, se abre en el visor.
-Future<void> openGroupTripTrip(BuildContext context, GroupTrip g) async {
-  final tripId = g.tripId;
+Future<void> openGroupTripTrip(BuildContext context, GroupTrip g, {String? tripId}) async {
+  tripId ??= g.tripId;
   if (tripId == null) return;
   final nav = Navigator.of(context);
-  final trip = await TripService().getTrip(g.hostId, tripId).catchError((Object _) => null);
+  var trip = await TripService().getTrip(g.hostId, tripId).catchError((Object _) => null);
+  // Aceptó y aún no es coautor (p. ej. aceptó tarde un plan con IA antes de que se arreglara):
+  // se suma ahora y se vuelve a leer.
+  final uid = FirebaseAuth.instance.currentUser?.uid;
+  if (trip == null && uid != null && uid != g.hostId && g.responseOf(uid) == 'accepted') {
+    try {
+      await GroupTripService.joinTrip(g.hostId, tripId);
+      trip = await TripService().getTrip(g.hostId, tripId);
+    } catch (_) {}
+  }
   nav.push(MaterialPageRoute(
     builder: (_) => DeferredView(
       load: trips.loadLibrary,
@@ -239,18 +248,23 @@ class _GroupInviteSheetState extends State<GroupInviteSheet> {
     }
     setState(() => _sending = true);
     try {
-      await GroupTripService.respond(g, accept: accept, intention: _intention.text, reason: reason);
+      final joinedTripId = await GroupTripService.respond(g, accept: accept, intention: _intention.text, reason: reason);
       if (!mounted) return;
       final nav = Navigator.of(context);
       final messenger = ScaffoldMessenger.of(context);
       nav.pop();
+      // Si el viaje ya existe (a mano, o con IA ya votado), aceptar te lleva directo a editarlo.
+      final inTrip = accept && joinedTripId != null;
       messenger.showSnackBar(SnackBar(
         content: Text(accept
-            ? (g.isManual ? 'Te sumaste a «${g.title}». Ya puedes editarlo.' : 'Te sumaste. Te avisamos cuando estén las rutas para votar.')
+            ? (inTrip ? 'Te sumaste a «${g.title}». Ya puedes editarlo.' : 'Te sumaste. Te avisamos cuando estén las rutas para votar.')
             : 'Le avisamos a ${g.hostName} que no vas.'),
       ));
-      if (accept && g.isManual && g.tripId != null) openGroupTripTrip(nav.context, g);
-      if (accept && !g.isManual) openGroupTripLobby(nav.context, g.id);
+      if (inTrip) {
+        openGroupTripTrip(nav.context, g, tripId: joinedTripId);
+      } else if (accept && !g.isManual) {
+        openGroupTripLobby(nav.context, g.id);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _sending = false);
@@ -340,13 +354,13 @@ class _GroupInviteSheetState extends State<GroupInviteSheet> {
                               size: 18, color: answer == 'accepted' ? OhtliColors.stormyTeal : OhtliColors.subtleText),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: Text(answer == 'accepted' ? 'Ya aceptaste.' : 'Dijiste que no puedes ir. Si cambias de idea, acepta abajo.',
+                            child: Text(answer == 'accepted' ? 'Ya aceptaste.' : (g.status == kGroupStatusCancelled ? 'Dijiste que no puedes ir.' : 'Dijiste que no puedes ir. Si cambias de idea, acepta abajo.'),
                                 style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.onyx)),
                           ),
                         ],
                       ),
                     ],
-                    if (!g.isManual && answer != 'accepted') ...[
+                    if (!g.isManual && answer != 'accepted' && g.status != kGroupStatusCancelled) ...[
                       const SizedBox(height: 20),
                       Text('TU INTENCIÓN (OPCIONAL)', style: OhtliUi.eyebrow(OhtliColors.subtleText)),
                       const SizedBox(height: 8),
@@ -379,7 +393,29 @@ class _GroupInviteSheetState extends State<GroupInviteSheet> {
                       ),
                     ],
                     const SizedBox(height: 18),
-                    if (answer == 'accepted')
+                    if (g.status == kGroupStatusCancelled)
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(Icons.event_busy_rounded, size: 18, color: OhtliColors.subtleText),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  g.cancelReason == 'generation_failed'
+                                      ? 'Este plan se canceló porque no pudimos generar las rutas. Ya no se puede responder.'
+                                      : 'Este plan se canceló porque nadie aceptó a tiempo. Ya no se puede responder.',
+                                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.onyx),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          OhtliPrimaryButton(label: 'Cerrar', onPressed: () => Navigator.of(context).pop()),
+                        ],
+                      )
+                    else if (answer == 'accepted')
                       Wrap(
                         alignment: WrapAlignment.end,
                         spacing: 10,
