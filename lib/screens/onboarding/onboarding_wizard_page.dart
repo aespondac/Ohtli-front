@@ -15,11 +15,8 @@ import '../../utils/friendly_errors.dart';
 import '../../models/poi_model.dart';
 import '../../services/saved_places.dart';
 import '../../theme/cdmx_photos.dart';
-import '../../widgets/address_picker_widget.dart';
 import '../places/places_page.dart';
 import '../../services/profile_directory.dart';
-import '../../services/public_profiles.dart';
-import '../../services/friend_requests.dart';
 import '../../widgets/ohtli_ui.dart';
 import '../../widgets/poi_detail_dialog.dart';
 import '../../widgets/feedback_dialog.dart';
@@ -177,7 +174,7 @@ class OnboardingWizardPage extends StatefulWidget {
 }
 
 class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
-  static const int _totalSteps = 8;
+  static const int _totalSteps = 3;
   int _currentStep = 0;
   bool _isSynthesizing = false;
   String _synthesisMessage = "Estamos preparando tus primeras recomendaciones…";
@@ -189,22 +186,12 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   final Set<String> _selectedCulinary = {};
   final Set<String> _selectedAtmosphere = {};
 
-  // Paso 3: Dinámica Social y Nivel de Descubrimiento
-  // Con quién, a qué hora, ritmo y cómo te mueves admiten varias opciones (en el orden en que se eligen)
-  // Sin respuesta preseleccionada (8-dic-2026): lo no contestado no se guarda como si lo hubiera dicho
-  final Set<String> _socialCompanions = {};
-  String _discoveryStyle = "equilibrado";
-  final Set<String> _preferredTimeWindows = {};
-
-  // Paso 4: Ritmo, Movilidad, Presupuesto y Accesibilidad
-  final Set<String> _travelPaces = {};
-  final Set<String> _transportPrefs = {};
+  // Icónico o escondido (opcional; null = sin respuesta)
+  String? _discoveryStyle;
+  // Movilidad (paso Tú)
   String _accessibilityNeeds = "estandar";
 
-  // Paso 4: gasto promedio por salida (estimado con las respuestas; la persona lo ajusta)
-  double? _avgBudgetOverride;
-
-  // Paso 5: primeros lugares (se guardan en "Mis lugares" y entran al vector de gustos)
+  // Lugares (se guardan en "Mis lugares" y entran al vector de gustos)
   final List<String> _seedPlaceIds = [];
   // Lugares marcados «no me late»: alejan el vector de gusto (no se excluyen)
   final List<String> _seedNegativeIds = [];
@@ -215,26 +202,12 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   bool _catalogLoading = false;
   String _placeQuery = '';
 
-  // Paso 6: direcciones (casa, hotel, oficina) para empezar rutas desde ahí
-  final List<Map<String, dynamic>> _newAddresses = [];
-  bool _addingAddress = false;
-
   // En una frase, qué le gusta (entra al vector de gusto; opcional)
   final TextEditingController _bioController = TextEditingController();
 
   // Lo que no va con la persona (core/gustos_evitados.py del motor: castigo suave, no entra al vector)
   final Set<String> _dislikedInterests = {};
 
-
-  // Amigos en Ohtli
-  List<DocumentSnapshot> _friendSuggestions = const [];
-  bool _friendsLoaded = false;
-  final Set<String> _requested = {};
-  Set<String> _myFriendIds = {};
-  String _friendQuery = '';
-  List<DocumentSnapshot> _friendResults = const [];
-  bool _friendSearching = false;
-  Timer? _friendDebounce;
 
   // Privacidad: perfil público, usertag, teléfono y si te pueden encontrar por correo o teléfono
   bool _profilePublic = true;
@@ -326,14 +299,15 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     _firstNameController.dispose();
     _lastNameController.dispose();
     _tagDebounce?.cancel();
-    _friendDebounce?.cancel();
     _stepScrollController.dispose();
     super.dispose();
   }
 
   /// Orden: accesibilidad primero (para que cada quien ajuste la letra antes de todo), sus datos
   /// (foto y nombre), luego lugares y gustos.
-  static const List<String> _stepIds = ['a11y', 'profile', 'places', 'tastes', 'outings', 'addresses', 'friends', 'privacy'];
+  /// Tres pasos (8-dic-2026): lo que mejora las recomendaciones y lo indispensable de la cuenta.
+  /// Direcciones, amigos y salidas viven en Cuenta, Amigos y en cada viaje.
+  static const List<String> _stepIds = ['you', 'places', 'tastes'];
   String get _stepId => _stepIds[_currentStep];
 
   /// El usertag es obligatorio para todos (identifica tu perfil aunque sea privado).
@@ -341,7 +315,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
 
   bool get _canProceed {
     switch (_stepId) {
-      case 'profile':
+      case 'you':
         return _firstNameController.text.trim().isNotEmpty && _tagOk;
       case 'tastes':
         return _selectedCultural.length >= 2 && _selectedCulinary.isNotEmpty;
@@ -365,26 +339,16 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   }
 
   Map<String, String> _buildPreviewAxes() {
-    final cultLabels = _selectedCultural.isEmpty
-        ? "exploración cultural general"
-        : _selectedCultural.join(", ");
-    final culLabels = _selectedCulinary.isEmpty
-        ? "sabores tradicionales"
-        : _selectedCulinary.join(", ");
-    final atmoLabels = _selectedAtmosphere.isEmpty
-        ? "ambiente auténtico"
-        : _selectedAtmosphere.join(", ");
+    final cultLabels = _selectedCultural.isEmpty ? "exploración cultural general" : _selectedCultural.join(", ");
+    final culLabels = _selectedCulinary.isEmpty ? "sabores tradicionales" : _selectedCulinary.join(", ");
+    final atmoLabels = _selectedAtmosphere.isEmpty ? "ambiente auténtico" : _selectedAtmosphere.join(", ");
     final bio = _bioController.text.trim();
-
     return {
       "Eje 1 • Vocación Cultural y Gastronómica":
-          "Afinidad por $cultLabels y experiencias en $culLabels.${bio.isNotEmpty ? ' \"$bio\"' : ''}",
-      "Eje 2 • Atmósfera y Experiencia Sensorial":
-          "Vibras $atmoLabels a un ritmo ${joinOptions(_travelPaces.toList())}.",
-      "Eje 3 • Dinámica Social y Descubrimiento":
-          "Viaje en modalidad ${joinOptions(_socialCompanions.toList())}, enfoque $_discoveryStyle en franja ${joinOptions(_preferredTimeWindows.toList())}.",
-      "Eje 4 • Micro-Entorno y Caminabilidad":
-          "Prioridad de traslado: ${joinOptions(_transportPrefs.toList())} ($_accessibilityNeeds).",
+          "Afinidad por $cultLabels y experiencias en $culLabels.${bio.isNotEmpty ? ' "$bio"' : ''}",
+      "Eje 2 • Atmósfera y Experiencia Sensorial": "Vibras $atmoLabels.",
+      "Eje 3 • Dinámica Social y Descubrimiento": "Enfoque ${_discoveryStyle ?? 'sin preferencia'}.",
+      "Eje 4 • Micro-Entorno y Caminabilidad": "Movilidad: $_accessibilityNeeds.",
     };
   }
 
@@ -411,16 +375,10 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
       "cultural_interests": _selectedCultural.toList(),
       "culinary_interests": _selectedCulinary.toList(),
       "atmosphere_preference": _selectedAtmosphere.toList(),
-      ...OutingPref.companion.writeChosen(_socialCompanions),
-      "discovery_style": _discoveryStyle,
-      ...OutingPref.timeWindow.writeChosen(_preferredTimeWindows),
-      ...OutingPref.pace.writeChosen(_travelPaces),
-      "budget_tier": _budgetTierFor(_avgBudget),
-      "avg_budget_mxn": _avgBudget,
+      if (_discoveryStyle != null) "discovery_style": _discoveryStyle,
       "seed_poi_ids": List<String>.from(_seedPlaceIds),
       "seed_negative_ids": List<String>.from(_seedNegativeIds.where((id) => !_seedPlaceIds.contains(id))),
       "disliked_interests": _dislikedInterests.toList(),
-      ...OutingPref.transport.writeChosen(_transportPrefs),
       "accessibility_needs": _accessibilityNeeds,
       "free_bio": _bioController.text.trim(),
     };
@@ -431,7 +389,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     } catch (e) {
       debugPrint('[onboarding] no se pudieron guardar los lugares: $e');
     }
-    await _saveNewAddresses(user.uid);
     await _savePrivacy(user.uid);
 
     try {
@@ -472,14 +429,9 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   // UI
   // ==========================================================
   static const List<Map<String, dynamic>> _stepMeta = [
-    {"label": "Accesibilidad", "icon": Icons.accessibility_new_rounded},
-    {"label": "Tus datos", "icon": Icons.badge_outlined},
+    {"label": "Tú", "icon": Icons.badge_outlined},
     {"label": "Lugares", "icon": Icons.bookmark_add_outlined},
     {"label": "Gustos", "icon": Icons.palette_outlined},
-    {"label": "Salidas", "icon": Icons.directions_walk_rounded},
-    {"label": "Direcciones", "icon": Icons.home_work_outlined},
-    {"label": "Amigos", "icon": Icons.people_alt_outlined},
-    {"label": "Privacidad", "icon": Icons.lock_outline_rounded},
   ];
 
   final ScrollController _stepScrollController = ScrollController();
@@ -488,14 +440,13 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     if (step == _currentStep) return;
     final target = _stepIds[step];
     if (target == 'places') _ensureCatalog();
-    if (_stepId == 'profile') _saveName();
-    if (target == 'friends') _loadFriendSuggestions();
+    if (_stepId == 'you') _saveName();
     setState(() => _currentStep = step);
     if (_stepScrollController.hasClients) _stepScrollController.jumpTo(0);
   }
 
   String get _blockedHint {
-    if (_stepId == 'profile') {
+    if (_stepId == 'you') {
       if (_firstNameController.text.trim().isEmpty) return "Escribe tu nombre";
       if (!_tagOk) {
         if (_tagController.text.trim().isEmpty) return "Elige tu usertag";
@@ -930,25 +881,22 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
 
   Widget _buildStepContent(double width, bool isMobile) {
     switch (_stepId) {
-      case 'a11y':
-        return _buildA11yStep(width);
-      case 'profile':
-        return _buildProfileStep(width);
+      case 'you':
+        // Accesibilidad primero (para ajustar la letra antes de todo), luego cuenta y privacidad
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _buildA11yStep(width),
+            const SizedBox(height: 36),
+            _buildProfileStep(width),
+            const SizedBox(height: 36),
+            _buildPrivacyStep(),
+          ],
+        );
       case 'places':
         return _buildSeedPlacesStep(width);
       case 'tastes':
         return _buildTastesStep(width, isMobile);
-      case 'outings':
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [_buildSocialDiscoveryStep(), const SizedBox(height: 30), _buildPaceMobilityStep()],
-        );
-      case 'addresses':
-        return _buildAddressesStep();
-      case 'friends':
-        return _buildFriendsStep(width);
-      case 'privacy':
-        return _buildPrivacyStep();
       default:
         return const SizedBox.shrink();
     }
@@ -983,11 +931,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
       ],
     );
   }
-
-  Widget _buildMultiHint() => Text(
-        "Elige una o varias",
-        style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: OhtliColors.subtleText),
-      );
 
   Widget _buildSelectionCounter(int count, {int? min}) {
     final ok = min == null || count >= min;
@@ -1066,268 +1009,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           onTap: () => setState(() => onChanged(id)),
         );
       }).toList(),
-    );
-  }
-
-  // Grupo de selección múltiple con pastillas; se puede dejar sin respuesta (opcional)
-  Widget _buildMultiChoiceGroup({
-    required List<Map<String, dynamic>> options,
-    required Set<String> selected,
-  }) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: options.map((opt) {
-        final id = opt["value"] as String;
-        final isSelected = selected.contains(id);
-        return _ChoicePill(
-          icon: opt["icon"] as IconData,
-          label: opt["label"] as String,
-          selected: isSelected,
-          onTap: () => setState(() {
-            if (!isSelected) {
-              selected.add(id);
-            } else {
-              selected.remove(id);
-            }
-          }),
-        );
-      }).toList(),
-    );
-  }
-
-  Widget _buildSocialDiscoveryStep() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildStepHeader(
-          eyebrow: "Tus salidas",
-          title: "¿Cómo te gusta salir?",
-          description: "No es lo mismo recorrer la ciudad solo que con niños o con amigos de noche. Todo es opcional: lo que no contestes lo decides en cada viaje.",
-        ),
-        const SizedBox(height: 26),
-        _buildGroupLabel("¿Con quién acostumbras recorrer la ciudad?", trailing: _buildMultiHint()),
-        const SizedBox(height: 12),
-        _buildMultiChoiceGroup(
-          selected: _socialCompanions,
-          options: const [
-            {"value": "solo", "label": "Solo", "icon": Icons.person_outline},
-            {"value": "pareja", "label": "En Pareja", "icon": Icons.favorite_border},
-            {"value": "amigos", "label": "Amigos", "icon": Icons.groups_outlined},
-            {"value": "familia", "label": "Familia", "icon": Icons.family_restroom_outlined},
-          ],
-        ),
-        const SizedBox(height: 26),
-        _buildGroupLabel("¿Qué tipo de lugares prefieres?"),
-        const SizedBox(height: 12),
-        _buildChoiceGroup(
-          value: _discoveryStyle,
-          onChanged: (v) => _discoveryStyle = v,
-          options: const [
-            {"value": "iconico", "label": "Íconos Imprescindibles", "icon": Icons.account_balance_outlined},
-            {"value": "equilibrado", "label": "Híbrido Equilibrado", "icon": Icons.auto_awesome_mosaic_outlined},
-            {"value": "joyas_ocultas", "label": "Joyas Ocultas de Barrio", "icon": Icons.explore_outlined},
-          ],
-        ),
-        const SizedBox(height: 26),
-        _buildGroupLabel("¿A qué hora sales?", trailing: _buildMultiHint()),
-        const SizedBox(height: 12),
-        _buildMultiChoiceGroup(
-          selected: _preferredTimeWindows,
-          options: const [
-            {"value": "manana", "label": "Mañana", "icon": Icons.wb_sunny_outlined},
-            {"value": "tarde", "label": "Tarde", "icon": Icons.wb_twilight_outlined},
-            {"value": "noche", "label": "Noche", "icon": Icons.nights_stay_outlined},
-            {"value": "jornada_completa", "label": "Todo el Día", "icon": Icons.schedule_outlined},
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPaceMobilityStep() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildStepHeader(
-          eyebrow: "Ritmo y presupuesto",
-          title: "¿A qué ritmo y cuánto gastas?",
-          description: "Opcional. Calculamos un gasto promedio con lo que elegiste; ajústalo si quieres.",
-        ),
-        const SizedBox(height: 26),
-        _buildGroupLabel("Ritmo de la jornada", trailing: _buildMultiHint()),
-        const SizedBox(height: 12),
-        _buildMultiChoiceGroup(
-          selected: _travelPaces,
-          options: const [
-            {"value": "relajado", "label": "Relajado", "icon": Icons.spa_outlined},
-            {"value": "moderado", "label": "Equilibrado", "icon": Icons.explore_outlined},
-            {"value": "intensivo", "label": "Intensivo", "icon": Icons.bolt_outlined},
-          ],
-        ),
-        const SizedBox(height: 26),
-        _buildGroupLabel("¿Cómo te mueves?", trailing: _buildMultiHint()),
-        const SizedBox(height: 12),
-        _buildMultiChoiceGroup(
-          selected: _transportPrefs,
-          options: const [
-            {"value": "caminata", "label": "Caminata Peatonal", "icon": Icons.directions_walk},
-            {"value": "bicicleta", "label": "Bici / Ecobici", "icon": Icons.pedal_bike},
-            {"value": "transporte_publico", "label": "Metro / Metrobús", "icon": Icons.directions_subway},
-            {"value": "mixto", "label": "Mixto", "icon": Icons.alt_route},
-            {"value": "auto", "label": "Taxi / Auto", "icon": Icons.local_taxi},
-          ],
-        ),
-        const SizedBox(height: 26),
-        _buildBudgetEstimator(),
-      ],
-    );
-  }
-
-  // ==========================================================
-  // Presupuesto promedio estimado
-  // ==========================================================
-
-  /// Costo típico por persona (MXN) de comer en cada tipo de lugar.
-  static const Map<String, double> _foodCost = {
-    "cafeterias_especialidad": 140,
-    "cantinas_tradicionales": 320,
-    "mercados_populares": 160,
-    "comida_callejera": 110,
-    "alta_gastronomia": 950,
-    "pulquerias": 170,
-    "panaderias_clasicas": 90,
-  };
-
-  /// Entrada típica de cada vocación cultural (muchos lugares son gratis).
-  static const Map<String, double> _entryCost = {
-    "muralismo": 40,
-    "arqueologia": 95,
-    "museos_arte": 90,
-    "arquitectura_virreinal": 0,
-    "parques_bosques": 0,
-    "teatros_foros": 250,
-    "fotografia_urbana": 30,
-    "librerias_cafes": 0,
-    "mercados_artesanias": 0,
-    "musica_conciertos": 280,
-  };
-
-  static const Map<String, double> _transportCost = {
-    "caminata": 0,
-    "bicicleta": 35,
-    "transporte_publico": 25,
-    "mixto": 90,
-    "auto": 260,
-  };
-
-  static const Map<String, double> _paceFactor = {"relajado": 0.85, "moderado": 1.0, "intensivo": 1.25};
-
-  /// A ritmo intensivo se come más veces en la salida.
-  static const Map<String, double> _paceFoodFactor = {"relajado": 1.0, "moderado": 1.0, "intensivo": 1.5};
-
-  double _avg(Iterable<String> ids, Map<String, double> table, double fallback) {
-    final values = ids.where(table.containsKey).map((id) => table[id]!).toList();
-    if (values.isEmpty) return fallback;
-    return values.reduce((a, b) => a + b) / values.length;
-  }
-
-  /// (comida, entradas, traslados, total) por salida, redondeado a 50.
-  ({double food, double entries, double transport, double total}) get _budgetEstimate {
-    // Con varios ritmos o medios se promedia entre los elegidos
-    final pace = _avg(_travelPaces, _paceFactor, 1.0);
-    final food = _avg(_selectedCulinary, _foodCost, 200) * _avg(_travelPaces, _paceFoodFactor, 1.0);
-    final entries = _avg(_selectedCultural, _entryCost, 60) * 2; // ~2 recintos por salida
-    final transport = _avg(_transportPrefs, _transportCost, 40);
-    double round50(double v) => (v / 50).round() * 50.0;
-    final total = round50((food + entries + transport) * pace).clamp(150.0, 3000.0);
-    return (food: round50(food), entries: round50(entries), transport: round50(transport), total: total);
-  }
-
-  double get _avgBudget => _avgBudgetOverride ?? _budgetEstimate.total;
-
-  String _budgetTierFor(double amount) => amount < 300 ? "economico" : (amount <= 650 ? "medio" : "alto");
-
-  String _money(double v) => "\$${v.round()}";
-
-  Widget _buildBudgetEstimator() {
-    final est = _budgetEstimate;
-    final value = _avgBudget.clamp(150.0, 3000.0);
-    final adjusted = _avgBudgetOverride != null && (_avgBudgetOverride! - est.total).abs() >= 1;
-    Widget part(IconData icon, String label, double amount) => Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 16, color: OhtliColors.subtleText),
-            const SizedBox(width: 6),
-            Text("$label ${amount <= 0 ? 'gratis' : '~${_money(amount)}'}",
-                style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText)),
-          ],
-        );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildGroupLabel("¿Cuánto gastas normalmente en una salida?"),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: OhtliColors.innerCardBg,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: OhtliColors.cardBorder),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    _money(value),
-                    style: GoogleFonts.outfit(fontSize: 34, fontWeight: FontWeight.w800, color: OhtliColors.onyx, height: 1),
-                  ),
-                  const SizedBox(width: 8),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text("MXN por persona", style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText)),
-                  ),
-                  const Spacer(),
-                  if (adjusted)
-                    TextButton(
-                      onPressed: () => setState(() => _avgBudgetOverride = null),
-                      child: Text("Usar estimado (${_money(est.total)})",
-                          style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                adjusted
-                    ? "Lo ajustaste tú. Lo usaremos como tope al armar tus rutas."
-                    : "Lo estimamos con lo que elegiste. Muévelo si gastas más o menos.",
-                style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText, height: 1.4),
-              ),
-              Slider(
-                value: value,
-                min: 150,
-                max: 3000,
-                divisions: 57,
-                label: _money(value),
-                activeColor: OhtliColors.stormyTeal,
-                onChanged: (v) => setState(() => _avgBudgetOverride = v),
-              ),
-              Wrap(
-                spacing: 16,
-                runSpacing: 6,
-                children: [
-                  part(Icons.restaurant_outlined, "Comida", est.food),
-                  part(Icons.confirmation_number_outlined, "Entradas", est.entries),
-                  part(Icons.directions_transit_outlined, "Traslados", est.transport),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 
@@ -1638,124 +1319,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   }
 
   // ==========================================================
-  // Direcciones
-  // ==========================================================
-
-  Future<void> _saveNewAddresses(String uid) async {
-    if (_newAddresses.isEmpty || widget.sandbox) return;
-    try {
-      final data = await UserPrivateData.get(uid);
-      final existing = (data['addresses'] is List)
-          ? (data['addresses'] as List).map((e) => Map<String, dynamic>.from(e as Map)).toList()
-          : <Map<String, dynamic>>[];
-      await UserPrivateData.save(uid, {'addresses': [...existing, ..._newAddresses]});
-    } catch (e) {
-      debugPrint('[onboarding] no se pudieron guardar las direcciones: $e');
-    }
-  }
-
-  Widget _buildAddressesStep() {
-    if (_addingAddress) {
-      return AddressPickerWidget(
-        existingNames: _newAddresses
-            .map((a) => (a['customName'] as String?) ?? '')
-            .where((n) => n.isNotEmpty)
-            .toList(),
-        onCancel: () => setState(() => _addingAddress = false),
-        onSave: (address) => setState(() {
-          final now = DateTime.now().millisecondsSinceEpoch;
-          _newAddresses.add({
-            ...address,
-            'id': 'addr_${now}_${address['street'].hashCode}',
-            'updatedAt': now,
-          });
-          _addingAddress = false;
-        }),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildStepHeader(
-          eyebrow: "Tus puntos de partida",
-          title: "¿Desde dónde sueles salir?",
-          description:
-              "Guarda tu casa, tu hotel o la oficina para empezar tus rutas desde ahí con un toque. Puedes cambiarlas después en Cuenta.",
-        ),
-        const SizedBox(height: 20),
-        for (final a in _newAddresses)
-          Container(
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
-            decoration: BoxDecoration(
-              color: OhtliColors.innerCardBg,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: OhtliColors.cardBorder),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.place_outlined, color: OhtliColors.accentText),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        ((a['customName'] as String?)?.isNotEmpty ?? false) ? a['customName'] : (a['category'] ?? 'Dirección'),
-                        style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: OhtliColors.onyx),
-                      ),
-                      Text(
-                        "${a['street'] ?? ''}, ${a['suburb'] ?? ''}",
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Quitar dirección',
-                  onPressed: () => setState(() => _newAddresses.remove(a)),
-                  icon: Icon(Icons.close_rounded, size: 18, color: OhtliColors.subtleText),
-                ),
-              ],
-            ),
-          ),
-        SizedBox(
-          height: 50,
-          child: OutlinedButton.icon(
-            onPressed: () => setState(() => _addingAddress = true),
-            icon: const Icon(Icons.add_location_alt_outlined),
-            label: Text(_newAddresses.isEmpty ? "Agregar una dirección" : "Agregar otra"),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: OhtliColors.accentText,
-              side: BorderSide(color: OhtliColors.accentText.withValues(alpha: 0.5)),
-              shape: const StadiumBorder(),
-              textStyle: GoogleFonts.inter(fontWeight: FontWeight.w700),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          "Opcional. Si prefieres, sigue sin agregar ninguna.",
-          style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText),
-        ),
-      ],
-    );
-  }
-
-  // ==========================================================
-  // Lugares
-  // ==========================================================
-
-  /// Qué gusto sugiere cada categoría del catálogo (cultura/sabor y ambiente).
-
-
-
-
-  /// Marca los gustos que se parecen a los lugares elegidos. Solo si la persona aún no
-  /// los ha tocado: nunca le quitamos lo que ya eligió.
-  // ==========================================================
   // Paso: accesibilidad
   // ==========================================================
 
@@ -1874,6 +1437,27 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         const SizedBox(height: 12),
         grid(_atmosphereOptions, _selectedAtmosphere, OhtliColors.xoconostle),
         const SizedBox(height: 28),
+        _buildGroupLabel("¿Qué tipo de lugares prefieres?"),
+        const SizedBox(height: 6),
+        Text("Opcional.", style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText)),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (id, label, icon) in const [
+              ("iconico", "Los imprescindibles", Icons.account_balance_outlined),
+              ("joyas_ocultas", "Joyas escondidas de barrio", Icons.explore_outlined),
+            ])
+              OhtliChoiceChip(
+                label: label,
+                icon: icon,
+                selected: _discoveryStyle == id,
+                onTap: () => setState(() => _discoveryStyle = _discoveryStyle == id ? null : id),
+              ),
+          ],
+        ),
+        const SizedBox(height: 28),
         _buildGroupLabel("En una frase, ¿qué te gusta hacer en la ciudad?"),
         const SizedBox(height: 6),
         Text("Opcional. Con tus palabras distinguimos mejor tu gusto que con las casillas.",
@@ -1935,191 +1519,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     ("arte_publico", "Monumentos y arte público", Icons.account_balance_outlined),
     ("parques_tematicos", "Zoológicos y parques temáticos", Icons.attractions_outlined),
   ];
-
-  // ==========================================================
-  // Paso: amigos en Ohtli
-  // ==========================================================
-
-  Future<void> _loadFriendSuggestions() async {
-    if (_friendsLoaded) return;
-    _friendsLoaded = true;
-    final me = FirebaseAuth.instance.currentUser;
-    if (me == null || widget.sandbox) return;
-    try {
-      final db = FirebaseFirestore.instance;
-      final graph = await db.collection('users').doc(me.uid).collection('social').doc('graph').get();
-      _myFriendIds = ((graph.data()?['friends'] as List?) ?? const []).map((e) => e.toString()).toSet();
-      final snap = await db.collection('public_profiles').limit(40).get();
-      final list = snap.docs
-          .where((d) => d.id != me.uid && !_myFriendIds.contains(d.id) && d.data()['profilePrivate'] != true && d.data()['isDeleted'] != true)
-          .take(12)
-          .toList();
-      if (mounted) setState(() => _friendSuggestions = list);
-    } catch (e) {
-      debugPrint('[onboarding] sugerencias de amigos: $e');
-    }
-  }
-
-  void _onFriendQuery(String q) {
-    setState(() => _friendQuery = q);
-    _friendDebounce?.cancel();
-    if (q.trim().isEmpty) {
-      setState(() {
-        _friendResults = const [];
-        _friendSearching = false;
-      });
-      return;
-    }
-    _friendDebounce = Timer(const Duration(milliseconds: 380), () => _searchFriends(q.trim()));
-  }
-
-  Future<void> _searchFriends(String q) async {
-    final me = FirebaseAuth.instance.currentUser;
-    if (me == null) return;
-    setState(() => _friendSearching = true);
-    final found = <DocumentSnapshot>[];
-    try {
-      // Nombre (cualquier palabra, sin acentos), usertag con o sin @, correo o teléfono
-      found.addAll(await PublicProfiles.search(q,
-          lookup: ProfileDirectory.lookup, classify: ProfileDirectory.classify, normalizeTag: ProfileDirectory.normalizeTag));
-    } catch (e) {
-      debugPrint('[onboarding] búsqueda de amigos: $e');
-    }
-    if (!mounted || _friendQuery.trim() != q) return;
-    setState(() {
-      // Solo perfiles públicos se pueden encontrar.
-      _friendResults = found.where((d) => d.id != me.uid && (d.data() as Map<String, dynamic>?)?['profilePrivate'] != true).toList();
-      _friendSearching = false;
-    });
-  }
-
-  Future<void> _addFriend(DocumentSnapshot doc) async {
-    if (_requested.contains(doc.id)) return;
-    setState(() => _requested.add(doc.id));
-    try {
-      await FriendRequests.send(doc.id);
-    } catch (e) {
-      debugPrint('[onboarding] solicitud: $e');
-      if (mounted) setState(() => _requested.remove(doc.id));
-    }
-  }
-
-  Widget _buildFriendsStep(double width) {
-    final searching = _friendQuery.trim().isNotEmpty;
-    final list = searching ? _friendResults : _friendSuggestions;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _buildStepHeader(
-          eyebrow: "Viaja acompañado",
-          title: "¿Quiénes de tus amigos ya están aquí?",
-          description: "Agrégalos para ver sus viajes, armar rutas juntos y prepararles sorpresas.",
-        ),
-        const SizedBox(height: 18),
-        TextField(
-          onChanged: _onFriendQuery,
-          style: GoogleFonts.inter(color: OhtliColors.onyx),
-          decoration: InputDecoration(
-            hintText: "Nombre, @usertag, correo o teléfono",
-            hintStyle: GoogleFonts.inter(color: OhtliColors.subtleText, fontSize: 14),
-            prefixIcon: Icon(Icons.person_search_rounded, color: OhtliColors.accentText),
-            suffixIcon: _friendSearching
-                ? const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)))
-                : null,
-            filled: true,
-            fillColor: OhtliColors.innerCardBg,
-            contentPadding: const EdgeInsets.symmetric(vertical: 14),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide(color: OhtliColors.cardBorder)),
-            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide(color: OhtliColors.cardBorder)),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(30), borderSide: BorderSide(color: OhtliColors.accentText, width: 1.6)),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text("Solo aparecen perfiles públicos. El correo y el teléfono deben estar completos.",
-            style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText)),
-        const SizedBox(height: 16),
-        _buildGroupLabel(searching ? "Resultados" : "Viajeros en Ohtli",
-            trailing: _requested.isEmpty ? null : _buildSelectionCounter(_requested.length)),
-        const SizedBox(height: 10),
-        if (list.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 18),
-            child: Text(
-              searching
-                  ? (_friendSearching ? "Buscando…" : "No encontramos un perfil público con eso.")
-                  : (widget.sandbox ? "En el modo de prueba no se muestran personas." : "Todavía no hay sugerencias. Búscalos por su nombre o @usertag."),
-              style: GoogleFonts.inter(color: OhtliColors.subtleText),
-            ),
-          )
-        else
-          for (var i = 0; i < list.length; i++) _StaggerIn(index: i, child: _friendRow(list[i])),
-        const SizedBox(height: 8),
-        Text("Opcional. También puedes hacerlo después desde Amigos.", style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText)),
-      ],
-    );
-  }
-
-  Widget _friendRow(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>? ?? const {};
-    final name = (data['displayName'] as String?) ?? 'Viajero Ohtli';
-    final photo = data['photoURL'] as String?;
-    final tag = data['usertag'] as String?;
-    final initials = name.split(' ').where((w) => w.isNotEmpty).take(2).map((w) => w[0].toUpperCase()).join();
-    final isFriend = _myFriendIds.contains(doc.id);
-    final requested = _requested.contains(doc.id);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(10, 10, 12, 10),
-        decoration: BoxDecoration(
-          color: OhtliColors.innerCardBg,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: requested ? OhtliColors.accentText.withValues(alpha: 0.5) : OhtliColors.cardBorder),
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: const BoxDecoration(shape: BoxShape.circle, color: OhtliColors.stormyTeal),
-              child: ClipOval(
-                child: photo != null && photo.isNotEmpty
-                    ? Image.network(photo, fit: BoxFit.cover, errorBuilder: (c, e, s) => Center(child: Text(initials, style: GoogleFonts.outfit(color: Colors.white, fontWeight: FontWeight.w800))))
-                    : Center(child: Text(initials, style: GoogleFonts.outfit(color: Colors.white, fontWeight: FontWeight.w800))),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.outfit(fontSize: 15.5, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
-                  if (tag != null && tag.isNotEmpty) Text('@$tag', style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText, fontWeight: FontWeight.w600)),
-                ],
-              ),
-            ),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
-              child: isFriend
-                  ? Text('Ya son amigos', key: const ValueKey('f'), style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText, fontWeight: FontWeight.w600))
-                  : requested
-                      ? Row(
-                          key: const ValueKey('r'),
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.check_circle_rounded, size: 18, color: OhtliColors.accentText),
-                            const SizedBox(width: 4),
-                            Text('Enviada', style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.accentText, fontWeight: FontWeight.w700)),
-                          ],
-                        )
-                      : OhtliSecondaryButton(key: const ValueKey('a'), compact: true, label: 'Añadir', icon: Icons.person_add_alt_1_rounded, onPressed: () => _addFriend(doc)),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   // ==========================================================
   // Paso: privacidad (perfil público, usertag, teléfono)
