@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import '../../config/admin.dart';
 import '../../services/poi_suggestion_service.dart';
 import '../../theme/colors.dart';
 import '../../widgets/ohtli_ui.dart';
+import 'trip_audit_delivery.dart';
 import 'trip_audit_timeline.dart';
 
 /// Auditoría de viajes (solo superusuario): por qué una recomendación no hizo lo que pidió la
@@ -35,18 +37,124 @@ String _date(dynamic iso) {
   return '${two(d.day)}/${two(d.month)} ${two(d.hour)}:${two(d.minute)}';
 }
 
+const _weekdays = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
+const _months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+
+/// Fecha y hora exactas (hora local) en que se pidió un trabajo: «mar 8 dic 2026, 00:41:12».
+String auditDateTime(dynamic iso) {
+  final d = DateTime.tryParse('${iso ?? ''}')?.toLocal();
+  if (d == null) return '';
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${_weekdays[d.weekday - 1]} ${d.day} ${_months[d.month - 1]} ${d.year}, ${two(d.hour)}:${two(d.minute)}:${two(d.second)}';
+}
+
+/// De quién fue el viaje (motor: `quien` en /v1/admin/audit): la persona con su nombre público o de
+/// dónde salió el trabajo. Sin `quien` (motor anterior) se muestra el user_id.
+String auditWhoLabel(Map<String, dynamic>? quien, {dynamic userId}) {
+  final q = quien ?? const <String, dynamic>{};
+  final uid = '${q['user_id'] ?? userId ?? ''}'.trim();
+  final name = '${q['nombre'] ?? ''}'.trim();
+  final tag = '${q['usuario'] ?? ''}'.trim().replaceFirst('@', '');
+  final person = [if (name.isNotEmpty) name, if (tag.isNotEmpty) '@$tag'].join(' ');
+  switch (q['origen']) {
+    case 'bateria':
+      return 'Batería de escenarios ($uid)';
+    case 'labs':
+      return person.isEmpty ? 'Labs ($uid)' : 'Labs · $person';
+    case 'prueba':
+      return 'Usuario de prueba ($uid)';
+    case 'superusuario':
+      return person.isEmpty ? 'Superusuario' : '$person (superusuario)';
+    case 'persona':
+      return person.isEmpty ? 'Persona sin perfil público ($uid)' : person;
+  }
+  return uid.isEmpty ? 'Sin usuario' : uid;
+}
+
 TextStyle _t(double size, {FontWeight w = FontWeight.w400, Color? c}) => GoogleFonts.inter(fontSize: size, fontWeight: w, color: c ?? OhtliColors.onyx);
+
+/// Orígenes que se pueden filtrar en la lista (motor: api/admin_audit.quien_de).
+const kAuditOrigins = <(String?, String)>[
+  (null, 'Todos'),
+  ('persona', 'Personas'),
+  ('labs', 'Labs'),
+  ('bateria', 'Batería de escenarios'),
+  ('prueba,superusuario', 'Pruebas y superusuario'),
+];
+
+/// Estados que se pueden filtrar (motor: api/admin_audit.ESTADOS).
+const kAuditStates = <(String?, String)>[(null, 'Todos'), ('entregado', 'Entregados'), ('fallo', 'Fallaron'), ('en_curso', 'En curso')];
+
+const _statesOf = {
+  'entregado': {'completed'},
+  'fallo': {'error'},
+  'en_curso': {'pending', 'processing'},
+};
+
+String _plain(Object? s) {
+  const from = 'áàäâéèëêíìïîóòöôúùüûñ';
+  const to = 'aaaaeeeeiiiioooouuuun';
+  final b = StringBuffer();
+  for (final ch in '${s ?? ''}'.toLowerCase().split('')) {
+    final i = from.indexOf(ch);
+    b.write(i < 0 ? ch : to[i]);
+  }
+  return b.toString();
+}
+
+/// ¿Un trabajo de la lista entra en la búsqueda? Lo mismo que hace el motor
+/// (api/admin_audit.coincide), para la lista ya cargada: todas las palabras de [q] en el prompt, el
+/// job_id o la persona (sin acentos ni mayúsculas), del [origin] (varios separados por coma) y del
+/// [state] pedidos y, con [onlyIssues], con hallazgos altos o medios.
+bool auditJobMatches(Map<String, dynamic> job, {String q = '', String? origin, String? state, bool onlyIssues = false}) {
+  final who = job['quien'] is Map ? Map<String, dynamic>.from(job['quien'] as Map) : const <String, dynamic>{};
+  if (origin != null && who['origen'] != null && !origin.split(',').contains(who['origen'])) return false;
+  if (state != null && _statesOf[state] != null && !_statesOf[state]!.contains('${job['status'] ?? ''}')) return false;
+  if (onlyIssues) {
+    final sev = job['severity'] is Map ? job['severity'] as Map : const {};
+    if (((sev['alta'] ?? 0) as num) <= 0 && ((sev['media'] ?? 0) as num) <= 0) return false;
+  }
+  final words = _plain(q).split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+  if (words.isEmpty) return true;
+  final text = _plain([job['mood_text'], job['job_id'], job['user_id'], who['user_id'], who['nombre'], who['usuario']].where((x) => x != null).join(' '));
+  return words.every(text.contains);
+}
 
 class _TripAuditPageState extends State<TripAuditPage> {
   late Future<Map<String, dynamic>> _future = _load();
-  final _idCtrl = TextEditingController();
+  final _searchCtrl = TextEditingController();
+  Timer? _debounce;
+  String _query = '';
+  String? _origin;
+  String? _state;
   bool _onlyIssues = false;
 
-  Future<Map<String, dynamic>> _load() => PoiSuggestionService.getAdmin('/v1/admin/audit/jobs?limit=50');
+  Future<Map<String, dynamic>> _load() {
+    final params = {'limit': '50', if (_query.isNotEmpty) 'q': _query, 'origen': ?_origin, 'estado': ?_state};
+    return PoiSuggestionService.getAdmin('/v1/admin/audit/jobs?${Uri(queryParameters: params).query}');
+  }
+
+  void _reload() => setState(() => _future = _load());
+
+  void _search(String text, {bool now = false}) {
+    _debounce?.cancel();
+    void run() {
+      if (!mounted || text.trim() == _query) return;
+      _query = text.trim();
+      _reload();
+    }
+
+    if (now) {
+      run();
+    } else {
+      _debounce = Timer(const Duration(milliseconds: 600), run);
+    }
+  }
 
   @override
   void dispose() {
-    _idCtrl.dispose();
+    _debounce?.cancel();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -54,6 +162,40 @@ class _TripAuditPageState extends State<TripAuditPage> {
     if (jobId.trim().isEmpty) return;
     Navigator.push(context, MaterialPageRoute(builder: (_) => TripAuditDetailPage(jobId: jobId.trim())));
   }
+
+  bool get _looksLikeId {
+    final t = _searchCtrl.text.trim();
+    return t.length > 8 && !t.contains(' ') && (t.startsWith('job_') || t.startsWith('lab_') || t.contains('-'));
+  }
+
+  Widget _chips(String label, List<(String?, String)> options, String? value, ValueChanged<String?> onChanged) => Wrap(
+    spacing: 6,
+    runSpacing: 6,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      SizedBox(
+        width: 64,
+        child: Text(
+          label,
+          style: _t(12.5, w: FontWeight.w600, c: OhtliColors.subtleText),
+        ),
+      ),
+      for (final (v, l) in options)
+        ChoiceChip(
+          label: Text(
+            l,
+            style: _t(12.5, w: FontWeight.w600, c: v == value ? Colors.white : OhtliColors.onyx),
+          ),
+          selected: v == value,
+          selectedColor: OhtliColors.stormyTeal,
+          backgroundColor: OhtliColors.cardBg,
+          side: BorderSide(color: v == value ? OhtliColors.stormyTeal : OhtliColors.cardBorder),
+          showCheckmark: false,
+          visualDensity: VisualDensity.compact,
+          onSelected: (_) => onChanged(v),
+        ),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -63,6 +205,60 @@ class _TripAuditPageState extends State<TripAuditPage> {
         body: Center(child: Text('Esta sección es solo para el administrador de Ohtli.', style: _t(14))),
       );
     }
+    final side = ((MediaQuery.sizeOf(context).width - 980) / 2).clamp(16.0, 4000.0);
+    final filters = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _searchCtrl,
+                decoration: InputDecoration(
+                  isDense: true,
+                  border: const OutlineInputBorder(),
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  hintText: 'Busca por prompt, persona o job_id',
+                  suffixIcon: _searchCtrl.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Borrar',
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            _search('', now: true);
+                            setState(() {});
+                          },
+                        ),
+                ),
+                onChanged: (t) {
+                  setState(() {});
+                  _search(t);
+                },
+                onSubmitted: (t) => _search(t, now: true),
+              ),
+            ),
+            if (_looksLikeId) ...[const SizedBox(width: 8), FilledButton(onPressed: () => _open(_searchCtrl.text), child: const Text('Abrir'))],
+          ],
+        ),
+        const SizedBox(height: 10),
+        _chips('Origen', kAuditOrigins, _origin, (v) {
+          _origin = v;
+          _reload();
+        }),
+        const SizedBox(height: 6),
+        _chips('Estado', kAuditStates, _state, (v) {
+          _state = v;
+          _reload();
+        }),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          value: _onlyIssues,
+          onChanged: (v) => setState(() => _onlyIssues = v),
+          title: Text('Solo los que tienen hallazgos altos o medios', style: _t(13.5)),
+        ),
+      ],
+    );
     return Scaffold(
       backgroundColor: OhtliColors.cloudDancer,
       appBar: AppBar(
@@ -73,55 +269,45 @@ class _TripAuditPageState extends State<TripAuditPage> {
           'Auditoría de viajes',
           style: GoogleFonts.outfit(fontWeight: FontWeight.w700, color: OhtliColors.onyx),
         ),
-        actions: [IconButton(tooltip: 'Actualizar', icon: const Icon(Icons.refresh_rounded), onPressed: () => setState(() => _future = _load()))],
+        actions: [IconButton(tooltip: 'Actualizar', icon: const Icon(Icons.refresh_rounded), onPressed: _reload)],
       ),
       body: FutureBuilder<Map<String, dynamic>>(
         future: _future,
         builder: (context, snap) {
-          if (snap.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snap.hasError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text('${snap.error}', style: _t(14)),
-              ),
-            );
-          }
-          var jobs = List<Map<String, dynamic>>.from((snap.data?['jobs'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)));
-          if (_onlyIssues) {
-            jobs = jobs.where((j) => ((j['severity'] as Map?)?['alta'] ?? 0) > 0 || ((j['severity'] as Map?)?['media'] ?? 0) > 0).toList();
-          }
-          final side = ((MediaQuery.sizeOf(context).width - 980) / 2).clamp(16.0, 4000.0);
+          final loading = snap.connectionState != ConnectionState.done;
+          final all = List<Map<String, dynamic>>.from((snap.data?['jobs'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)));
+          // El motor ya filtra; aquí se repite por si es una versión que no conoce la búsqueda.
+          final jobs = all.where((j) => auditJobMatches(j, q: _query, origin: _origin, state: _state, onlyIssues: _onlyIssues)).toList();
+          final search = snap.data?['busqueda'] is Map ? Map<String, dynamic>.from(snap.data!['busqueda'] as Map) : null;
           return ListView(
             padding: EdgeInsets.fromLTRB(side, 8, side, 32),
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _idCtrl,
-                      decoration: const InputDecoration(isDense: true, border: OutlineInputBorder(), hintText: 'Pega un job_id para abrirlo'),
-                      onSubmitted: _open,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(onPressed: () => _open(_idCtrl.text), child: const Text('Abrir')),
-                ],
-              ),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                value: _onlyIssues,
-                onChanged: (v) => setState(() => _onlyIssues = v),
-                title: Text('Solo los que tienen hallazgos altos o medios', style: _t(13.5)),
-              ),
-              if (jobs.isEmpty)
+              filters,
+              if (loading)
+                const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (snap.hasError)
                 Padding(
                   padding: const EdgeInsets.all(24),
-                  child: Text('Sin trabajos.', style: _t(14)),
+                  child: Text('${snap.error}', style: _t(14)),
+                )
+              else ...[
+                Text(
+                  search == null
+                      ? '${jobs.length} ${jobs.length == 1 ? 'trabajo' : 'trabajos'}'
+                      : '${jobs.length} de ${search['coincidencias']} ${search['coincidencias'] == 1 ? 'coincidencia' : 'coincidencias'} '
+                            'entre los ${search['revisados']} trabajos más recientes',
+                  style: _t(12.5, w: FontWeight.w600, c: OhtliColors.subtleText),
                 ),
-              for (final j in jobs) TripAuditJobTile(job: j, onTap: () => _open('${j['job_id']}')),
+                if (jobs.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text('Sin trabajos.', style: _t(14)),
+                  ),
+                for (final j in jobs) TripAuditJobTile(job: j, onTap: () => _open('${j['job_id']}')),
+              ],
             ],
           );
         },
@@ -169,7 +355,16 @@ class TripAuditJobTile extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Text(_date(job['created_at']), style: _t(12, c: OhtliColors.subtleText)),
+                  Icon(Icons.person_outline_rounded, size: 15, color: OhtliColors.subtleText),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      '${auditWhoLabel(job['quien'] is Map ? Map<String, dynamic>.from(job['quien'] as Map) : null, userId: job['user_id'])}'
+                      ' · ${auditDateTime(job['created_at'])}',
+                      style: _t(12, w: FontWeight.w600, c: OhtliColors.subtleText),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                   const SizedBox(width: 8),
                   Text('${job['transport_mode'] ?? ''} · \$${job['budget'] ?? '?'}', style: _t(12, c: OhtliColors.subtleText)),
                   const Spacer(),
@@ -246,8 +441,6 @@ const _reasonLabels = {
 };
 
 const _zoneSource = {'zonas': 'la lista de zonas conocidas', 'catalogo': 'un lugar del catálogo', 'gemini': 'coordenadas de Gemini verificadas'};
-
-const _originLabel = {'ag': 'elegida por el AG', 'relleno': 'relleno', 'reintento': 'reintento'};
 
 /// Detalle de un trabajo.
 class TripAuditDetailPage extends StatefulWidget {
@@ -411,7 +604,20 @@ class _TripAuditDetailState extends State<TripAuditDetail> {
 
   /// Encabezado: el pedido, los datos del trabajo, el resumen de la conversación entre agentes y la
   /// barra de etapas (tocar una etapa filtra la cronología).
-  Widget _header(Map<String, dynamic> job, Map<String, dynamic> req, Map<String, dynamic> tl, List<Map<String, dynamic>> findings, int options) {
+  String _tripDay(dynamic iso) {
+    final d = DateTime.tryParse('${iso ?? ''}');
+    if (d == null) return '$iso';
+    return '${_weekdays[d.weekday - 1]} ${d.day} ${_months[d.month - 1]}';
+  }
+
+  Widget _header(
+    Map<String, dynamic> job,
+    Map<String, dynamic> audit,
+    Map<String, dynamic> req,
+    Map<String, dynamic> tl,
+    List<Map<String, dynamic>> findings,
+    int options,
+  ) {
     final sum = _m(tl['resumen']);
     final stages = _l(tl['etapas']).map(_m).toList();
     final mood = '${req['mood_text'] ?? ''}'.trim();
@@ -449,7 +655,13 @@ class _TripAuditDetailState extends State<TripAuditDetail> {
                 icon: status == 'completed' ? Icons.check_circle_outline_rounded : (status == 'error' ? Icons.error_outline_rounded : Icons.hourglass_empty_rounded),
                 label: status == 'completed' ? 'Entregado' : (status == 'error' ? 'Falló' : status),
               ),
-              if (_date(job['created_at']).isNotEmpty) OhtliMetaPill(icon: Icons.schedule_rounded, label: _date(job['created_at'])),
+              OhtliMetaPill(
+                icon: Icons.person_outline_rounded,
+                label: auditWhoLabel(_m(data['quien']).isEmpty ? null : _m(data['quien']), userId: job['user_id'] ?? audit['user_id']),
+              ),
+              if (auditDateTime(job['created_at'] ?? audit['created_at']).isNotEmpty)
+                OhtliMetaPill(icon: Icons.schedule_rounded, label: 'Pedido el ${auditDateTime(job['created_at'] ?? audit['created_at'])}'),
+              if (req['travel_date'] != null) OhtliMetaPill(icon: Icons.event_rounded, label: 'Viaje para el ${_tripDay(req['travel_date'])}'),
               if (req['budget'] != null) OhtliMetaPill(icon: Icons.payments_outlined, label: '\$${req['budget']}'),
               if (req['transport_mode'] != null) OhtliMetaPill(icon: Icons.directions_walk_rounded, label: '${req['transport_mode']}'),
               if (req['start_time'] != null || req['end_time'] != null)
@@ -563,7 +775,7 @@ class _TripAuditDetailState extends State<TripAuditDetail> {
   Widget build(BuildContext context) {
     final job = _m(data['job']);
     final audit = _m(data['audit']);
-    final req = _m(job['request']).isNotEmpty ? _m(job['request']) : _m(audit['request']);
+    final req = _m(job['request']).isNotEmpty ? _m(job['request']) : (_m(job['request_local']).isNotEmpty ? _m(job['request_local']) : _m(audit['request']));
     final findings = _l(data['findings']).map(_m).toList();
     final comp = _m(audit['comparador']);
     final gen = _m(audit['generador']);
@@ -614,31 +826,11 @@ class _TripAuditDetailState extends State<TripAuditDetail> {
           ),
         ),
     ]);
-    final delivered = _section('Alternativas entregadas', [
-      for (var i = 0; i < resultOptions.length; i++) ...[
-        Text('${i + 1}. ${resultOptions[i]['editorial_headline'] ?? ''}', style: _t(14, w: FontWeight.w700)),
-        Text(
-          'Textos: ${resultOptions[i]['narration_source'] ?? auditOptions.elementAtOrNull(i)?['narration_source'] ?? '?'}'
-          ' · uso del presupuesto: ${auditOptions.elementAtOrNull(i)?['budget_used_pct'] ?? '?'}%'
-          ' · traslados: ${auditOptions.elementAtOrNull(i)?['travel_matrix_provider'] ?? '?'}',
-          style: _t(12, c: OhtliColors.subtleText),
-        ),
-        const SizedBox(height: 4),
-        for (final s in _l(resultOptions[i]['route']).map(_m))
-          Text(
-            '  ${s['arrival_time'] ?? ''}  ${s['name']} (${s['category']})'
-            '${s['travel_time_from_prev_mins'] != null ? ' · ${s['travel_time_from_prev_mins']} min' : ''}'
-            '${s['selection_origin'] != null ? ' · ${_originLabel['${s['selection_origin']}'] ?? s['selection_origin']}' : ''}',
-            style: _t(12.5),
-          ),
-        if ('${resultOptions[i]['route_rationale'] ?? ''}'.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text('Orden: ${resultOptions[i]['route_rationale']}', style: _t(12, c: OhtliColors.subtleText)),
-          ),
-        const SizedBox(height: 12),
-      ],
-    ]);
+    final delivery = auditDeliveryOf(data);
+    final optionCount = _l(delivery?['options']).length;
+    final Widget delivered = delivery == null
+        ? _section('Alternativas entregadas', [Text('Este trabajo no entregó alternativas.', style: _t(13.5))])
+        : AuditDeliveredOptions(delivery: delivery, auditOptions: auditOptions, resultOptions: resultOptions);
     final record = <Widget>[
       _section('Lo que se pidió', [
         Text('«${req['mood_text'] ?? ''}»', style: _t(14, w: FontWeight.w600)),
@@ -649,7 +841,8 @@ class _TripAuditDetailState extends State<TripAuditDetail> {
         _kv('Horario', '${req['start_time'] ?? '—'} – ${req['end_time'] ?? '—'}'),
         _kv('Fecha', req['travel_date']),
         _kv('Estado', job['status']),
-        _kv('Creado', _date(job['created_at'])),
+        _kv('Quién', auditWhoLabel(_m(data['quien']).isEmpty ? null : _m(data['quien']), userId: job['user_id'] ?? audit['user_id'])),
+        _kv('Pedido', auditDateTime(job['created_at'] ?? audit['created_at'])),
       ]),
       if (audit.isEmpty)
         _section('Registro por agente', [Text('Este trabajo es anterior al registro detallado: solo hay pedido, resultado, libro y eventos.', style: _t(13))])
@@ -746,9 +939,9 @@ class _TripAuditDetailState extends State<TripAuditDetail> {
       child: ListView(
         padding: EdgeInsets.fromLTRB(side, 4, side, 40),
         children: [
-          _header(job, req, tl, findings, resultOptions.length),
+          _header(job, audit, req, tl, findings, optionCount),
           const SizedBox(height: 14),
-          _tabs(findings.length, resultOptions.length),
+          _tabs(findings.length, optionCount),
           if (_tab == _Tab.timeline) ...[
             if (!_hasTimeline)
               const Padding(
