@@ -994,7 +994,7 @@ class _TasteVectorExperimentPageState extends State<TasteVectorExperimentPage> {
                   child: OutlinedButton.icon(
                     onPressed: _openFullWizard,
                     icon: const Icon(Icons.auto_awesome_motion_rounded, size: 18),
-                    label: const Text('Abrir asistente de 5 pasos (modo de prueba)'),
+                    label: const Text('Abrir asistente de 3 pasos (modo de prueba)'),
                   ),
                 ),
               ),

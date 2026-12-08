@@ -210,6 +210,8 @@ class Poi {
   /// Tipo de cocina (OSM), p. ej. "mexican;tacos".
   final String cuisine;
   final String address;
+  /// Alcaldía del lugar («Coyoacán»); sin dato, ''. La usa la búsqueda de Lugares.
+  final String alcaldia;
   final String openingHours;
 
   /// Otros usos del recinto, como categorías del catálogo (Lago Algo: centro cultural y
@@ -246,6 +248,7 @@ class Poi {
     this.photos = const [],
     this.cuisine = '',
     this.address = '',
+    this.alcaldia = '',
     this.openingHours = '',
     this.nivelSeguridad = '',
     this.formalidad = false,
@@ -383,6 +386,7 @@ class Poi {
       ],
       cuisine: (data['cuisine'] ?? '').toString(),
       address: addr,
+      alcaldia: (data['alcaldia'] ?? '').toString().trim(),
       openingHours: schedule,
       nivelSeguridad: (data['nivel_seguridad'] ?? '').toString(),
       formalidad: data['formalidad'] == true,

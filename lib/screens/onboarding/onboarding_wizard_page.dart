@@ -14,6 +14,9 @@ import '../construction_page.dart'; // RouteBackgroundPainter
 import '../../utils/friendly_errors.dart';
 import '../../models/poi_model.dart';
 import '../../services/saved_places.dart';
+import '../../services/onboarding_afines.dart';
+import '../../services/catalog_search.dart';
+import '../../services/app_check_headers.dart';
 import '../../theme/cdmx_photos.dart';
 import '../places/places_page.dart';
 import '../../services/profile_directory.dart';
@@ -193,17 +196,34 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
 
   // Lugares (se guardan en "Mis lugares" y entran al vector de gustos)
   final List<String> _seedPlaceIds = [];
-  // Lugares marcados «no me late»: alejan el vector de gusto (no se excluyen)
-  final List<String> _seedNegativeIds = [];
-  // «¿Cuál te late más?»: par que se muestra (cuando llega a _pairCount, se oculta)
-  int _pairIndex = 0;
-  List<(Poi, Poi)>? _pairs;
+  // «¿Cuál te late más?»: 4 rondas; cada par es afín a lo que ya eligió. Los 4 elegidos van
+  // primero en _seedPlaceIds y no se pueden quitar: siempre moldean el vector de gusto.
+  static const int _pairRounds = 4;
+  final List<Poi> _chosen = [];
+  (Poi, Poi)? _pair;
+  bool _pairLoading = false;
+  // Afines pendientes de mostrar (de la última consulta al motor)
+  List<Poi> _afinesPool = const [];
+  // Lugares ya mostrados: no se repiten
+  final Set<String> _pairShown = {};
+  int _pairReroll = 0;
+  // Al terminar: 8 afines a su lugar más afín, y búsqueda para sumar más
+  List<Poi>? _grid;
+  bool _gridLoading = false;
+  String _placeQuery = '';
+  // Búsqueda como en Lugares: al instante en lo descargado y luego en todo el catálogo del motor
+  CatalogSearchIndex? _searchIndex;
+  String _remoteQuery = '';
+  List<Poi> _remoteResults = const [];
+  Timer? _searchDebounce;
   List<Poi> _catalog = const [];
   bool _catalogLoading = false;
-  String _placeQuery = '';
 
-  // En una frase, qué le gusta (entra al vector de gusto; opcional)
+  // En una frase, qué le gusta (entra al vector de gusto)
   final TextEditingController _bioController = TextEditingController();
+  static const int _bioMin = 10;
+  // «Nada en especial» en lo que no va con la persona (se manda la lista vacía)
+  bool _dislikeNone = false;
 
   // Lo que no va con la persona (core/gustos_evitados.py del motor: castigo suave, no entra al vector)
   final Set<String> _dislikedInterests = {};
@@ -296,6 +316,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   void dispose() {
     _tagController.dispose();
     _bioController.dispose();
+    _searchDebounce?.cancel();
     _firstNameController.dispose();
     _lastNameController.dispose();
     _tagDebounce?.cancel();
@@ -317,8 +338,16 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     switch (_stepId) {
       case 'you':
         return _firstNameController.text.trim().isNotEmpty && _tagOk;
+      case 'places':
+        // Los 4 pares son obligatorios (salvo que ya no haya lugares para armar otro)
+        return _chosen.length >= _pairRounds || _pairsExhausted;
       case 'tastes':
-        return _selectedCultural.length >= 2 && _selectedCulinary.isNotEmpty;
+        return _selectedCultural.length >= 2 &&
+            _selectedCulinary.isNotEmpty &&
+            _selectedAtmosphere.isNotEmpty &&
+            _discoveryStyle != null &&
+            _bioController.text.trim().length >= _bioMin &&
+            (_dislikedInterests.isNotEmpty || _dislikeNone);
       default:
         return true;
     }
@@ -377,7 +406,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
       "atmosphere_preference": _selectedAtmosphere.toList(),
       if (_discoveryStyle != null) "discovery_style": _discoveryStyle,
       "seed_poi_ids": List<String>.from(_seedPlaceIds),
-      "seed_negative_ids": List<String>.from(_seedNegativeIds.where((id) => !_seedPlaceIds.contains(id))),
       "disliked_interests": _dislikedInterests.toList(),
       "accessibility_needs": _accessibilityNeeds,
       "free_bio": _bioController.text.trim(),
@@ -453,12 +481,20 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         return _tagStatus == 'checking' ? "Revisando tu usertag…" : "Elige otro usertag";
       }
     }
+    if (_stepId == 'places') {
+      final missing = _pairRounds - _chosen.length;
+      return missing == 1 ? "Elige 1 lugar más" : "Elige $missing lugares más";
+    }
     if (_stepId == 'tastes') {
       if (_selectedCultural.length < 2) {
         final missing = 2 - _selectedCultural.length;
         return missing == 1 ? "Elige 1 actividad más" : "Elige al menos 2 actividades";
       }
-      return "Elige al menos 1 sabor";
+      if (_selectedCulinary.isEmpty) return "Elige al menos 1 sabor";
+      if (_selectedAtmosphere.isEmpty) return "Elige al menos 1 ambiente";
+      if (_discoveryStyle == null) return "Elige qué tipo de lugares prefieres";
+      if (_bioController.text.trim().length < _bioMin) return "Cuéntanos en una frase qué te gusta";
+      return "Dinos si algo no va contigo";
     }
     return "";
   }
@@ -1016,27 +1052,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   // Primeros lugares
   // ==========================================================
 
-  /// Categorías del catálogo que corresponden a cada respuesta.
-  static const Map<String, List<String>> _interestCategories = {
-    "muralismo": ["artwork", "arts_centre", "museum"],
-    "arqueologia": ["arqueologia", "museum", "monument"],
-    "museos_arte": ["museum", "gallery"],
-    "arquitectura_virreinal": ["place_of_worship", "monument", "attraction"],
-    "parques_bosques": ["park", "garden", "nature_reserve"],
-    "teatros_foros": ["theatre", "cinema", "arts_centre"],
-    "fotografia_urbana": ["viewpoint", "attraction", "monument"],
-    "librerias_cafes": ["books", "library", "cafe"],
-    "mercados_artesanias": ["marketplace"],
-    "musica_conciertos": ["bar", "pub", "nightclub"],
-    "cafeterias_especialidad": ["cafe", "coffee"],
-    "cantinas_tradicionales": ["cantina", "bar"],
-    "mercados_populares": ["marketplace"],
-    "comida_callejera": ["fast_food"],
-    "alta_gastronomia": ["restaurant"],
-    "pulquerias": ["pulqueria"],
-    "panaderias_clasicas": ["bakery", "pastry"],
-  };
-
   Future<void> _ensureCatalog() async {
     if (_catalog.isNotEmpty || _catalogLoading) return;
     setState(() => _catalogLoading = true);
@@ -1058,42 +1073,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
       .replaceAll(RegExp('[óò]'), 'o')
       .replaceAll(RegExp('[úùü]'), 'u');
 
-  /// Sugerencias según las respuestas, alternando categorías para que haya variedad.
-  List<Poi> get _placeSuggestions {
-    final query = _norm(_placeQuery.trim());
-    if (query.isNotEmpty) {
-      return _catalog.where((p) => _norm(p.name).contains(query)).take(18).toList();
-    }
-    final cats = <String>[];
-    for (final id in [..._selectedCultural, ..._selectedCulinary]) {
-      for (final c in _interestCategories[id] ?? const <String>[]) {
-        if (!cats.contains(c)) cats.add(c);
-      }
-    }
-    // Sin gustos todavía (Lugares va antes): una mezcla variada de la ciudad.
-    if (cats.isEmpty) cats.addAll(["museum", "cafe", "park", "marketplace", "theatre", "viewpoint", "restaurant", "gallery", "bar", "bakery"]);
-    // Primero los que tienen foto propia; los demás salen con el color de su categoría (antes
-    // todos tenían «foto», porque a los que no la tenían se les ponía la de otro lugar)
-    final byCat = <String, List<Poi>>{
-      for (final c in cats)
-        c: [
-          ..._catalog.where((p) => p.category == c && p.hasOwnPhoto),
-          ..._catalog.where((p) => p.category == c && !p.hasOwnPhoto),
-        ],
-    };
-    final out = <Poi>[];
-    var round = 0;
-    while (out.length < 18 && byCat.values.any((l) => l.length > round)) {
-      for (final c in cats) {
-        final list = byCat[c]!;
-        if (round < list.length && !out.contains(list[round])) out.add(list[round]);
-        if (out.length >= 18) break;
-      }
-      round++;
-    }
-    return out;
-  }
-
   /// Detalle del lugar (foto, historia, ubicación…); desde ahí también se elige.
   void _openSeedPlace(Poi poi, int position) {
     PoiDetailDialog.show(
@@ -1103,31 +1082,16 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
       position: position,
       picked: _seedPlaceIds.contains(poi.poiId),
       onPick: (picked) {
-        if (!mounted) return;
+        if (!mounted || _chosen.any((c) => c.poiId == poi.poiId)) return;
         setState(() {
           _seedPlaceIds.remove(poi.poiId);
           if (picked) {
             _seedPlaceIds.add(poi.poiId);
-            _seedNegativeIds.remove(poi.poiId);
           }
         });
       },
     );
   }
-
-  void _toggleSeed(Poi poi) => setState(() {
-        if (!_seedPlaceIds.remove(poi.poiId)) {
-          _seedPlaceIds.add(poi.poiId);
-          _seedNegativeIds.remove(poi.poiId);
-        }
-      });
-
-  void _toggleNegative(Poi poi) => setState(() {
-        if (!_seedNegativeIds.remove(poi.poiId)) {
-          _seedNegativeIds.add(poi.poiId);
-          _seedPlaceIds.remove(poi.poiId);
-        }
-      });
 
   /// Pares de categorías que se contrastan: elegir uno distingue más a una persona de otra que
   /// marcar lugares que a casi todos les gustan.
@@ -1140,180 +1104,341 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     ("books", "bakery"),
   ];
 
-  List<(Poi, Poi)> get _contrastPlaces {
-    if (_pairs != null || _catalog.isEmpty) return _pairs ?? const [];
-    final rnd = math.Random(FirebaseAuth.instance.currentUser?.uid.hashCode ?? 7);
-    Poi? pick(String cat, Set<String> used) {
-      final list = _catalog.where((p) => p.category == cat && p.hasOwnPhoto && !used.contains(p.poiId)).take(12).toList();
-      return list.isEmpty ? null : list[rnd.nextInt(list.length)];
-    }
-    final used = <String>{};
-    final out = <(Poi, Poi)>[];
-    for (final (a, b) in _contrastPairs) {
-      final pa = pick(a, used), pb = pick(b, used);
-      if (pa == null || pb == null) continue;
-      used..add(pa.poiId)..add(pb.poiId);
-      out.add(rnd.nextBool() ? (pa, pb) : (pb, pa));
-    }
-    _pairs = out;
-    return out;
+  late final math.Random _pairRnd = math.Random();
+
+  Poi? _randomOf(String cat) {
+    final list = _catalog
+        .where((p) => p.category == cat && p.hasOwnPhoto && !_pairShown.contains(p.poiId))
+        .take(40)
+        .toList();
+    return list.isEmpty ? null : list[_pairRnd.nextInt(list.length)];
   }
 
-  Widget _buildContrastCard(double width) {
-    final pairs = _contrastPlaces;
-    if (pairs.isEmpty || _pairIndex >= pairs.length) return const SizedBox.shrink();
-    final (a, b) = pairs[_pairIndex];
-    final tileWidth = ((width - 10) / 2).clamp(120.0, 260.0);
-    void choose(Poi? p) => setState(() {
-          if (p != null && !_seedPlaceIds.contains(p.poiId)) {
-            _seedPlaceIds.add(p.poiId);
-            _seedNegativeIds.remove(p.poiId);
-          }
-          _pairIndex++;
+  /// Primer par (o sin respuesta del motor): dos categorías que se contrastan, al azar.
+  (Poi, Poi)? _randomPair() {
+    for (final (ca, cb) in [..._contrastPairs]..shuffle(_pairRnd)) {
+      final a = _randomOf(ca), b = _randomOf(cb);
+      if (a != null && b != null) return _pairRnd.nextBool() ? (a, b) : (b, a);
+    }
+    return null;
+  }
+
+  /// Dos afines de la reserva, de distinta categoría si se puede (para que elegir diga algo).
+  (Poi, Poi)? _pairFromPool() {
+    final pool = _afinesPool.where((p) => !_pairShown.contains(p.poiId)).toList();
+    if (pool.length < 2) return null;
+    final first = pool.first;
+    final second = pool.skip(1).firstWhere((p) => p.category != first.category, orElse: () => pool[1]);
+    return _pairRnd.nextBool() ? (first, second) : (second, first);
+  }
+
+  // Ya no hay lugares para armar otro par
+  bool _pairsExhausted = false;
+
+  void _showPair((Poi, Poi)? pair) {
+    _pair = pair;
+    _pairsExhausted = pair == null;
+    if (pair != null) _pairShown..add(pair.$1.poiId)..add(pair.$2.poiId);
+    _pairReroll++;
+  }
+
+  List<String> get _chosenRecentFirst => _chosen.reversed.map((p) => p.poiId).toList();
+
+  /// Siguiente par: el primero al azar; los demás, afines a lo que ya eligió.
+  Future<void> _nextPair() async {
+    if (_chosen.isEmpty) {
+      setState(() => _showPair(_randomPair()));
+      return;
+    }
+    var pair = _pairFromPool();
+    if (pair == null) {
+      setState(() => _pairLoading = true);
+      _afinesPool = await OnboardingAfines.fetch(_chosenRecentFirst, _pairShown, limit: 12);
+      if (!mounted) return;
+      pair = _pairFromPool() ?? _randomPair();
+    }
+    setState(() {
+      _pairLoading = false;
+      _showPair(pair);
+    });
+  }
+
+  Future<void> _choosePair(Poi p) async {
+    setState(() {
+      _chosen.add(p);
+      _seedPlaceIds.remove(p.poiId);
+      // Los elegidos en los pares van primero: el motor usa los primeros 12
+      _seedPlaceIds.insert(_chosen.length - 1, p.poiId);
+      _afinesPool = const []; // la siguiente consulta parte de esta elección
+    });
+    if (_chosen.length < _pairRounds) {
+      await _nextPair();
+    } else {
+      await _loadGrid();
+    }
+  }
+
+  Future<void> _loadGrid() async {
+    setState(() => _gridLoading = true);
+    final exclude = {..._pairShown, ..._chosen.map((c) => c.poiId)};
+    var grid = await OnboardingAfines.fetch(_chosenRecentFirst, exclude, limit: 8);
+    if (grid.isEmpty) {
+      // Sin motor: de la misma categoría que su lugar más afín
+      final top = _chosen.last;
+      grid = _catalog
+          .where((p) => p.hasOwnPhoto && !exclude.contains(p.poiId) && p.category == top.category)
+          .take(8)
+          .toList();
+    }
+    if (!mounted) return;
+    setState(() {
+      _grid = grid;
+      _gridLoading = false;
+    });
+  }
+
+  void _toggleExtra(Poi poi) => setState(() {
+        if (_chosen.any((c) => c.poiId == poi.poiId)) return;
+        if (!_seedPlaceIds.remove(poi.poiId)) _seedPlaceIds.add(poi.poiId);
+      });
+
+  List<Poi> get _searchResults {
+    final q = _placeQuery.trim();
+    if (q.length < 2) return const [];
+    if (_searchIndex == null || !identical(_searchIndex!.pois, _catalog)) _searchIndex = CatalogSearchIndex(_catalog);
+    final seen = <String>{};
+    return [
+      if (_remoteQuery == q.toLowerCase())
+        for (final p in _remoteResults)
+          if (seen.add(p.poiId)) p,
+      for (final m in _searchIndex!.search(q, limit: 12))
+        if (seen.add(m.poi.poiId)) m.poi,
+    ].take(12).toList();
+  }
+
+  void _onSearchChanged(String v) {
+    setState(() => _placeQuery = v);
+    _searchDebounce?.cancel();
+    final q = v.trim();
+    if (q.length < 2) return;
+    _searchDebounce = Timer(const Duration(milliseconds: 350), () async {
+      try {
+        final uri = Uri.parse('${OnboardingAfines.apiUrl}/v1/pois').replace(queryParameters: {'q': q, 'limit': '24'});
+        final response = await http.get(uri, headers: await appCheckHeaders()).timeout(const Duration(seconds: 30));
+        if (response.statusCode != 200) return;
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        final raw = decoded is Map && decoded['pois'] is List ? decoded['pois'] as List : const [];
+        final pois = [
+          for (final m in raw)
+            if (m is Map) Poi.fromMap(Map<String, dynamic>.from(m)),
+        ].where((p) => p.isValidCulturalPlace).toList();
+        if (!mounted || _placeQuery.trim() != q) return;
+        setState(() {
+          _remoteQuery = q.toLowerCase();
+          _remoteResults = pois;
         });
-    return Container(
-      margin: const EdgeInsets.only(bottom: 18),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: OhtliColors.accent.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: OhtliColors.accent.withValues(alpha: 0.3)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text("¿Cuál te late más?",
-                    style: GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
+      } catch (e) {
+        debugPrint('[Onboarding] búsqueda en el catálogo completo falló: $e');
+      }
+    });
+  }
+
+  Widget _buildPairStep(double width) {
+    final pair = _pair;
+    final optionHeight = width < 420 ? 230.0 : 300.0;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text("Lugar ${_chosen.length + 1} de $_pairRounds",
+                style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700, color: OhtliColors.accentText)),
+            const Spacer(),
+            for (var i = 0; i < _pairRounds; i++)
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                margin: const EdgeInsets.only(left: 4),
+                width: i == _chosen.length ? 18 : 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: i <= _chosen.length ? OhtliColors.accentText : OhtliColors.cardBorder,
+                  borderRadius: BorderRadius.circular(4),
+                ),
               ),
-              Text("${_pairIndex + 1} de ${pairs.length}",
-                  style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.subtleText)),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text("Toca el que prefieras; se suma a tus lugares.",
-              style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText)),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final (i, p) in [(0, a), (1, b)])
-                SizedBox(
-                  key: ValueKey('par-$_pairIndex-$i'),
-                  width: tileWidth,
-                  child: _StaggerIn(
-                    index: i,
-                    child: _SeedPlaceTile(
-                      poi: p,
-                      selected: _seedPlaceIds.contains(p.poiId),
-                      onTap: () => choose(p),
-                      onView: () => _openSeedPlace(p, i),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (_pairLoading || pair == null)
+          SizedBox(
+            height: optionHeight,
+            child: Center(
+              child: _pairsExhausted
+                  ? Text("No hay más lugares para comparar.", style: GoogleFonts.inter(color: OhtliColors.subtleText))
+                  : const CircularProgressIndicator(color: OhtliColors.stormyTeal),
+            ),
+          )
+        else
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 250),
+            child: Stack(
+              key: ValueKey('par-$_pairReroll'),
+              alignment: Alignment.center,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: _ContrastOption(poi: pair.$1, height: optionHeight, onTap: () => _choosePair(pair.$1), onView: () => _openSeedPlace(pair.$1, 0))),
+                    const SizedBox(width: 10),
+                    Expanded(child: _ContrastOption(poi: pair.$2, height: optionHeight, onTap: () => _choosePair(pair.$2), onView: () => _openSeedPlace(pair.$2, 1))),
+                  ],
+                ),
+                IgnorePointer(
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: OhtliColors.stormyTeal,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2),
                     ),
+                    child: Text("o", style: GoogleFonts.outfit(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white)),
                   ),
                 ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: () => choose(null),
-              child: Text("Ninguno de los dos", style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
+              ],
             ),
           ),
-        ],
-      ),
+        const SizedBox(height: 16),
+        Center(
+          child: OutlinedButton.icon(
+            onPressed: _pairLoading ? null : _nextPair,
+            icon: Icon(Icons.refresh_rounded, size: 18, color: OhtliColors.accentText),
+            label: Text("Ninguno de los dos",
+                style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: OhtliColors.accentText)),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              side: BorderSide(color: OhtliColors.accentText.withValues(alpha: 0.5)),
+              shape: const StadiumBorder(),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _buildSeedPlacesStep(double width) {
-    final suggestions = _placeSuggestions;
-    final columns = width < 420 ? 2 : (width < 700 ? 3 : 4);
+  Widget _buildPlacesGrid(List<Poi> pois, double width) {
+    final columns = width < 420 ? 2 : 4;
     const spacing = 10.0;
     final tileWidth = (width - spacing * (columns - 1)) / columns;
+    return Wrap(
+      spacing: spacing,
+      runSpacing: spacing,
+      children: [
+        for (final (i, poi) in pois.indexed)
+          SizedBox(
+            width: tileWidth,
+            child: _StaggerIn(
+              index: i,
+              child: _ContrastOption(
+                poi: poi,
+                height: 150,
+                selected: _seedPlaceIds.contains(poi.poiId),
+                onTap: () => _toggleExtra(poi),
+                onView: () => _openSeedPlace(poi, i),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildAfinesStep(double width) {
+    final top = _chosen.last;
+    final others = _chosen.sublist(0, _chosen.length - 1).reversed.toList();
+    final extras = _seedPlaceIds.length - _chosen.length;
+    final results = _searchResults;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _buildStepHeader(
-          eyebrow: "Empecemos por los lugares",
-          title: "¿Qué lugares te llaman?",
-          description:
-              "Elige los que conoces o quieres conocer; toca «Ver» para conocer cada uno. Se guardan en Mis lugares y con ellos marcamos tus gustos en el siguiente paso. Si alguno no va contigo, márcalo con el pulgar abajo.",
+          eyebrow: "Tu lugar más afín",
+          title: top.name,
+          description: "Este y los otros que elegiste siempre cuentan para tu gusto.",
         ),
-        const SizedBox(height: 18),
-        if (_placeQuery.trim().isEmpty) _buildContrastCard(width),
+        const SizedBox(height: 14),
+        _ContrastOption(poi: top, height: width < 420 ? 190 : 230, selected: true, onTap: () {}, onView: () => _openSeedPlace(top, 0)),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final p in others)
+              Chip(
+                avatar: Icon(Icons.check_circle_rounded, size: 18, color: OhtliColors.accentText),
+                label: Text(p.name, style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        _buildGroupLabel("Parecidos a ${top.name}", trailing: _buildSelectionCounter(extras)),
+        const SizedBox(height: 4),
+        Text("Elige los que también te llamen.", style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText)),
+        const SizedBox(height: 12),
+        if (_gridLoading || _grid == null)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            child: Center(child: CircularProgressIndicator(color: OhtliColors.stormyTeal)),
+          )
+        else
+          _buildPlacesGrid(_grid!, width),
+        const SizedBox(height: 24),
+        _buildGroupLabel("¿Falta alguno?"),
+        const SizedBox(height: 10),
         TextField(
-          onChanged: (v) => setState(() => _placeQuery = v),
+          onChanged: _onSearchChanged,
           style: GoogleFonts.inter(color: OhtliColors.onyx),
           decoration: InputDecoration(
-            hintText: "Busca un lugar que ya conozcas o quieras conocer",
+            hintText: "Busca un lugar para agregarlo",
             hintStyle: GoogleFonts.inter(color: OhtliColors.subtleText, fontSize: 14),
             prefixIcon: Icon(Icons.search_rounded, color: OhtliColors.accentText),
             filled: true,
             fillColor: OhtliColors.innerCardBg,
             contentPadding: const EdgeInsets.symmetric(vertical: 14),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide(color: OhtliColors.cardBorder),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide(color: OhtliColors.cardBorder),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide(color: OhtliColors.accentText, width: 1.6),
-            ),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: OhtliColors.cardBorder)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: OhtliColors.cardBorder)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: OhtliColors.accentText, width: 1.6)),
           ),
         ),
-        const SizedBox(height: 14),
-        _buildGroupLabel(
-          _placeQuery.trim().isEmpty ? "Sugeridos para ti" : "Resultados",
-          trailing: _buildSelectionCounter(_seedPlaceIds.length),
+        if (_placeQuery.trim().length >= 2) ...[
+          const SizedBox(height: 12),
+          if (results.isEmpty)
+            Text("No encontramos lugares con ese nombre.", style: GoogleFonts.inter(color: OhtliColors.subtleText))
+          else
+            _buildPlacesGrid(results, width),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildSeedPlacesStep(double width) {
+    if (_chosen.length >= _pairRounds) return _buildAfinesStep(width);
+    if (_pair == null && !_pairLoading && !_pairsExhausted && _catalog.isNotEmpty) {
+      // Primer par en cuanto llega el catálogo
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pair == null && !_pairLoading && !_pairsExhausted) _nextPair();
+      });
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildStepHeader(
+          eyebrow: "Empecemos por los lugares",
+          title: "¿Cuál te late más?",
+          description: _chosen.isEmpty
+              ? "Toca el que prefieras. Con cada elección te mostramos dos más parecidos a lo que te gusta."
+              : "Estos se parecen a lo que elegiste. Toca el que más te llame.",
         ),
-        const SizedBox(height: 12),
-        if (_catalogLoading && _catalog.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 40),
-            child: Center(child: CircularProgressIndicator(color: OhtliColors.stormyTeal)),
-          )
-        else if (suggestions.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Text(
-              _catalog.isEmpty
-                  ? "No pudimos cargar los lugares. Puedes seguir y guardarlos después desde Lugares."
-                  : "No encontramos lugares con ese nombre.",
-              style: GoogleFonts.inter(color: OhtliColors.subtleText),
-            ),
-          )
-        else
-          Wrap(
-            spacing: spacing,
-            runSpacing: spacing,
-            children: [
-              for (final poi in suggestions)
-                SizedBox(
-                  width: tileWidth,
-                  child: _StaggerIn(index: suggestions.indexOf(poi), child: _SeedPlaceTile(
-                    poi: poi,
-                    selected: _seedPlaceIds.contains(poi.poiId),
-                    disliked: _seedNegativeIds.contains(poi.poiId),
-                    onTap: () => _toggleSeed(poi),
-                    onDislike: () => _toggleNegative(poi),
-                    onView: () => _openSeedPlace(poi, suggestions.indexOf(poi)),
-                  )),
-                ),
-            ],
-          ),
-        const SizedBox(height: 12),
-        Text(
-          "Opcional, pero ayuda mucho: elige 3 o más.",
-          style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText),
-        ),
+        const SizedBox(height: 18),
+        _buildPairStep(width),
       ],
     );
   }
@@ -1433,38 +1558,44 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         const SizedBox(height: 12),
         grid(_culinaryOptions, _selectedCulinary, OhtliColors.cempasuchil),
         const SizedBox(height: 28),
-        _buildGroupLabel("Ambiente", trailing: _buildSelectionCounter(_selectedAtmosphere.length)),
+        _buildGroupLabel("Ambiente", trailing: _buildSelectionCounter(_selectedAtmosphere.length, min: 1)),
         const SizedBox(height: 12),
         grid(_atmosphereOptions, _selectedAtmosphere, OhtliColors.xoconostle),
         const SizedBox(height: 28),
         _buildGroupLabel("¿Qué tipo de lugares prefieres?"),
-        const SizedBox(height: 6),
-        Text("Opcional.", style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText)),
         const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final (id, label, icon) in const [
-              ("iconico", "Los imprescindibles", Icons.account_balance_outlined),
-              ("joyas_ocultas", "Joyas escondidas de barrio", Icons.explore_outlined),
-            ])
-              OhtliChoiceChip(
-                label: label,
-                icon: icon,
-                selected: _discoveryStyle == id,
-                onTap: () => setState(() => _discoveryStyle = _discoveryStyle == id ? null : id),
-              ),
-          ],
-        ),
+        Builder(builder: (context) {
+          const gap = 10.0;
+          final stacked = width < 520;
+          final cardWidth = stacked ? width : (width - gap * 2) / 3;
+          return Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final o in _discoveryOptions)
+                SizedBox(
+                  width: cardWidth,
+                  child: _DiscoveryCard(
+                    title: o.$2,
+                    example: o.$3,
+                    photos: o.$4,
+                    height: stacked ? 120 : 170,
+                    selected: _discoveryStyle == o.$1,
+                    onTap: () => setState(() => _discoveryStyle = o.$1),
+                  ),
+                ),
+            ],
+          );
+        }),
         const SizedBox(height: 28),
         _buildGroupLabel("En una frase, ¿qué te gusta hacer en la ciudad?"),
         const SizedBox(height: 6),
-        Text("Opcional. Con tus palabras distinguimos mejor tu gusto que con las casillas.",
+        Text("Con tus palabras distinguimos mejor tu gusto que con las casillas.",
             style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText, height: 1.45)),
         const SizedBox(height: 12),
         TextField(
           controller: _bioController,
+          onChanged: (_) => setState(() {}),
           maxLength: 200,
           minLines: 2,
           maxLines: 4,
@@ -1484,7 +1615,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         const SizedBox(height: 20),
         _buildGroupLabel("¿Algo que no va contigo?", trailing: _buildSelectionCounter(_dislikedInterests.length)),
         const SizedBox(height: 6),
-        Text("Opcional. Lo proponemos menos, salvo que lo pidas para un viaje.",
+        Text("Lo proponemos menos, salvo que lo pidas para un viaje.",
             style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText, height: 1.45)),
         const SizedBox(height: 12),
         Wrap(
@@ -1498,13 +1629,36 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
                 selected: _dislikedInterests.contains(o.$1),
                 onTap: () => setState(() {
                   if (!_dislikedInterests.remove(o.$1)) _dislikedInterests.add(o.$1);
+                  _dislikeNone = false;
                 }),
               ),
+            OhtliChoiceChip(
+              label: "Nada en especial",
+              icon: Icons.check_circle_outline_rounded,
+              selected: _dislikeNone,
+              onTap: () => setState(() {
+                _dislikeNone = !_dislikeNone;
+                if (_dislikeNone) _dislikedInterests.clear();
+              }),
+            ),
           ],
         ),
       ],
     );
   }
+
+  // Fotos de lugares del catálogo (Wikimedia Commons, con crédito en su ficha)
+  static const String _fotoBellasArtes =
+      'https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e0/Atardecer_En_Bellas_Artes_Vertical_%28128312121%29.jpeg/500px-Atardecer_En_Bellas_Artes_Vertical_%28128312121%29.jpeg';
+  static const String _fotoCuemanco =
+      'https://upload.wikimedia.org/wikipedia/commons/thumb/6/69/MERCADO_DE_FLORES_Y_PLANTAS_XOCHIMILCO_2_%28BY_LION%29_-_panoramio.jpg/500px-MERCADO_DE_FLORES_Y_PLANTAS_XOCHIMILCO_2_%28BY_LION%29_-_panoramio.jpg';
+
+  /// discovery_style del motor: (clave, título, ejemplo, fotos).
+  static const List<(String, String, String, List<String>)> _discoveryOptions = [
+    ("iconico", "Los imprescindibles", "Como el Palacio de Bellas Artes", [_fotoBellasArtes]),
+    ("joyas_ocultas", "Joyas escondidas de barrio", "Como el mercado de flores de Cuemanco", [_fotoCuemanco]),
+    ("equilibrado", "De todo un poco", "Un poco de cada uno", [_fotoBellasArtes, _fotoCuemanco]),
+  ];
 
   /// Claves de core/gustos_evitados.py del motor (CATEGORIAS).
   static const List<(String, String, IconData)> _dislikeOptions = [
@@ -1942,24 +2096,16 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   }
 }
 
-/// Lugar del catálogo con foto, para elegir los primeros lugares.
-class _SeedPlaceTile extends StatelessWidget {
-  const _SeedPlaceTile({
-    required this.poi,
-    required this.selected,
-    required this.onTap,
-    required this.onView,
-    this.disliked = false,
-    this.onDislike,
-  });
+/// Una de las dos opciones de «¿Cuál te late más?»: foto baja con el nombre encima.
+class _ContrastOption extends StatelessWidget {
+  const _ContrastOption({required this.poi, required this.height, required this.onTap, required this.onView, this.selected = false});
 
   final Poi poi;
-  final bool selected;
+  final double height;
   final VoidCallback onTap;
   final VoidCallback onView;
-  // «No me late»: aleja el gusto de este lugar (opcional)
-  final bool disliked;
-  final VoidCallback? onDislike;
+  // Marcado (cuadrícula del final)
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
@@ -1968,138 +2114,206 @@ class _SeedPlaceTile extends StatelessWidget {
       selected: selected,
       label: poi.name,
       child: Material(
-        color: OhtliColors.innerCardBg,
-        borderRadius: BorderRadius.circular(16),
+        color: poi.categoryColor.withValues(alpha: 0.2),
+        borderRadius: BorderRadius.circular(18),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: selected ? OhtliColors.accentText : (disliked ? OhtliColors.subtleText : OhtliColors.cardBorder),
-                width: selected || disliked ? 2 : 1,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: SizedBox(
+            height: height,
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                AspectRatio(
-                  aspectRatio: 4 / 3,
-                  child: Stack(
-                    fit: StackFit.expand,
+                Icon(poi.categoryIcon, size: 30, color: poi.categoryColor.withValues(alpha: 0.75)),
+                if (poi.hasOwnPhoto)
+                  LayoutBuilder(
+                    builder: (context, c) => Image.network(
+                      CdmxPhotos.sized(poi.photoUrl, c.maxWidth, MediaQuery.devicePixelRatioOf(context)),
+                      fit: BoxFit.cover,
+                      excludeFromSemantics: true,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Color(0xB3000000)],
+                      stops: [0.35, 1],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 14,
+                  right: 14,
+                  bottom: 12,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      // Sin foto propia: el color y el ícono de su categoría
-                      Container(
-                        color: poi.categoryColor.withValues(alpha: 0.2),
-                        alignment: Alignment.center,
-                        child: Icon(poi.categoryIcon, size: 34, color: poi.categoryColor.withValues(alpha: 0.75)),
+                      Text(poi.categoryDisplay,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white70)),
+                      Text(poi.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.outfit(fontSize: 18, height: 1.15, fontWeight: FontWeight.w700, color: Colors.white)),
+                    ],
+                  ),
+                ),
+                if (selected)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: OhtliColors.accentText, width: 3),
+                    ),
+                  ),
+                if (selected)
+                  Positioned(
+                    top: 10,
+                    left: 10,
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: OhtliColors.stormyTeal,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 1.5),
                       ),
-                      if (poi.hasOwnPhoto)
-                        LayoutBuilder(
-                          builder: (context, c) => Image.network(
-                            CdmxPhotos.sized(poi.photoUrl, c.maxWidth, MediaQuery.devicePixelRatioOf(context)),
+                      child: const Icon(Icons.check_rounded, size: 17, color: Colors.white),
+                    ),
+                  ),
+                Positioned(
+                  top: 10,
+                  right: 10,
+                  child: Semantics(
+                    button: true,
+                    label: 'Ver ${poi.name}',
+                    excludeSemantics: true,
+                    child: Material(
+                      color: Colors.black.withValues(alpha: 0.5),
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: onView,
+                        child: const SizedBox(width: 32, height: 32, child: Icon(Icons.visibility_outlined, size: 17, color: Colors.white)),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Opción de «¿Qué tipo de lugares prefieres?» con la foto de un lugar que la representa.
+class _DiscoveryCard extends StatelessWidget {
+  const _DiscoveryCard({
+    required this.title,
+    required this.example,
+    required this.photos,
+    required this.height,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String title;
+  final String example;
+  final List<String> photos;
+  final double height;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$title. $example',
+      excludeSemantics: true,
+      child: Material(
+        color: OhtliColors.innerCardBg,
+        borderRadius: BorderRadius.circular(18),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: height,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                LayoutBuilder(
+                  builder: (context, c) => Row(
+                    children: [
+                      for (final url in photos)
+                        Expanded(
+                          child: Image.network(
+                            CdmxPhotos.sized(url, c.maxWidth / photos.length, ratio),
                             fit: BoxFit.cover,
-                            excludeFromSemantics: true,
+                            height: double.infinity,
                             errorBuilder: (_, _, _) => const SizedBox.shrink(),
                           ),
                         ),
-                      Positioned(
-                        top: 8,
-                        right: 8,
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          width: 28,
-                          height: 28,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: selected ? OhtliColors.stormyTeal : Colors.black.withValues(alpha: 0.45),
-                            border: Border.all(color: Colors.white, width: 1.5),
-                          ),
-                          child: Icon(selected ? Icons.check_rounded : Icons.add_rounded, size: 17, color: Colors.white),
-                        ),
-                      ),
-                      if (disliked) Container(color: Colors.black.withValues(alpha: 0.35)),
-                      if (onDislike != null)
-                        Positioned(
-                          top: 8,
-                          left: 8,
-                          child: Semantics(
-                            button: true,
-                            selected: disliked,
-                            label: disliked ? 'Quitar «no me late» de ${poi.name}' : 'No me late ${poi.name}',
-                            excludeSemantics: true,
-                            child: Tooltip(
-                              message: 'No me late',
-                              child: Material(
-                                color: disliked ? OhtliColors.xoconostle : Colors.black.withValues(alpha: 0.45),
-                                shape: const CircleBorder(side: BorderSide(color: Colors.white, width: 1.5)),
-                                child: InkWell(
-                                  customBorder: const CircleBorder(),
-                                  onTap: onDislike,
-                                  child: const SizedBox(
-                                    width: 28,
-                                    height: 28,
-                                    child: Icon(Icons.thumb_down_alt_outlined, size: 15, color: Colors.white),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      // Ver el detalle sin marcarlo
-                      Positioned(
-                        left: 8,
-                        bottom: 8,
-                        child: Semantics(
-                          button: true,
-                          label: 'Ver ${poi.name}',
-                          excludeSemantics: true,
-                          child: Material(
-                            color: Colors.black.withValues(alpha: 0.55),
-                            shape: const StadiumBorder(),
-                            child: InkWell(
-                              customBorder: const StadiumBorder(),
-                              onTap: onView,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.visibility_outlined, size: 14, color: Colors.white),
-                                    const SizedBox(width: 5),
-                                    Text('Ver', style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
                     ],
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Color(0xC0000000)],
+                      stops: [0.3, 1],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 14,
+                  right: 14,
+                  bottom: 12,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        poi.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: OhtliColors.onyx),
-                      ),
-                      Text(
-                        poi.categoryDisplay,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(fontSize: 11.5, color: OhtliColors.subtleText),
-                      ),
+                      Text(title,
+                          style: GoogleFonts.outfit(fontSize: 17, height: 1.15, fontWeight: FontWeight.w800, color: Colors.white)),
+                      const SizedBox(height: 2),
+                      Text(example,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.white70)),
                     ],
                   ),
                 ),
+                if (selected)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: OhtliColors.accentText, width: 3),
+                    ),
+                  ),
+                if (selected)
+                  Positioned(
+                    top: 10,
+                    right: 10,
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: OhtliColors.stormyTeal,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                      child: const Icon(Icons.check_rounded, size: 17, color: Colors.white),
+                    ),
+                  ),
               ],
             ),
           ),

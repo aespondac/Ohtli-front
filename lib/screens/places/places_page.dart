@@ -23,6 +23,7 @@ import '../../widgets/poi_detail_dialog.dart';
 import '../../widgets/trip_planner_dialog.dart';
 import '../../utils/friendly_errors.dart';
 import '../../services/app_check_headers.dart';
+import '../../services/catalog_search.dart';
 import '../../widgets/suggest_place_dialog.dart';
 
 class PlacesPage extends StatefulWidget {
@@ -237,7 +238,16 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
   String _remoteQuery = '';
   List<Poi> _remoteResults = const [];
   bool _isSearchingRemote = false;
+  /// Búsqueda del motor que falló: deja de mostrarse «Buscando en todo el catálogo…»
+  String _remoteFailedQuery = '';
   Timer? _searchDebounce;
+
+  /// Índice de búsqueda de la selección descargada (lib/services/catalog_search.dart), por lista
+  static CatalogSearchIndex? _localIndex;
+  static List<Poi>? _localIndexed;
+  String _localQuery = '';
+  CatalogSearchIndex? _localResultsIndex;
+  List<Poi> _localResults = const [];
 
   bool _isLoadingPois = true;
   String? _poisError;
@@ -353,7 +363,8 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
         });
         _searchDebounce?.cancel();
         if (q.length >= 2) {
-          _searchDebounce = Timer(const Duration(milliseconds: 600), () => _searchRemote(q));
+          // Mientras tanto ya se ven los de la selección descargada (búsqueda local al instante)
+          _searchDebounce = Timer(const Duration(milliseconds: 250), () => _searchRemote(q));
         }
       }
     });
@@ -531,7 +542,8 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
 
   Poi? _poiById(String id, Map<String, Poi> catalog) => catalog[id] ?? _extraPois[id];
 
-  /// Busca en todo el catálogo del motor; los resultados se suman a los de la selección local.
+  /// Busca en todo el catálogo del motor (sin acentos, con errores de escritura y del mejor al peor);
+  /// sus resultados van primero y después los de la selección local que no trajo.
   Future<void> _searchRemote(String query) async {
     final q = query.trim();
     if (q.length < 2 || q.toLowerCase() == _remoteQuery) return;
@@ -549,9 +561,44 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
       });
     } catch (e) {
       debugPrint('Búsqueda en el catálogo completo falló: $e');
+      if (mounted) setState(() => _remoteFailedQuery = q.toLowerCase());
     } finally {
       if (mounted) setState(() => _isSearchingRemote = false);
     }
+  }
+
+  /// La búsqueda del motor de lo que está escrito todavía no llega (ni falló).
+  bool get _remotePending =>
+      _searchQuery.length >= 2 && _remoteQuery != _searchQuery && _remoteFailedQuery != _searchQuery;
+
+  /// Lugares de la selección descargada que coinciden con [q], del mejor al peor. El índice se arma
+  /// una vez por catálogo y el resultado se guarda por consulta: no se recalcula en cada build.
+  List<Poi> _localMatches(String q) {
+    if (_localIndex == null || !identical(_localIndexed, _allPois)) {
+      _localIndex = CatalogSearchIndex(_allPois);
+      _localIndexed = _allPois;
+    }
+    final index = _localIndex!;
+    if (!identical(index, _localResultsIndex) || q != _localQuery) {
+      _localResultsIndex = index;
+      _localQuery = q;
+      _localResults = [for (final m in index.search(q)) m.poi];
+    }
+    return _localResults;
+  }
+
+  /// Lo que coincide con lo escrito: al instante, los de la selección descargada; cuando responde el
+  /// motor (todo el catálogo), primero los suyos y después los locales que no trajo.
+  List<Poi> _textMatches() {
+    final local = _localMatches(_searchQuery);
+    if (_remoteQuery != _searchQuery) return local;
+    final seen = <String>{};
+    return [
+      for (final p in _remoteResults)
+        if (seen.add(p.poiId)) p,
+      for (final p in local)
+        if (seen.add(p.poiId)) p,
+    ];
   }
 
   void _submitSearch() {
@@ -624,38 +671,17 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
     final allPois = _allPois;
     final isFiltering = _searchQuery.isNotEmpty || _selectedPriceFilter != null || _selectedCategoryFilter != null;
 
-    // Filter results across text, price, and category
+    // Texto (lib/services/catalog_search.dart: sin acentos, con errores de escritura y del mejor al
+    // peor; solo el texto con fuente, nunca la receta del LLM ni las vibe tags, que salen de la
+    // categoría), precio y tipo
     final searchResults = isFiltering
-        ? allPois.where((poi) {
-            // Price filter
-            if (_selectedPriceFilter != null && !_matchesPrice(poi, _selectedPriceFilter!)) {
-              return false;
-            }
-            // Category filter
-            if (_selectedCategoryFilter != null && !_matchesCategory(poi, _selectedCategoryFilter!)) {
-              return false;
-            }
-            // Text search
-            if (_searchQuery.isNotEmpty) {
-              return poi.name.toLowerCase().contains(_searchQuery) ||
-                  poi.poiId.toLowerCase().contains(_searchQuery) ||
-                  poi.categoryDisplay.toLowerCase().contains(_searchQuery) ||
-                  // Solo el texto con fuente: la receta del LLM hacía «coincidir» lugares por lo
-                  // que el modelo supuso de ellos («jazz», «música en vivo»)
-                  poi.sourcedText.toLowerCase().contains(_searchQuery) ||
-                  poi.coloniaAlcaldiaDisplay.toLowerCase().contains(_searchQuery) ||
-                  poi.vibeTags.any((v) => v.toLowerCase().contains(_searchQuery));
-            }
-            return true;
-          }).toList()
+        ? (_searchQuery.isEmpty ? allPois : _textMatches())
+            .where((poi) =>
+                (_selectedPriceFilter == null || _matchesPrice(poi, _selectedPriceFilter!)) &&
+                (_selectedCategoryFilter == null || _matchesCategory(poi, _selectedCategoryFilter!)))
+            .toList()
         : <Poi>[];
-    if (_searchQuery.isNotEmpty && _remoteQuery == _searchQuery) {
-      final shown = {for (final p in searchResults) p.poiId};
-      searchResults.addAll(_remoteResults.where((poi) =>
-          !shown.contains(poi.poiId) &&
-          (_selectedPriceFilter == null || _matchesPrice(poi, _selectedPriceFilter!)) &&
-          (_selectedCategoryFilter == null || _matchesCategory(poi, _selectedCategoryFilter!))));
-    }
+    final stillSearching = _searchQuery.isNotEmpty && _remotePending;
 
     // 1. "Para ti": 5 tarjetas dobles. Con perfil de gustos, las recomendaciones del motor
     // (la afinidad solo ordena, no se muestra); sin perfil, una selección del catálogo.
@@ -774,7 +800,8 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '${searchResults.length} ${searchResults.length == 1 ? 'lugar coincide' : 'lugares coinciden'} con tu búsqueda',
+                              '${searchResults.length} ${searchResults.length == 1 ? 'lugar coincide' : 'lugares coinciden'} con tu búsqueda'
+                              '${stillSearching && searchResults.isNotEmpty ? ' · buscando en todo el catálogo…' : ''}',
                               style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText),
                             ),
                           ],
@@ -790,7 +817,9 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
                   ),
                 ),
               ),
-              if (searchResults.isEmpty)
+              if (searchResults.isEmpty && stillSearching)
+                SliverFillRemaining(hasScrollBody: false, child: _buildSearchingState())
+              else if (searchResults.isEmpty)
                 SliverFillRemaining(hasScrollBody: false, child: _buildEmptySearchState())
               else
                 SliverPadding(
@@ -1208,7 +1237,7 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
               style: GoogleFonts.inter(color: OhtliColors.onyx, fontSize: 15, fontWeight: FontWeight.w500),
               cursorColor: OhtliColors.stormyTeal,
               decoration: InputDecoration(
-                hintText: isMobile ? 'Busca lugares o colonias' : 'Busca museos, cafés, colonias o un ambiente…',
+                hintText: isMobile ? 'Busca lugares o colonias' : 'Busca un lugar, museos, cafés o colonias…',
                 hintStyle: GoogleFonts.inter(color: OhtliColors.subtleText, fontSize: 14.5),
                 border: InputBorder.none,
                 isDense: true,
@@ -1918,6 +1947,32 @@ class _PlacesPageState extends State<PlacesPage> with SingleTickerProviderStateM
     );
     if (result == null) return;
     messenger.showSnackBar(SnackBar(content: Text('Gracias: revisaremos «${result.name}» antes de sumarlo al catálogo.')));
+  }
+
+  /// Sin resultados en la selección descargada mientras responde el motor: todavía no es «no
+  /// encontramos».
+  Widget _buildSearchingState() {
+    return Center(
+      key: const ValueKey('places_search_searching'),
+      child: Padding(
+        padding: const EdgeInsets.all(48),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(
+              width: 36,
+              height: 36,
+              child: CircularProgressIndicator(strokeWidth: 3, color: OhtliColors.stormyTeal),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Buscando en todo el catálogo…',
+              style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w600, color: OhtliColors.subtleText),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildEmptySearchState() {
