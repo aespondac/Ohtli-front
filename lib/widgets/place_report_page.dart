@@ -46,7 +46,7 @@ class _Case {
 }
 
 const List<_Case> _cases = [
-  _Case('closed', 'Cerró o se mudó', Icons.block_rounded),
+  _Case('closed', 'Cerró, se mudó o no existe', Icons.block_rounded),
   _Case('name', 'El nombre', Icons.title_rounded),
   _Case('address', 'La dirección', Icons.signpost_outlined),
   _Case('location', 'La ubicación en el mapa', Icons.wrong_location_outlined),
@@ -69,9 +69,14 @@ const _accessOptions = [('rampa', 'Tiene rampa'), ('elevador', 'Tiene elevador')
 // Solo para adultos (+18): lo que se manda en value (el motor solo acepta "si" | "no")
 const _adultOptions = [('si', 'Es solo para adultos (+18)'), ('no', 'No es solo para adultos')];
 const _descIssues = [('falsa', 'Tiene información falsa'), ('vieja', 'Está desactualizada'), ('otro_lugar', 'Habla de otro lugar'), ('tono', 'El tono no es adecuado')];
-const _closedKinds = [('definitivo', 'Cerró definitivamente'), ('temporal', 'Cerró temporalmente'), ('mudanza', 'Se mudó a otro lugar')];
+const _closedKinds = [
+  ('definitivo', 'Cerró definitivamente'),
+  ('temporal', 'Cerró temporalmente'),
+  ('mudanza', 'Se mudó a otro lugar'),
+  (kClosedNotExists, 'No existe o no es un lugar'),
+];
 // Si el lugar ya aparece como cerrado, lo que se reporta es que volvió a abrir (o que se mudó)
-const _reopenKinds = [('reabrio', 'Ya volvió a abrir'), ('mudanza', 'Se mudó a otro lugar')];
+const _reopenKinds = [('reabrio', 'Ya volvió a abrir'), ('mudanza', 'Se mudó a otro lugar'), (kClosedNotExists, 'No existe o no es un lugar')];
 
 // Días de la semana: OSM y etiqueta
 const _osmDays = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
@@ -166,7 +171,7 @@ class _PlaceReportPageState extends State<PlaceReportPage> {
   Poi get poi => widget.poi;
   bool get _placeClosed => poi.isClosedPermanently || poi.isClosedTemporarily;
   List<(String, String)> get _statusKinds => _placeClosed ? _reopenKinds : _closedKinds;
-  String _caseLabel(_Case c) => c.id == 'closed' && _placeClosed ? 'Volvió a abrir o se mudó' : c.label;
+  String _caseLabel(_Case c) => c.id == 'closed' && _placeClosed ? 'Volvió a abrir, se mudó o no existe' : c.label;
   _Draft _d(String id) => _drafts.putIfAbsent(id, () {
         final d = _Draft();
         if (id == 'opening_hours') d.rows.add(_HoursRow({0, 1, 2, 3, 4}, const TimeOfDay(hour: 9, minute: 0), const TimeOfDay(hour: 18, minute: 0)));

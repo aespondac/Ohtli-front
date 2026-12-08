@@ -236,6 +236,72 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
     }, 'Reporte aprobado${values.isEmpty && !markClosed ? '' : ' y aplicado'}.', extra: () => duplicateOutcomeText(duplicate));
   }
 
+  /// «No existe o no es un lugar»: saca el lugar del catálogo (con respaldo; se puede deshacer).
+  Future<void> _removePlace(PlaceFeedback f) async {
+    final controller = TextEditingController(text: f.note.isNotEmpty ? f.note : f.issues.map((i) => i.value).where((v) => v.trim().isNotEmpty).join(' · '));
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('¿Eliminar ${f.poiName} del catálogo?', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Es para un lugar que no existe o que no es un lugar. Deja de aparecer en la app, en la búsqueda y en las '
+                'recomendaciones. Se guarda un respaldo y se puede deshacer desde este reporte.',
+                style: GoogleFonts.inter(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: controller,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Por qué (queda en el registro)', border: OutlineInputBorder()),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          ElevatedButton.icon(
+            key: const ValueKey('confirm_remove_place'),
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: OhtliColors.accentFill, foregroundColor: Colors.white),
+            icon: const Icon(Icons.delete_outline_rounded),
+            label: const Text('Eliminar del catálogo'),
+          ),
+        ],
+      ),
+    );
+    final note = controller.text;
+    controller.dispose();
+    if (ok != true) return;
+    await _run(f, 'Eliminando del catálogo…', () => PlaceFeedbackService.removePlace(f, note: note),
+        '${f.poiName} ya no está en el catálogo. El reporte quedó aprobado.');
+  }
+
+  Future<void> _restorePlace(PlaceFeedback f) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('¿Devolver ${f.poiName} al catálogo?', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+        content: Text('Vuelve a aparecer en la app y en las recomendaciones como estaba antes de eliminarlo.', style: GoogleFonts.inter(fontSize: 13)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(backgroundColor: OhtliColors.stormyTeal, foregroundColor: Colors.white),
+            child: const Text('Devolver al catálogo'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _run(f, 'Devolviendo al catálogo…', () => PlaceFeedbackService.restorePlace(f), '${f.poiName} volvió al catálogo.');
+  }
+
   Future<void> _reject(PlaceFeedback f) async {
     final controller = TextEditingController();
     final ok = await showDialog<bool>(
@@ -313,11 +379,13 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
                 separatorBuilder: (_, _) => const SizedBox(height: 12),
                 itemBuilder: (context, i) {
                   final f = items[i];
-                  return _FeedbackCard(
+                  return PlaceFeedbackCard(
                     feedback: f,
                     busyLabel: _busy[f.id],
                     onApprove: () => f.isPhoto ? _approvePhoto(f) : _approveReport(f),
                     onReject: () => _reject(f),
+                    onRemovePlace: () => _removePlace(f),
+                    onRestorePlace: () => _restorePlace(f),
                   );
                 },
               ),
@@ -352,12 +420,25 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
   }
 }
 
-class _FeedbackCard extends StatelessWidget {
-  const _FeedbackCard({required this.feedback, required this.busyLabel, required this.onApprove, required this.onReject});
+/// Un aporte en la bandeja. Público para probarlo.
+class PlaceFeedbackCard extends StatelessWidget {
+  const PlaceFeedbackCard({
+    super.key,
+    required this.feedback,
+    required this.busyLabel,
+    required this.onApprove,
+    required this.onReject,
+    this.onRemovePlace,
+    this.onRestorePlace,
+  });
   final PlaceFeedback feedback;
   final String? busyLabel;
   final VoidCallback onApprove;
   final VoidCallback onReject;
+
+  /// «Eliminar del catálogo» (reportes pendientes) y «Devolver al catálogo» (si se eliminó desde aquí).
+  final VoidCallback? onRemovePlace;
+  final VoidCallback? onRestorePlace;
 
   static const _months = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
@@ -466,7 +547,7 @@ class _FeedbackCard extends StatelessWidget {
                   ),
                   TextSpan(
                     text: i.field == 'closed'
-                        ? 'cerró definitivamente'
+                        ? closedStatusText(i)
                         : (i.field == 'duplicate' ? 'es el mismo que' : (i.kind == kIssueMissing ? 'falta' : 'está mal')),
                     style: GoogleFonts.inter(fontSize: 13.5, color: OhtliColors.warningText, fontWeight: FontWeight.w600),
                   ),
@@ -506,6 +587,33 @@ class _FeedbackCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text('Motivo: ${f.reviewNote}', style: OhtliUi.body(size: 12.5)),
           ],
+          if (f.removed != null) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(f.placeRemoved ? Icons.delete_outline_rounded : Icons.restore_rounded, size: 18, color: OhtliColors.warningText),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    f.placeRemoved
+                        ? 'Se eliminó del catálogo${(f.removed!['nota'] ?? '').toString().isEmpty ? '' : ': «${f.removed!['nota']}»'}'
+                        : 'Se eliminó del catálogo y después se devolvió.',
+                    style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.warningText),
+                  ),
+                ),
+              ],
+            ),
+            if (f.placeRemoved && onRestorePlace != null && busyLabel == null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: OhtliSecondaryButton(label: 'Devolver al catálogo', icon: Icons.restore_rounded, onPressed: onRestorePlace),
+              ),
+            if (!f.pending && busyLabel != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(busyLabel!, style: OhtliUi.body(size: 13)),
+              ),
+          ],
           if (f.pending) ...[
             const SizedBox(height: 14),
             busyLabel != null
@@ -524,6 +632,23 @@ class _FeedbackCard extends StatelessWidget {
                         onPressed: onApprove,
                       ),
                       OhtliSecondaryButton(label: 'Rechazar', onPressed: onReject),
+                      // «No existe o no es un lugar»: cualquier reporte puede terminar así (p. ej. «Cerró
+                      // definitivamente» con «no es un lugar físico»); se resalta cuando lo dijo quien reportó.
+                      if (!f.isPhoto && onRemovePlace != null)
+                        f.saysNotExists
+                            ? OhtliPrimaryButton(
+                                key: const ValueKey('remove_place'),
+                                label: 'Eliminar del catálogo',
+                                icon: Icons.delete_outline_rounded,
+                                highlight: true,
+                                onPressed: onRemovePlace,
+                              )
+                            : OhtliSecondaryButton(
+                                key: const ValueKey('remove_place'),
+                                label: 'Eliminar del catálogo',
+                                icon: Icons.delete_outline_rounded,
+                                onPressed: onRemovePlace,
+                              ),
                     ],
                   ),
           ],
