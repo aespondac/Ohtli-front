@@ -82,6 +82,16 @@ void main() {
     expect(tester.widget(find.byKey(const ValueKey('understood_zone'))), isA<Text>());
   });
 
+  test('varias zonas: todas, en orden, sin repetir y sin la del inicio o el final', () {
+    expect(zonasEntendidas([('zone', 'Coyoacán'), ('budget', '300'), ('zone', 'San Ángel')]), ['Coyoacán', 'San Ángel']);
+    expect(zonasEntendidas([('zone', 'Xochimilco'), ('zone', 'Coyoacán'), ('zone', 'Tlalpan'), ('destination', 'Tlalpan')]),
+        ['Xochimilco', 'Coyoacán']);
+    expect(zonasEntendidas([('zone', 'Roma'), ('zone', ' Roma '), ('zone', null), ('zone', '')]), ['Roma']);
+    expect(textoZonas(['Roma']), 'zona Roma');
+    expect(textoZonas(['Coyoacán', 'San Ángel']), 'zonas Coyoacán y San Ángel');
+    expect(textoZonas(['Polanco', 'Chapultepec', 'Roma']), 'zonas Polanco, Chapultepec y Roma');
+  });
+
   testWidgets('sin partes no dibuja nada', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: UnderstoodLine(parts: []))));
     expect(find.text('ESTO ENTENDÍ'), findsNothing);

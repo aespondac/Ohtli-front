@@ -5,6 +5,26 @@ import '../theme/colors.dart';
 import 'ohtli_ui.dart';
 
 /// Una parte de «Esto entendí»: su texto y, si se puede cambiar, qué pasa al tocarla.
+/// Las zonas de la descripción para «Esto entendí» (8-dic: «Coyoacán y después San Ángel» mostraba solo la
+/// primera): sin repetir, en el orden del texto y sin la del inicio o el final («regreso a Tlalpan»: ahí ya se
+/// está). chips: (tipo, nombre) de cada etiqueta de la descripción.
+List<String> zonasEntendidas(Iterable<(String, String?)> chips) {
+  String n(String? s) => (s ?? '').trim();
+  final ends = {
+    for (final (k, v) in chips)
+      if (k == 'origin' || k == 'destination') n(v).toLowerCase(),
+  };
+  return <String>{
+    for (final (k, v) in chips)
+      if (k == 'zone' && n(v).isNotEmpty && !ends.contains(n(v).toLowerCase())) n(v),
+  }.toList();
+}
+
+/// «zona Roma», «zonas Coyoacán y San Ángel», «zonas Polanco, Chapultepec y Roma».
+String textoZonas(List<String> zonas) => zonas.length < 2
+    ? 'zona ${zonas.join()}'
+    : 'zonas ${zonas.sublist(0, zonas.length - 1).join(', ')} y ${zonas.last}';
+
 class UnderstoodPart {
   final String id;
   final String text;

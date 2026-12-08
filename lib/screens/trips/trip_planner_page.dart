@@ -337,6 +337,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   final Map<String, FocusNode> _menuFirstItem = {};
   // Botones del Evaluador: zona a la que quiere ir, categorías a evitar y ritmo de visita
   String? _zoneName;
+  // Todas las zonas del texto («Coyoacán y después San Ángel»): el motor las lee del texto y lleva una parada a
+  // cada una; aquí solo se muestran en «Esto entendí». La primera sigue siendo la zona de búsqueda (_zoneName).
+  List<String> _zoneNames = const [];
   // Colonia, alcaldía o CP: centro y radio (las zonas conocidas no los llevan; el motor ya las tiene)
   Map<String, double>? _zoneCenter;
   double? _zoneRadiusKm;
@@ -3876,6 +3879,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     // Zona: la de la etiqueta (del texto o del botón); el motor busca ahí y sale del inicio hacia ella
     final zoneChip = _customMoodController.chips.where((c) => c.kind == 'zone').firstOrNull;
     _zoneName = zoneChip == null ? null : (zoneChip.data?['zone'] ?? zoneChip.value)?.toString();
+    _zoneNames = zonasEntendidas([
+      for (final c in _customMoodController.chips)
+        (c.kind, (c.kind == 'zone' ? (c.data?['zone'] ?? c.value) : c.value)?.toString()),
+    ]);
     final zc = zoneChip?.data?['center'];
     _zoneCenter = zc is Map && zc['lat'] is num && zc['lng'] is num
         ? {'lat': (zc['lat'] as num).toDouble(), 'lng': (zc['lng'] as num).toDouble()}
@@ -4365,7 +4372,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         UnderstoodPart('origin', 'desde ${_selectedOriginName.trim()}',
             hint: 'Toca para cambiar el inicio.',
             onTap: () => setState(() => _askFields = {..._askFields, 'endpoints'})),
-      if ((_zoneName ?? '').trim().isNotEmpty) UnderstoodPart('zone', 'zona ${_zoneName!.trim()}'),
+      if (_zoneNames.length > 1)
+        UnderstoodPart('zone', textoZonas(_zoneNames), hint: 'Lleva al menos una parada en cada una, en este orden.')
+      else if ((_zoneName ?? '').trim().isNotEmpty)
+        UnderstoodPart('zone', 'zona ${_zoneName!.trim()}'),
     ];
   }
 
