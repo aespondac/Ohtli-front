@@ -215,7 +215,10 @@ NotificationLook describeNotification(Map<String, dynamic> data) {
         fromSystem: true,
         icon: Icons.event_busy_rounded,
         color: OhtliColors.warning,
-        message: (data['message'] as String?) ?? 'Se canceló el plan "$tripTitle": nadie aceptó a tiempo.',
+        message: (data['message'] as String?) ??
+            (data['cancelReason'] == 'host_cancelled'
+                ? '${data['senderName'] ?? 'Quien organizó'} canceló el plan "$tripTitle".'
+                : 'Se canceló el plan "$tripTitle": nadie aceptó a tiempo.'),
       );
     case 'itinerary_ready':
       return NotificationLook(

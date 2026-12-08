@@ -15,8 +15,26 @@ const String kGroupKindManual = 'manual';
 /// Plan con IA: las rutas salen de los gustos de quienes aceptan y luego se vota.
 const String kGroupKindAi = 'ai';
 
-/// Plan en grupo cancelado (nadie aceptó a tiempo): ya no se responde.
+/// Plan en grupo cancelado: ya no se responde. Lo cancela el motor (nadie aceptó a tiempo o no se
+/// pudieron generar las rutas) o quien lo organizó, antes de que exista el viaje.
 const String kGroupStatusCancelled = 'cancelled';
+
+/// `cancelReason` cuando lo canceló quien organizó (POST /v1/group-trips/{id}/cancel).
+const String kGroupCancelByHost = 'host_cancelled';
+
+/// Estados en los que quien organiza todavía puede cancelar el plan con IA (antes de crear el viaje).
+const Set<String> kGroupCancellableStatuses = {'inviting', 'generating', 'voting'};
+
+/// Por qué se canceló el plan, dicho a quien lo ve (organizador o invitado).
+String groupCancelledText(String? reason, {required bool isHost, required String hostName}) => switch (reason) {
+      kGroupCancelByHost => isHost ? 'Cancelaste este plan. Les avisamos a quienes invitaste.' : '$hostName canceló este plan.',
+      'generation_failed' => 'No pudimos generar las rutas.',
+      _ => 'Nadie aceptó a tiempo.',
+    };
+
+/// ¿Quien ve el plan puede cancelarlo? Solo quien lo organizó, en un plan con IA y antes del viaje.
+bool canCancelGroup(GroupTrip g, String? uid) =>
+    uid != null && uid == g.hostId && g.kind == kGroupKindAi && kGroupCancellableStatuses.contains(g.status);
 
 /// Solicitud de viaje en grupo (`group_trips/{id}`).
 ///
@@ -295,6 +313,9 @@ class GroupTripService {
 
   /// Pide al motor cerrar la votación y crear el viaje (el organizador, o cuando todos votaron).
   static Future<bool> close(String id) => _postEngine('/v1/group-trips/$id/close');
+
+  /// Quien organizó cancela el plan antes de que exista el viaje; el motor avisa a los invitados.
+  static Future<bool> cancel(String id) => _postEngine('/v1/group-trips/$id/cancel');
 
   static Future<bool> _postEngine(String path) async {
     String? token;

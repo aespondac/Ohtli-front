@@ -109,7 +109,12 @@ function describePush(data) {
     case 'group_trip_created':
       return { title: 'Su plan quedó listo', body: message || `El plan "${trip}" quedó listo: ya pueden editarlo juntos.` };
     case 'group_trip_cancelled':
-      return { title: 'Plan cancelado', body: message || `Se canceló el plan "${trip}": nadie aceptó a tiempo.` };
+      return {
+        title: 'Plan cancelado',
+        body: message || (d.cancelReason === 'host_cancelled'
+          ? `${sender} canceló el plan "${trip}".`
+          : `Se canceló el plan "${trip}": nadie aceptó a tiempo.`),
+      };
     default:
       return { title: str(d.title) || 'Ohtli', body: message || `${sender} tiene algo para ti.` };
   }

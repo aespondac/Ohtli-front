@@ -23,6 +23,9 @@ test('texto de los tipos conocidos', () => {
   }
   assert.equal(push.describePush({ type: 'friend_request', senderName: 'Ana', status: 'accepted' }).body, 'Ana y tú ahora son amigos.');
   assert.equal(push.describePush({ type: 'group_trip_ready', message: 'Voten ya' }).body, 'Voten ya');
+  // Lo canceló quien organizó (sin mensaje del motor): se nombra a quien lo canceló
+  assert.equal(push.describePush({ ...base, type: 'group_trip_cancelled', cancelReason: 'host_cancelled' }).body,
+    'Ana canceló el plan "Coyoacán".');
 });
 
 test('tipo desconocido: texto genérico', () => {

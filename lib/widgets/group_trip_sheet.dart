@@ -403,9 +403,11 @@ class _GroupInviteSheetState extends State<GroupInviteSheet> {
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  g.cancelReason == 'generation_failed'
-                                      ? 'Este plan se canceló porque no pudimos generar las rutas. Ya no se puede responder.'
-                                      : 'Este plan se canceló porque nadie aceptó a tiempo. Ya no se puede responder.',
+                                  g.cancelReason == kGroupCancelByHost
+                                      ? '${g.hostName} canceló este plan. Ya no se puede responder.'
+                                      : g.cancelReason == 'generation_failed'
+                                          ? 'Este plan se canceló porque no pudimos generar las rutas. Ya no se puede responder.'
+                                          : 'Este plan se canceló porque nadie aceptó a tiempo. Ya no se puede responder.',
                                   style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.onyx),
                                 ),
                               ),

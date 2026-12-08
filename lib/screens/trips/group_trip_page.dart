@@ -37,6 +37,34 @@ class _GroupTripPageState extends State<GroupTripPage> {
     if (!ok) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(failure)));
   }
 
+  /// Quien organizó cancela el plan (antes de que exista el viaje). Se confirma: no se puede deshacer.
+  Future<void> _cancel(GroupTrip g) async {
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text('¿Cancelar «${g.title}»?', style: GoogleFonts.outfit(fontWeight: FontWeight.bold)),
+        content: SizedBox(
+          width: 400,
+          child: Text(
+            'Les avisamos a quienes invitaste y ya nadie podrá responder ni votar. No se puede deshacer.',
+            style: GoogleFonts.inter(fontSize: 13.5, height: 1.4),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('No, seguir')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: OhtliColors.warning),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sí, cancelar el plan'),
+          ),
+        ],
+      ),
+    );
+    if (go != true || !mounted) return;
+    await _run(() => GroupTripService.cancel(g.id), 'No se pudo cancelar el plan. Intenta de nuevo.');
+  }
+
   Future<void> _leave(GroupTrip g) async {
     final reason = await askDeclineReason(context, leaving: true, hostName: g.hostName);
     if (reason == null || !mounted) return;
@@ -175,7 +203,7 @@ class _GroupTripPageState extends State<GroupTripPage> {
         title = 'Se canceló';
         text = g.cancelReason == 'generation_failed'
             ? 'No pudimos generar las rutas. Pueden intentarlo de nuevo desde el asistente.'
-            : 'Nadie aceptó a tiempo.';
+            : groupCancelledText(g.cancelReason, isHost: isHost, hostName: g.hostName);
       default:
         icon = Icons.groups_rounded;
         color = OhtliColors.stormyTeal;
@@ -185,6 +213,9 @@ class _GroupTripPageState extends State<GroupTripPage> {
 
     if (!isHost && mine == 'accepted' && g.status != 'cancelled') {
       actions.add(OhtliSecondaryButton(label: 'Ya no puedo ir', onPressed: _busy ? null : () => _leave(g)));
+    }
+    if (canCancelGroup(g, uid)) {
+      actions.add(OhtliSecondaryButton(label: 'Cancelar el plan', onPressed: _busy ? null : () => _cancel(g)));
     }
     final deadline = switch (g.status) {
       'inviting' => g.respondBy,
