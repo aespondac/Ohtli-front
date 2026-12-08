@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:othli_front/models/poi_model.dart';
 import 'package:othli_front/screens/admin/place_feedback_page.dart';
 import 'package:othli_front/services/place_feedback_service.dart';
+import 'package:othli_front/widgets/ohtli_ui.dart';
 import 'package:othli_front/widgets/place_report_page.dart';
 
 /// «No existe o no es un lugar»: quien reporta lo puede decir y el administrador elimina el lugar del
@@ -97,8 +98,18 @@ void main() {
     expect(find.text('Devolver al catálogo'), findsNothing);
   });
 
-  testWidgets('quien reporta puede decir que no existe o no es un lugar', (tester) async {
-    tester.view.physicalSize = const Size(900, 1600);
+  test('«No existe» se envía como el reporte que el administrador sabe eliminar', () {
+    final issue = notExistsIssue('  Es una tienda en línea ');
+    expect(issue.toMap()['field'], 'closed');
+    expect(issue.extra['status'], kClosedNotExists);
+    expect(issue.value, 'Es una tienda en línea');
+    final f = PlaceFeedback(id: 'f2', type: kFeedbackReport, poiId: 'x', poiName: 'X', by: 'u', byName: 'U', status: kFeedbackPending, issues: [issue]);
+    expect(f.saysNotExists, isTrue);
+    expect(closedStatusText(issue), 'no existe o no es un lugar');
+  });
+
+  testWidgets('quien reporta tiene «No existe o no es un lugar» en la lista, y va solo', (tester) async {
+    tester.view.physicalSize = const Size(900, 1800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     final poi = Poi.fromMap({
@@ -107,9 +118,48 @@ void main() {
       'category': 'shop',
       'location': {'lat': 19.43, 'lng': -99.13},
     });
+    await tester.pumpWidget(MaterialApp(home: PlaceReportPage(poi: poi)));
+    await tester.pump();
+    expect(find.text('No existe o no es un lugar'), findsOneWidget);
+    expect(find.text('Una tienda en línea, una oficina sin atención o un error del mapa'), findsOneWidget);
+    expect(find.text('Cerró o se mudó'), findsOneWidget);
+
+    // Marcarlo quita lo demás; marcar otro lo quita a él
+    await tester.tap(find.text('El nombre'));
+    await tester.tap(find.text('La dirección'));
+    await tester.pump();
+    expect(find.text('Continuar (2)'), findsOneWidget);
+    await tester.tap(find.text('No existe o no es un lugar'));
+    await tester.pump();
+    expect(find.text('Continuar (1)'), findsOneWidget);
+    bool checked(String label) => tester.widget<CheckboxListTile>(find.widgetWithText(CheckboxListTile, label)).value == true;
+    expect(checked('No existe o no es un lugar'), isTrue);
+    expect(checked('El nombre'), isFalse);
+    await tester.tap(find.text('El nombre'));
+    await tester.pump();
+    expect(checked('No existe o no es un lugar'), isFalse);
+    expect(checked('El nombre'), isTrue);
+
+    // Solo, sin nada obligatorio: se puede enviar y dice qué va a pasar
+    await tester.tap(find.text('No existe o no es un lugar'));
+    await tester.pump();
+    await tester.tap(find.text('Continuar (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('¿Qué es en realidad? (opcional)'), findsOneWidget);
+    expect(find.textContaining('lo sacamos del catálogo'), findsOneWidget);
+    expect(find.text('No existe o no es un lugar'), findsWidgets); // encabezado y vista previa
+    final enviar = tester.widget<OhtliPrimaryButton>(find.widgetWithText(OhtliPrimaryButton, 'Enviar'));
+    expect(enviar.onPressed, isNotNull);
+  });
+
+  testWidgets('«Cerró o se mudó» ya no trae «no existe» entre sus opciones', (tester) async {
+    tester.view.physicalSize = const Size(900, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final poi = Poi.fromMap({'poi_id': 'osm_1', 'name': 'Café', 'category': 'cafe', 'location': {'lat': 19.43, 'lng': -99.13}});
     await tester.pumpWidget(MaterialApp(home: PlaceReportPage(poi: poi, startCase: 'closed')));
     await tester.pump();
-    expect(find.text('Cerró, se mudó o no existe'), findsWidgets);
-    expect(find.text('No existe o no es un lugar'), findsOneWidget);
+    expect(find.text('Cerró definitivamente'), findsOneWidget);
+    expect(find.text('No existe o no es un lugar'), findsNothing);
   });
 }

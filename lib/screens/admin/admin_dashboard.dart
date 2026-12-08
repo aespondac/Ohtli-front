@@ -14,6 +14,7 @@ import '../../widgets/maintenance_gate.dart';
 import '../trips/trip_screens.dart' deferred as trips;
 import 'admin_inbox_page.dart';
 import 'explore_featured_page.dart';
+import 'limbo_page.dart';
 import 'maintenance_page.dart';
 import 'place_candidates_page.dart';
 import 'place_merges_page.dart';
@@ -326,6 +327,8 @@ class _AdminDashboardState extends State<AdminDashboard> {
       _toolRow(Icons.new_releases_outlined, 'Notas de versión', 'La crónica de cada versión',
           () => _open(DeferredView(load: trips.loadLibrary, builder: (_) => trips.ReleaseNotesAdminPage()))),
       _toolRow(Icons.manage_search_rounded, 'Auditoría de viajes', 'Por qué un viaje no cumplió lo pedido', () => _open(const TripAuditPage())),
+      _toolRow(Icons.restore_from_trash_rounded, 'Lugares fuera del catálogo', 'Los que sacaron el administrador o el Recolector; devuélvelos',
+          () => _open(const LimboPage())),
       _toolRow(Icons.construction_rounded, 'Mantenimiento', 'Programar ventanas y el mensaje del aviso', () => _open(const MaintenancePage())),
     ];
     return Container(

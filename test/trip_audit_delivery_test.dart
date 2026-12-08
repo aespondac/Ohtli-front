@@ -219,4 +219,89 @@ void main() {
     await tester.pump();
     expect(find.text('Segunda alternativa'), findsOneWidget);
   });
+
+  group('auditoría ágil', () {
+    test('el renglón del índice se completa con su resumen cuando llega', () {
+      final light = {
+        'job_id': 'j1',
+        'status': 'completed',
+        'mood_text': 'Museos en Coyoacán y un café al final, ' * 8,
+        'transport_mode': 'walking',
+        'quien': {'origen': 'persona', 'user_id': 'u1', 'nombre': 'Ana'},
+      };
+      expect(auditRowHasSummary(light), isFalse);
+      final row = auditMergeRow(light, {
+        'job_id': 'j1',
+        'mood_text': 'Museos en Coyoacán',
+        'has_audit': true,
+        'severity': {'alta': 0, 'media': 2, 'baja': 1},
+        'headlines': ['De A a B'],
+      });
+      expect(auditRowHasSummary(row), isTrue);
+      expect(auditRowHasIssues(row), isTrue);
+      expect(row['mood_text'], light['mood_text']); // el prompt completo del índice
+      expect(row['headlines'], ['De A a B']);
+      expect(auditJobMatches(row, q: 'coyoacan cafe final', origin: 'persona'), isTrue);
+      expect(
+        auditRowHasIssues({
+          'severity': {'alta': 0, 'media': 0, 'baja': 3},
+        }),
+        isFalse,
+      );
+      expect(auditModeLabel('walking'), 'A pie');
+      expect(auditModeLabel('transit'), 'Metro / Metrobús');
+      expect(auditModeLabel('otro'), 'otro');
+    });
+
+    test('guarda los últimos detalles, no los que siguen en curso', () {
+      AuditCache.clear();
+      AuditCache.keepBundle('a', {
+        'job': {'status': 'completed'},
+      });
+      AuditCache.keepBundle('b', {
+        'job': {'status': 'processing'},
+      });
+      expect(AuditCache.bundles.keys, ['a']);
+      for (var i = 0; i < AuditCache.maxBundles + 5; i++) {
+        AuditCache.keepBundle('x$i', {
+          'job': {'status': 'error'},
+        });
+      }
+      expect(AuditCache.bundles.length, AuditCache.maxBundles);
+      expect(AuditCache.bundles.containsKey('a'), isFalse); // el más viejo sale primero
+      AuditCache.clear();
+    });
+
+    testWidgets('el detalle muestra el encabezado antes de que llegue todo', (tester) async {
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final preview = auditPreviewBundle({
+        'job_id': 'lab_y',
+        'status': 'completed',
+        'created_at': '2026-12-08T06:52:16Z',
+        'mood_text': 'café y museo',
+        'transport_mode': 'walking',
+        'budget': 500,
+        'travel_date': '2026-12-12T12:00:00.000',
+        'options_count': 3,
+        'quien': {'user_id': 'lab_esc_1', 'origen': 'bateria'},
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: TripAuditDetail(data: preview, loading: true)),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('«café y museo»'), findsOneWidget);
+      expect(find.text('Batería de escenarios (lab_esc_1)'), findsOneWidget);
+      expect(find.textContaining('Pedido el'), findsOneWidget);
+      expect(find.text('Viaje para el sáb 12 dic'), findsOneWidget);
+      expect(find.text('Pidió: A pie'), findsOneWidget);
+      expect(find.text('3 alternativas'), findsOneWidget);
+      expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(find.textContaining('Trayendo la cronología'), findsOneWidget);
+      expect(find.textContaining('Alternativas ('), findsNothing); // las pestañas llegan con el detalle
+    });
+  });
 }
