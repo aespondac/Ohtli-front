@@ -1163,7 +1163,8 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     final pairs = _contrastPlaces;
     if (pairs.isEmpty || _pairIndex >= pairs.length) return const SizedBox.shrink();
     final (a, b) = pairs[_pairIndex];
-    final tileWidth = ((width - 10) / 2).clamp(120.0, 260.0);
+    // Franja compacta: no debe empujar la lista de lugares fuera de la pantalla
+    final optionHeight = width < 420 ? 104.0 : 124.0;
     void choose(Poi? p) => setState(() {
           if (p != null && !_seedPlaceIds.contains(p.poiId)) {
             _seedPlaceIds.add(p.poiId);
@@ -1171,14 +1172,8 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           }
           _pairIndex++;
         });
-    return Container(
-      margin: const EdgeInsets.only(bottom: 18),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: OhtliColors.accent.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: OhtliColors.accent.withValues(alpha: 0.3)),
-      ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1186,42 +1181,57 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
             children: [
               Expanded(
                 child: Text("¿Cuál te late más?",
-                    style: GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
+                    style: GoogleFonts.outfit(fontSize: 17, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
               ),
-              Text("${_pairIndex + 1} de ${pairs.length}",
-                  style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.subtleText)),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text("Toca el que prefieras; se suma a tus lugares.",
-              style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText)),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final (i, p) in [(0, a), (1, b)])
-                SizedBox(
-                  key: ValueKey('par-$_pairIndex-$i'),
-                  width: tileWidth,
-                  child: _StaggerIn(
-                    index: i,
-                    child: _SeedPlaceTile(
-                      poi: p,
-                      selected: _seedPlaceIds.contains(p.poiId),
-                      onTap: () => choose(p),
-                      onView: () => _openSeedPlace(p, i),
-                    ),
+              for (var i = 0; i < pairs.length; i++)
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  margin: const EdgeInsets.only(left: 4),
+                  width: i == _pairIndex ? 16 : 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: i <= _pairIndex ? OhtliColors.accentText : OhtliColors.cardBorder,
+                    borderRadius: BorderRadius.circular(3),
                   ),
                 ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            child: Stack(
+              key: ValueKey('par-$_pairIndex'),
+              alignment: Alignment.center,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: _ContrastOption(poi: a, height: optionHeight, onTap: () => choose(a), onView: () => _openSeedPlace(a, 0))),
+                    const SizedBox(width: 8),
+                    Expanded(child: _ContrastOption(poi: b, height: optionHeight, onTap: () => choose(b), onView: () => _openSeedPlace(b, 1))),
+                  ],
+                ),
+                IgnorePointer(
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: OhtliColors.innerCardBg,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: OhtliColors.cardBorder),
+                    ),
+                    child: Text("o", style: GoogleFonts.outfit(fontSize: 14, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
+                  ),
+                ),
+              ],
+            ),
+          ),
           Align(
             alignment: Alignment.centerRight,
             child: TextButton(
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
               onPressed: () => choose(null),
-              child: Text("Ninguno de los dos", style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
+              child: Text("Ninguno de los dos", style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
             ),
           ),
         ],
@@ -1938,6 +1948,97 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Una de las dos opciones de «¿Cuál te late más?»: foto baja con el nombre encima.
+class _ContrastOption extends StatelessWidget {
+  const _ContrastOption({required this.poi, required this.height, required this.onTap, required this.onView});
+
+  final Poi poi;
+  final double height;
+  final VoidCallback onTap;
+  final VoidCallback onView;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Me late más ${poi.name}',
+      child: Material(
+        color: poi.categoryColor.withValues(alpha: 0.2),
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: height,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Icon(poi.categoryIcon, size: 30, color: poi.categoryColor.withValues(alpha: 0.75)),
+                if (poi.hasOwnPhoto)
+                  LayoutBuilder(
+                    builder: (context, c) => Image.network(
+                      CdmxPhotos.sized(poi.photoUrl, c.maxWidth, MediaQuery.devicePixelRatioOf(context)),
+                      fit: BoxFit.cover,
+                      excludeFromSemantics: true,
+                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                    ),
+                  ),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Color(0xB3000000)],
+                      stops: [0.35, 1],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 10,
+                  right: 10,
+                  bottom: 8,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(poi.categoryDisplay,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white70)),
+                      Text(poi.name,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.outfit(fontSize: 14, height: 1.15, fontWeight: FontWeight.w700, color: Colors.white)),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: Semantics(
+                    button: true,
+                    label: 'Ver ${poi.name}',
+                    excludeSemantics: true,
+                    child: Material(
+                      color: Colors.black.withValues(alpha: 0.5),
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: onView,
+                        child: const SizedBox(width: 26, height: 26, child: Icon(Icons.visibility_outlined, size: 14, color: Colors.white)),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
