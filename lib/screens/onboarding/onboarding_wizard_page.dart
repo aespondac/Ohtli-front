@@ -198,6 +198,13 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   // «¿Cuál te late más?»: par que se muestra (cuando llega a _pairCount, se oculta)
   int _pairIndex = 0;
   List<(Poi, Poi)>? _pairs;
+  // Categorías de cada par, para traer otros dos de las mismas al tocar «Ninguno»
+  final List<(String, String)> _pairCats = [];
+  // Lugares ya mostrados en los pares: no se repiten al recargar
+  final Set<String> _pairShown = {};
+  int _pairReroll = 0;
+  // La persona prefirió buscar por su cuenta
+  bool _pairsSkipped = false;
   List<Poi> _catalog = const [];
   bool _catalogLoading = false;
   String _placeQuery = '';
@@ -1140,102 +1147,139 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     ("books", "bakery"),
   ];
 
+  late final math.Random _pairRnd = math.Random(FirebaseAuth.instance.currentUser?.uid.hashCode ?? 7);
+
+  Poi? _pickForPair(String cat) {
+    final list = _catalog
+        .where((p) => p.category == cat && p.hasOwnPhoto && !_pairShown.contains(p.poiId))
+        .take(40)
+        .toList();
+    return list.isEmpty ? null : list[_pairRnd.nextInt(list.length)];
+  }
+
+  (Poi, Poi)? _newPair(String a, String b) {
+    final pa = _pickForPair(a), pb = _pickForPair(b);
+    if (pa == null || pb == null) return null;
+    _pairShown..add(pa.poiId)..add(pb.poiId);
+    return _pairRnd.nextBool() ? (pa, pb) : (pb, pa);
+  }
+
   List<(Poi, Poi)> get _contrastPlaces {
     if (_pairs != null || _catalog.isEmpty) return _pairs ?? const [];
-    final rnd = math.Random(FirebaseAuth.instance.currentUser?.uid.hashCode ?? 7);
-    Poi? pick(String cat, Set<String> used) {
-      final list = _catalog.where((p) => p.category == cat && p.hasOwnPhoto && !used.contains(p.poiId)).take(12).toList();
-      return list.isEmpty ? null : list[rnd.nextInt(list.length)];
-    }
-    final used = <String>{};
     final out = <(Poi, Poi)>[];
     for (final (a, b) in _contrastPairs) {
-      final pa = pick(a, used), pb = pick(b, used);
-      if (pa == null || pb == null) continue;
-      used..add(pa.poiId)..add(pb.poiId);
-      out.add(rnd.nextBool() ? (pa, pb) : (pb, pa));
+      final pair = _newPair(a, b);
+      if (pair == null) continue;
+      out.add(pair);
+      _pairCats.add((a, b));
     }
     _pairs = out;
     return out;
   }
 
+  /// Mientras haya pares por contestar, el paso muestra solo el par.
+  bool get _pairsActive {
+    if (_pairsSkipped) return false;
+    final pairs = _contrastPlaces;
+    return pairs.isNotEmpty && _pairIndex < pairs.length;
+  }
+
   Widget _buildContrastCard(double width) {
     final pairs = _contrastPlaces;
-    if (pairs.isEmpty || _pairIndex >= pairs.length) return const SizedBox.shrink();
     final (a, b) = pairs[_pairIndex];
-    // Franja compacta: no debe empujar la lista de lugares fuera de la pantalla
-    final optionHeight = width < 420 ? 104.0 : 124.0;
-    void choose(Poi? p) => setState(() {
-          if (p != null && !_seedPlaceIds.contains(p.poiId)) {
+    final optionHeight = width < 420 ? 230.0 : 300.0;
+    void choose(Poi p) => setState(() {
+          if (!_seedPlaceIds.contains(p.poiId)) {
             _seedPlaceIds.add(p.poiId);
             _seedNegativeIds.remove(p.poiId);
           }
           _pairIndex++;
         });
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text("¿Cuál te late más?",
-                    style: GoogleFonts.outfit(fontSize: 17, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
-              ),
-              for (var i = 0; i < pairs.length; i++)
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  margin: const EdgeInsets.only(left: 4),
-                  width: i == _pairIndex ? 16 : 6,
-                  height: 6,
-                  decoration: BoxDecoration(
-                    color: i <= _pairIndex ? OhtliColors.accentText : OhtliColors.cardBorder,
-                    borderRadius: BorderRadius.circular(3),
-                  ),
+    // «Ninguno de los dos»: otros dos de las mismas categorías; si ya no hay, el siguiente par
+    void reroll() => setState(() {
+          final (ca, cb) = _pairCats[_pairIndex];
+          final pair = _newPair(ca, cb);
+          if (pair == null) {
+            _pairIndex++;
+          } else {
+            _pairs![_pairIndex] = pair;
+            _pairReroll++;
+          }
+        });
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text("Par ${_pairIndex + 1} de ${pairs.length}",
+                style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700, color: OhtliColors.accentText)),
+            const Spacer(),
+            for (var i = 0; i < pairs.length; i++)
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                margin: const EdgeInsets.only(left: 4),
+                width: i == _pairIndex ? 18 : 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  color: i <= _pairIndex ? OhtliColors.accentText : OhtliColors.cardBorder,
+                  borderRadius: BorderRadius.circular(4),
                 ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 250),
+          child: Stack(
+            key: ValueKey('par-$_pairIndex-$_pairReroll'),
+            alignment: Alignment.center,
+            children: [
+              Row(
+                children: [
+                  Expanded(child: _ContrastOption(poi: a, height: optionHeight, onTap: () => choose(a), onView: () => _openSeedPlace(a, 0))),
+                  const SizedBox(width: 10),
+                  Expanded(child: _ContrastOption(poi: b, height: optionHeight, onTap: () => choose(b), onView: () => _openSeedPlace(b, 1))),
+                ],
+              ),
+              IgnorePointer(
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: OhtliColors.stormyTeal,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                  ),
+                  child: Text("o", style: GoogleFonts.outfit(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white)),
+                ),
+              ),
             ],
           ),
-          const SizedBox(height: 10),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
-            child: Stack(
-              key: ValueKey('par-$_pairIndex'),
-              alignment: Alignment.center,
-              children: [
-                Row(
-                  children: [
-                    Expanded(child: _ContrastOption(poi: a, height: optionHeight, onTap: () => choose(a), onView: () => _openSeedPlace(a, 0))),
-                    const SizedBox(width: 8),
-                    Expanded(child: _ContrastOption(poi: b, height: optionHeight, onTap: () => choose(b), onView: () => _openSeedPlace(b, 1))),
-                  ],
-                ),
-                IgnorePointer(
-                  child: Container(
-                    width: 30,
-                    height: 30,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: OhtliColors.innerCardBg,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: OhtliColors.cardBorder),
-                    ),
-                    child: Text("o", style: GoogleFonts.outfit(fontSize: 14, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
-                  ),
-                ),
-              ],
+        ),
+        const SizedBox(height: 16),
+        Center(
+          child: OutlinedButton.icon(
+            onPressed: reroll,
+            icon: Icon(Icons.refresh_rounded, size: 18, color: OhtliColors.accentText),
+            label: Text("Ninguno de los dos",
+                style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: OhtliColors.accentText)),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              side: BorderSide(color: OhtliColors.accentText.withValues(alpha: 0.5)),
+              shape: const StadiumBorder(),
             ),
           ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-              onPressed: () => choose(null),
-              child: Text("Ninguno de los dos", style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
-            ),
+        ),
+        const SizedBox(height: 6),
+        Center(
+          child: TextButton(
+            onPressed: () => setState(() => _pairsSkipped = true),
+            child: Text("Prefiero buscar mis lugares",
+                style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.subtleText)),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -1247,14 +1291,23 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_pairsActive) ...[
+          _buildStepHeader(
+            eyebrow: "Empecemos por los lugares",
+            title: "¿Cuál te late más?",
+            description:
+                "Toca el que prefieras; se guarda en Mis lugares. Si ninguno va contigo, te mostramos otros dos.",
+          ),
+          const SizedBox(height: 18),
+          _buildContrastCard(width),
+        ] else ...[
         _buildStepHeader(
           eyebrow: "Empecemos por los lugares",
-          title: "¿Qué lugares te llaman?",
+          title: _pairsSkipped || _contrastPlaces.isEmpty ? "¿Qué lugares te llaman?" : "¿Quieres sumar más?",
           description:
-              "Elige los que conoces o quieres conocer; toca «Ver» para conocer cada uno. Se guardan en Mis lugares y nos dicen qué te gusta. Si alguno no va contigo, márcalo con el pulgar abajo.",
+              "Busca los que conoces o quieres conocer; toca «Ver» para conocer cada uno. Si alguno no va contigo, márcalo con el pulgar abajo. También puedes seguir sin agregar más.",
         ),
         const SizedBox(height: 18),
-        if (_placeQuery.trim().isEmpty) _buildContrastCard(width),
         TextField(
           onChanged: (v) => setState(() => _placeQuery = v),
           style: GoogleFonts.inter(color: OhtliColors.onyx),
@@ -1324,6 +1377,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           "Opcional, pero ayuda mucho: elige 3 o más.",
           style: GoogleFonts.inter(fontSize: 12.5, color: OhtliColors.subtleText),
         ),
+        ],
       ],
     );
   }
@@ -1968,7 +2022,7 @@ class _ContrastOption extends StatelessWidget {
       label: 'Me late más ${poi.name}',
       child: Material(
         color: poi.categoryColor.withValues(alpha: 0.2),
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -1998,9 +2052,9 @@ class _ContrastOption extends StatelessWidget {
                   ),
                 ),
                 Positioned(
-                  left: 10,
-                  right: 10,
-                  bottom: 8,
+                  left: 14,
+                  right: 14,
+                  bottom: 12,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
@@ -2008,17 +2062,17 @@ class _ContrastOption extends StatelessWidget {
                       Text(poi.categoryDisplay,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white70)),
+                          style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white70)),
                       Text(poi.name,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.outfit(fontSize: 14, height: 1.15, fontWeight: FontWeight.w700, color: Colors.white)),
+                          style: GoogleFonts.outfit(fontSize: 18, height: 1.15, fontWeight: FontWeight.w700, color: Colors.white)),
                     ],
                   ),
                 ),
                 Positioned(
-                  top: 6,
-                  right: 6,
+                  top: 10,
+                  right: 10,
                   child: Semantics(
                     button: true,
                     label: 'Ver ${poi.name}',
@@ -2029,7 +2083,7 @@ class _ContrastOption extends StatelessWidget {
                       child: InkWell(
                         customBorder: const CircleBorder(),
                         onTap: onView,
-                        child: const SizedBox(width: 26, height: 26, child: Icon(Icons.visibility_outlined, size: 14, color: Colors.white)),
+                        child: const SizedBox(width: 32, height: 32, child: Icon(Icons.visibility_outlined, size: 17, color: Colors.white)),
                       ),
                     ),
                   ),
