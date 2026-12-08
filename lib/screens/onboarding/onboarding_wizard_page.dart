@@ -219,8 +219,11 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   List<Poi> _catalog = const [];
   bool _catalogLoading = false;
 
-  // En una frase, qué le gusta (entra al vector de gusto; opcional)
+  // En una frase, qué le gusta (entra al vector de gusto)
   final TextEditingController _bioController = TextEditingController();
+  static const int _bioMin = 10;
+  // «Nada en especial» en lo que no va con la persona (se manda la lista vacía)
+  bool _dislikeNone = false;
 
   // Lo que no va con la persona (core/gustos_evitados.py del motor: castigo suave, no entra al vector)
   final Set<String> _dislikedInterests = {};
@@ -335,8 +338,16 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     switch (_stepId) {
       case 'you':
         return _firstNameController.text.trim().isNotEmpty && _tagOk;
+      case 'places':
+        // Los 4 pares son obligatorios (salvo que ya no haya lugares para armar otro)
+        return _chosen.length >= _pairRounds || _pairsExhausted;
       case 'tastes':
-        return _selectedCultural.length >= 2 && _selectedCulinary.isNotEmpty;
+        return _selectedCultural.length >= 2 &&
+            _selectedCulinary.isNotEmpty &&
+            _selectedAtmosphere.isNotEmpty &&
+            _discoveryStyle != null &&
+            _bioController.text.trim().length >= _bioMin &&
+            (_dislikedInterests.isNotEmpty || _dislikeNone);
       default:
         return true;
     }
@@ -470,12 +481,20 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         return _tagStatus == 'checking' ? "Revisando tu usertag…" : "Elige otro usertag";
       }
     }
+    if (_stepId == 'places') {
+      final missing = _pairRounds - _chosen.length;
+      return missing == 1 ? "Elige 1 lugar más" : "Elige $missing lugares más";
+    }
     if (_stepId == 'tastes') {
       if (_selectedCultural.length < 2) {
         final missing = 2 - _selectedCultural.length;
         return missing == 1 ? "Elige 1 actividad más" : "Elige al menos 2 actividades";
       }
-      return "Elige al menos 1 sabor";
+      if (_selectedCulinary.isEmpty) return "Elige al menos 1 sabor";
+      if (_selectedAtmosphere.isEmpty) return "Elige al menos 1 ambiente";
+      if (_discoveryStyle == null) return "Elige qué tipo de lugares prefieres";
+      if (_bioController.text.trim().length < _bioMin) return "Cuéntanos en una frase qué te gusta";
+      return "Dinos si algo no va contigo";
     }
     return "";
   }
@@ -1539,13 +1558,11 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         const SizedBox(height: 12),
         grid(_culinaryOptions, _selectedCulinary, OhtliColors.cempasuchil),
         const SizedBox(height: 28),
-        _buildGroupLabel("Ambiente", trailing: _buildSelectionCounter(_selectedAtmosphere.length)),
+        _buildGroupLabel("Ambiente", trailing: _buildSelectionCounter(_selectedAtmosphere.length, min: 1)),
         const SizedBox(height: 12),
         grid(_atmosphereOptions, _selectedAtmosphere, OhtliColors.xoconostle),
         const SizedBox(height: 28),
         _buildGroupLabel("¿Qué tipo de lugares prefieres?"),
-        const SizedBox(height: 6),
-        Text("Opcional.", style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText)),
         const SizedBox(height: 12),
         Wrap(
           spacing: 8,
@@ -1554,23 +1571,25 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
             for (final (id, label, icon) in const [
               ("iconico", "Los imprescindibles", Icons.account_balance_outlined),
               ("joyas_ocultas", "Joyas escondidas de barrio", Icons.explore_outlined),
+              ("equilibrado", "De todo un poco", Icons.balance_outlined),
             ])
               OhtliChoiceChip(
                 label: label,
                 icon: icon,
                 selected: _discoveryStyle == id,
-                onTap: () => setState(() => _discoveryStyle = _discoveryStyle == id ? null : id),
+                onTap: () => setState(() => _discoveryStyle = id),
               ),
           ],
         ),
         const SizedBox(height: 28),
         _buildGroupLabel("En una frase, ¿qué te gusta hacer en la ciudad?"),
         const SizedBox(height: 6),
-        Text("Opcional. Con tus palabras distinguimos mejor tu gusto que con las casillas.",
+        Text("Con tus palabras distinguimos mejor tu gusto que con las casillas.",
             style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText, height: 1.45)),
         const SizedBox(height: 12),
         TextField(
           controller: _bioController,
+          onChanged: (_) => setState(() {}),
           maxLength: 200,
           minLines: 2,
           maxLines: 4,
@@ -1590,7 +1609,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         const SizedBox(height: 20),
         _buildGroupLabel("¿Algo que no va contigo?", trailing: _buildSelectionCounter(_dislikedInterests.length)),
         const SizedBox(height: 6),
-        Text("Opcional. Lo proponemos menos, salvo que lo pidas para un viaje.",
+        Text("Lo proponemos menos, salvo que lo pidas para un viaje.",
             style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText, height: 1.45)),
         const SizedBox(height: 12),
         Wrap(
@@ -1604,8 +1623,18 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
                 selected: _dislikedInterests.contains(o.$1),
                 onTap: () => setState(() {
                   if (!_dislikedInterests.remove(o.$1)) _dislikedInterests.add(o.$1);
+                  _dislikeNone = false;
                 }),
               ),
+            OhtliChoiceChip(
+              label: "Nada en especial",
+              icon: Icons.check_circle_outline_rounded,
+              selected: _dislikeNone,
+              onTap: () => setState(() {
+                _dislikeNone = !_dislikeNone;
+                if (_dislikeNone) _dislikedInterests.clear();
+              }),
+            ),
           ],
         ),
       ],
