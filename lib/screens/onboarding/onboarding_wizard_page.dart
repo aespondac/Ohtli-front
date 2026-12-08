@@ -15,6 +15,8 @@ import '../../utils/friendly_errors.dart';
 import '../../models/poi_model.dart';
 import '../../services/saved_places.dart';
 import '../../services/onboarding_afines.dart';
+import '../../services/catalog_search.dart';
+import '../../services/app_check_headers.dart';
 import '../../theme/cdmx_photos.dart';
 import '../places/places_page.dart';
 import '../../services/profile_directory.dart';
@@ -209,6 +211,11 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   List<Poi>? _grid;
   bool _gridLoading = false;
   String _placeQuery = '';
+  // Búsqueda como en Lugares: al instante en lo descargado y luego en todo el catálogo del motor
+  CatalogSearchIndex? _searchIndex;
+  String _remoteQuery = '';
+  List<Poi> _remoteResults = const [];
+  Timer? _searchDebounce;
   List<Poi> _catalog = const [];
   bool _catalogLoading = false;
 
@@ -306,6 +313,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   void dispose() {
     _tagController.dispose();
     _bioController.dispose();
+    _searchDebounce?.cancel();
     _firstNameController.dispose();
     _lastNameController.dispose();
     _tagDebounce?.cancel();
@@ -1176,9 +1184,44 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
       });
 
   List<Poi> get _searchResults {
-    final q = _norm(_placeQuery.trim());
+    final q = _placeQuery.trim();
     if (q.length < 2) return const [];
-    return _catalog.where((p) => _norm(p.name).contains(q)).take(12).toList();
+    if (_searchIndex == null || !identical(_searchIndex!.pois, _catalog)) _searchIndex = CatalogSearchIndex(_catalog);
+    final seen = <String>{};
+    return [
+      if (_remoteQuery == q.toLowerCase())
+        for (final p in _remoteResults)
+          if (seen.add(p.poiId)) p,
+      for (final m in _searchIndex!.search(q, limit: 12))
+        if (seen.add(m.poi.poiId)) m.poi,
+    ].take(12).toList();
+  }
+
+  void _onSearchChanged(String v) {
+    setState(() => _placeQuery = v);
+    _searchDebounce?.cancel();
+    final q = v.trim();
+    if (q.length < 2) return;
+    _searchDebounce = Timer(const Duration(milliseconds: 350), () async {
+      try {
+        final uri = Uri.parse('${OnboardingAfines.apiUrl}/v1/pois').replace(queryParameters: {'q': q, 'limit': '24'});
+        final response = await http.get(uri, headers: await appCheckHeaders()).timeout(const Duration(seconds: 30));
+        if (response.statusCode != 200) return;
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        final raw = decoded is Map && decoded['pois'] is List ? decoded['pois'] as List : const [];
+        final pois = [
+          for (final m in raw)
+            if (m is Map) Poi.fromMap(Map<String, dynamic>.from(m)),
+        ].where((p) => p.isValidCulturalPlace).toList();
+        if (!mounted || _placeQuery.trim() != q) return;
+        setState(() {
+          _remoteQuery = q.toLowerCase();
+          _remoteResults = pois;
+        });
+      } catch (e) {
+        debugPrint('[Onboarding] búsqueda en el catálogo completo falló: $e');
+      }
+    });
   }
 
   Widget _buildPairStep(double width) {
@@ -1332,7 +1375,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         _buildGroupLabel("¿Falta alguno?"),
         const SizedBox(height: 10),
         TextField(
-          onChanged: (v) => setState(() => _placeQuery = v),
+          onChanged: _onSearchChanged,
           style: GoogleFonts.inter(color: OhtliColors.onyx),
           decoration: InputDecoration(
             hintText: "Busca un lugar para agregarlo",

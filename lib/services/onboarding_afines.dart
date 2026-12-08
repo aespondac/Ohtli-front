@@ -11,7 +11,7 @@ import '../models/poi_model.dart';
 class OnboardingAfines {
   OnboardingAfines._();
 
-  static const String _apiUrl =
+  static const String apiUrl =
       String.fromEnvironment('yollotlApiUrl', defaultValue: 'https://api.ohtli.quest');
 
   /// [chosenIds] del más reciente al primero; [excludeIds] ya mostrados.
@@ -22,7 +22,7 @@ class OnboardingAfines {
       final token = await user.getIdToken();
       final response = await http
           .post(
-            Uri.parse('$_apiUrl/v1/onboarding/afines'),
+            Uri.parse('$apiUrl/v1/onboarding/afines'),
             headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
             body: jsonEncode({'chosen_ids': chosenIds, 'exclude_ids': excludeIds.toList(), 'limit': limit}),
           )
