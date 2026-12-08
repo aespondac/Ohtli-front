@@ -203,11 +203,8 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   // Lugares ya mostrados en los pares: no se repiten al recargar
   final Set<String> _pairShown = {};
   int _pairReroll = 0;
-  // La persona pidió buscar un lugar por su cuenta
-  bool _pairsSkipped = false;
   List<Poi> _catalog = const [];
   bool _catalogLoading = false;
-  String _placeQuery = '';
 
   // En una frase, qué le gusta (entra al vector de gusto; opcional)
   final TextEditingController _bioController = TextEditingController();
@@ -1023,27 +1020,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   // Primeros lugares
   // ==========================================================
 
-  /// Categorías del catálogo que corresponden a cada respuesta.
-  static const Map<String, List<String>> _interestCategories = {
-    "muralismo": ["artwork", "arts_centre", "museum"],
-    "arqueologia": ["arqueologia", "museum", "monument"],
-    "museos_arte": ["museum", "gallery"],
-    "arquitectura_virreinal": ["place_of_worship", "monument", "attraction"],
-    "parques_bosques": ["park", "garden", "nature_reserve"],
-    "teatros_foros": ["theatre", "cinema", "arts_centre"],
-    "fotografia_urbana": ["viewpoint", "attraction", "monument"],
-    "librerias_cafes": ["books", "library", "cafe"],
-    "mercados_artesanias": ["marketplace"],
-    "musica_conciertos": ["bar", "pub", "nightclub"],
-    "cafeterias_especialidad": ["cafe", "coffee"],
-    "cantinas_tradicionales": ["cantina", "bar"],
-    "mercados_populares": ["marketplace"],
-    "comida_callejera": ["fast_food"],
-    "alta_gastronomia": ["restaurant"],
-    "pulquerias": ["pulqueria"],
-    "panaderias_clasicas": ["bakery", "pastry"],
-  };
-
   Future<void> _ensureCatalog() async {
     if (_catalog.isNotEmpty || _catalogLoading) return;
     setState(() => _catalogLoading = true);
@@ -1065,42 +1041,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
       .replaceAll(RegExp('[óò]'), 'o')
       .replaceAll(RegExp('[úùü]'), 'u');
 
-  /// Sugerencias según las respuestas, alternando categorías para que haya variedad.
-  List<Poi> get _placeSuggestions {
-    final query = _norm(_placeQuery.trim());
-    if (query.isNotEmpty) {
-      return _catalog.where((p) => _norm(p.name).contains(query)).take(18).toList();
-    }
-    final cats = <String>[];
-    for (final id in [..._selectedCultural, ..._selectedCulinary]) {
-      for (final c in _interestCategories[id] ?? const <String>[]) {
-        if (!cats.contains(c)) cats.add(c);
-      }
-    }
-    // Sin gustos todavía (Lugares va antes): una mezcla variada de la ciudad.
-    if (cats.isEmpty) cats.addAll(["museum", "cafe", "park", "marketplace", "theatre", "viewpoint", "restaurant", "gallery", "bar", "bakery"]);
-    // Primero los que tienen foto propia; los demás salen con el color de su categoría (antes
-    // todos tenían «foto», porque a los que no la tenían se les ponía la de otro lugar)
-    final byCat = <String, List<Poi>>{
-      for (final c in cats)
-        c: [
-          ..._catalog.where((p) => p.category == c && p.hasOwnPhoto),
-          ..._catalog.where((p) => p.category == c && !p.hasOwnPhoto),
-        ],
-    };
-    final out = <Poi>[];
-    var round = 0;
-    while (out.length < 18 && byCat.values.any((l) => l.length > round)) {
-      for (final c in cats) {
-        final list = byCat[c]!;
-        if (round < list.length && !out.contains(list[round])) out.add(list[round]);
-        if (out.length >= 18) break;
-      }
-      round++;
-    }
-    return out;
-  }
-
   /// Detalle del lugar (foto, historia, ubicación…); desde ahí también se elige.
   void _openSeedPlace(Poi poi, int position) {
     PoiDetailDialog.show(
@@ -1121,20 +1061,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
       },
     );
   }
-
-  void _toggleSeed(Poi poi) => setState(() {
-        if (!_seedPlaceIds.remove(poi.poiId)) {
-          _seedPlaceIds.add(poi.poiId);
-          _seedNegativeIds.remove(poi.poiId);
-        }
-      });
-
-  void _toggleNegative(Poi poi) => setState(() {
-        if (!_seedNegativeIds.remove(poi.poiId)) {
-          _seedNegativeIds.add(poi.poiId);
-          _seedPlaceIds.remove(poi.poiId);
-        }
-      });
 
   /// Pares de categorías que se contrastan: elegir uno distingue más a una persona de otra que
   /// marcar lugares que a casi todos les gustan.
@@ -1179,7 +1105,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
 
   /// Mientras haya pares por contestar, el paso muestra solo el par.
   bool get _pairsActive {
-    if (_pairsSkipped) return false;
     final pairs = _contrastPlaces;
     return pairs.isNotEmpty && _pairIndex < pairs.length;
   }
@@ -1271,14 +1196,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
             ),
           ),
         ),
-        const SizedBox(height: 6),
-        Center(
-          child: TextButton(
-            onPressed: () => setState(() => _pairsSkipped = true),
-            child: Text("Buscar un lugar en específico",
-                style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.subtleText)),
-          ),
-        ),
       ],
     );
   }
@@ -1321,23 +1238,13 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
             shape: const StadiumBorder(),
           ),
         ),
-        const SizedBox(height: 8),
-        TextButton.icon(
-          onPressed: () => setState(() => _pairsSkipped = true),
-          icon: Icon(Icons.search_rounded, size: 18, color: OhtliColors.accentText),
-          label: Text("Buscar un lugar en específico",
-              style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
-        ),
         const SizedBox(height: 24),
       ],
     );
   }
 
   Widget _buildSeedPlacesStep(double width) {
-    final suggestions = _placeSuggestions;
-    final columns = width < 420 ? 2 : (width < 700 ? 3 : 4);
-    const spacing = 10.0;
-    final tileWidth = (width - spacing * (columns - 1)) / columns;
+    final waiting = _catalogLoading && _catalog.isEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1350,91 +1257,13 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           ),
           const SizedBox(height: 18),
           _buildContrastCard(width),
-        ] else if (!_pairsSkipped && _contrastPlaces.isNotEmpty) ...[
-          _buildPairsDone(),
-        ] else ...[
-        _buildStepHeader(
-          eyebrow: "Empecemos por los lugares",
-          title: "Busca un lugar",
-          description: "Uno que conozcas o quieras conocer. Si alguno no va contigo, márcalo con el pulgar abajo.",
-        ),
-        const SizedBox(height: 18),
-        TextField(
-          onChanged: (v) => setState(() => _placeQuery = v),
-          style: GoogleFonts.inter(color: OhtliColors.onyx),
-          decoration: InputDecoration(
-            hintText: "Busca un lugar que ya conozcas o quieras conocer",
-            hintStyle: GoogleFonts.inter(color: OhtliColors.subtleText, fontSize: 14),
-            prefixIcon: Icon(Icons.search_rounded, color: OhtliColors.accentText),
-            filled: true,
-            fillColor: OhtliColors.innerCardBg,
-            contentPadding: const EdgeInsets.symmetric(vertical: 14),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide(color: OhtliColors.cardBorder),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide(color: OhtliColors.cardBorder),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide(color: OhtliColors.accentText, width: 1.6),
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-        if (_placeQuery.trim().isEmpty)
-          Center(
-            child: TextButton.icon(
-              onPressed: () => setState(() => _pairsSkipped = false),
-              icon: Icon(Icons.compare_arrows_rounded, size: 18, color: OhtliColors.accentText),
-              label: Text("Volver a elegir entre dos",
-                  style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
-            ),
-          )
-        else ...[
-        _buildGroupLabel(
-          "Resultados",
-          trailing: _buildSelectionCounter(_seedPlaceIds.length),
-        ),
-        const SizedBox(height: 12),
-        if (_catalogLoading && _catalog.isEmpty)
+        ] else if (waiting)
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 40),
+            padding: EdgeInsets.symmetric(vertical: 60),
             child: Center(child: CircularProgressIndicator(color: OhtliColors.stormyTeal)),
           )
-        else if (suggestions.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Text(
-              _catalog.isEmpty
-                  ? "No pudimos cargar los lugares. Puedes seguir y guardarlos después desde Lugares."
-                  : "No encontramos lugares con ese nombre.",
-              style: GoogleFonts.inter(color: OhtliColors.subtleText),
-            ),
-          )
         else
-          Wrap(
-            spacing: spacing,
-            runSpacing: spacing,
-            children: [
-              for (final poi in suggestions)
-                SizedBox(
-                  width: tileWidth,
-                  child: _StaggerIn(index: suggestions.indexOf(poi), child: _SeedPlaceTile(
-                    poi: poi,
-                    selected: _seedPlaceIds.contains(poi.poiId),
-                    disliked: _seedNegativeIds.contains(poi.poiId),
-                    onTap: () => _toggleSeed(poi),
-                    onDislike: () => _toggleNegative(poi),
-                    onView: () => _openSeedPlace(poi, suggestions.indexOf(poi)),
-                  )),
-                ),
-            ],
-          ),
-        ],
-        ],
+          _buildPairsDone(),
       ],
     );
   }
@@ -2143,173 +1972,6 @@ class _ContrastOption extends StatelessWidget {
                         child: const SizedBox(width: 32, height: 32, child: Icon(Icons.visibility_outlined, size: 17, color: Colors.white)),
                       ),
                     ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Lugar del catálogo con foto, para elegir los primeros lugares.
-class _SeedPlaceTile extends StatelessWidget {
-  const _SeedPlaceTile({
-    required this.poi,
-    required this.selected,
-    required this.onTap,
-    required this.onView,
-    this.disliked = false,
-    this.onDislike,
-  });
-
-  final Poi poi;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onView;
-  // «No me late»: aleja el gusto de este lugar (opcional)
-  final bool disliked;
-  final VoidCallback? onDislike;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: poi.name,
-      child: Material(
-        color: OhtliColors.innerCardBg,
-        borderRadius: BorderRadius.circular(16),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: selected ? OhtliColors.accentText : (disliked ? OhtliColors.subtleText : OhtliColors.cardBorder),
-                width: selected || disliked ? 2 : 1,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AspectRatio(
-                  aspectRatio: 4 / 3,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      // Sin foto propia: el color y el ícono de su categoría
-                      Container(
-                        color: poi.categoryColor.withValues(alpha: 0.2),
-                        alignment: Alignment.center,
-                        child: Icon(poi.categoryIcon, size: 34, color: poi.categoryColor.withValues(alpha: 0.75)),
-                      ),
-                      if (poi.hasOwnPhoto)
-                        LayoutBuilder(
-                          builder: (context, c) => Image.network(
-                            CdmxPhotos.sized(poi.photoUrl, c.maxWidth, MediaQuery.devicePixelRatioOf(context)),
-                            fit: BoxFit.cover,
-                            excludeFromSemantics: true,
-                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                          ),
-                        ),
-                      Positioned(
-                        top: 8,
-                        right: 8,
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          width: 28,
-                          height: 28,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: selected ? OhtliColors.stormyTeal : Colors.black.withValues(alpha: 0.45),
-                            border: Border.all(color: Colors.white, width: 1.5),
-                          ),
-                          child: Icon(selected ? Icons.check_rounded : Icons.add_rounded, size: 17, color: Colors.white),
-                        ),
-                      ),
-                      if (disliked) Container(color: Colors.black.withValues(alpha: 0.35)),
-                      if (onDislike != null)
-                        Positioned(
-                          top: 8,
-                          left: 8,
-                          child: Semantics(
-                            button: true,
-                            selected: disliked,
-                            label: disliked ? 'Quitar «no me late» de ${poi.name}' : 'No me late ${poi.name}',
-                            excludeSemantics: true,
-                            child: Tooltip(
-                              message: 'No me late',
-                              child: Material(
-                                color: disliked ? OhtliColors.xoconostle : Colors.black.withValues(alpha: 0.45),
-                                shape: const CircleBorder(side: BorderSide(color: Colors.white, width: 1.5)),
-                                child: InkWell(
-                                  customBorder: const CircleBorder(),
-                                  onTap: onDislike,
-                                  child: const SizedBox(
-                                    width: 28,
-                                    height: 28,
-                                    child: Icon(Icons.thumb_down_alt_outlined, size: 15, color: Colors.white),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      // Ver el detalle sin marcarlo
-                      Positioned(
-                        left: 8,
-                        bottom: 8,
-                        child: Semantics(
-                          button: true,
-                          label: 'Ver ${poi.name}',
-                          excludeSemantics: true,
-                          child: Material(
-                            color: Colors.black.withValues(alpha: 0.55),
-                            shape: const StadiumBorder(),
-                            child: InkWell(
-                              customBorder: const StadiumBorder(),
-                              onTap: onView,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.visibility_outlined, size: 14, color: Colors.white),
-                                    const SizedBox(width: 5),
-                                    Text('Ver', style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        poi.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w700, color: OhtliColors.onyx),
-                      ),
-                      Text(
-                        poi.categoryDisplay,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.inter(fontSize: 11.5, color: OhtliColors.subtleText),
-                      ),
-                    ],
                   ),
                 ),
               ],
