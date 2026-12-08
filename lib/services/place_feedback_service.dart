@@ -19,6 +19,9 @@ const String kFeedbackPending = 'pending';
 const String kFeedbackApproved = 'approved';
 const String kFeedbackRejected = 'rejected';
 
+/// Un reporte que solo decía «Está repetido»: ya no espera en «Reportes», vive en «Posibles duplicados».
+const String kFeedbackInDuplicates = 'duplicates';
+
 /// 'missing' (falta) o 'wrong' (está incorrecto).
 const String kIssueMissing = 'missing';
 const String kIssueWrong = 'wrong';
@@ -173,6 +176,10 @@ class PlaceFeedback {
   final String? reviewNote;
   final DateTime? createdAt;
 
+  /// Lo que respondió el motor al llevar «Está repetido» a «Posibles duplicados» (`creado`, `sumado`,
+  /// `omitido:<razón>`); null si todavía no se intentó.
+  final String? duplicateOutcome;
+
   const PlaceFeedback({
     required this.id,
     required this.type,
@@ -186,10 +193,14 @@ class PlaceFeedback {
     this.note = '',
     this.reviewNote,
     this.createdAt,
+    this.duplicateOutcome,
   });
 
   bool get isPhoto => type == kFeedbackPhoto;
   bool get pending => status == kFeedbackPending;
+
+  /// Pendiente con «Está repetido» que todavía no se intentó llevar a «Posibles duplicados».
+  bool get duplicateToRoute => pending && duplicateOutcome == null && issues.any((i) => i.field == 'duplicate');
 
   factory PlaceFeedback.fromDoc(DocumentSnapshot<Map<String, dynamic>> doc) {
     final d = doc.data() ?? const {};
@@ -206,6 +217,7 @@ class PlaceFeedback {
       note: (d['note'] ?? '').toString(),
       reviewNote: d['reviewNote']?.toString(),
       createdAt: d['createdAt'] is Timestamp ? (d['createdAt'] as Timestamp).toDate() : null,
+      duplicateOutcome: d['duplicado']?.toString(),
     );
   }
 }
@@ -245,7 +257,7 @@ class PlaceFeedbackService {
     if (user == null) throw StateError('Inicia sesión para reportar un lugar.');
     if (issues.isEmpty) throw StateError('Marca qué falta o qué está mal.');
     final me = await GroupTripService.me();
-    await _col.add({
+    final ref = await _col.add({
       'type': kFeedbackReport,
       'poiId': poiId,
       'poiName': poiName,
@@ -256,8 +268,20 @@ class PlaceFeedbackService {
       'status': kFeedbackPending,
       'createdAt': FieldValue.serverTimestamp(),
     });
+    // «Está repetido» no espera en «Reportes»: el motor lo lleva directo a «Posibles duplicados».
+    // Si falla, el reporte queda pendiente y la bandeja del administrador lo reintenta.
+    if (issues.any((i) => i.field == 'duplicate')) {
+      try {
+        await routeDuplicate(ref.id);
+      } catch (_) {}
+    }
     return ContributionTitles.grant(user.uid, kTitleReporter);
   }
+
+  /// Lleva a «Posibles duplicados» un reporte pendiente con «Está repetido» (quien lo reportó o el
+  /// administrador). Devuelve la respuesta del motor: `status` y `duplicado`.
+  static Future<Map<String, dynamic>> routeDuplicate(String feedbackId) =>
+      PoiSuggestionService.postAdmin('/v1/place-feedback/$feedbackId/duplicate', const {});
 
   // --- Administrador ---
 
