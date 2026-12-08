@@ -1123,7 +1123,18 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     // «Ninguno de los dos»: otros dos de las mismas categorías; si ya no hay, el siguiente par
     void reroll() => setState(() {
           final (ca, cb) = _pairCats[_pairIndex];
-          final pair = _newPair(ca, cb);
+          var pair = _newPair(ca, cb);
+          // Sin más lugares con foto de esas categorías: otro contraste cualquiera
+          if (pair == null) {
+            final others = [..._contrastPairs]..shuffle(_pairRnd);
+            for (final (oa, ob) in others) {
+              pair = _newPair(oa, ob);
+              if (pair != null) {
+                _pairCats[_pairIndex] = (oa, ob);
+                break;
+              }
+            }
+          }
           if (pair == null) {
             _pairIndex++;
           } else {
@@ -1203,7 +1214,9 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   /// Al terminar los pares: cuántos se sumaron, otra ronda o buscar uno en específico.
   Widget _buildPairsDone() {
     final n = _seedPlaceIds.length;
-    return Column(
+    return SizedBox(
+      width: double.infinity,
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         const SizedBox(height: 24),
@@ -1234,12 +1247,14 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           label: Text("Ver otros dos", style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
           style: FilledButton.styleFrom(
             backgroundColor: OhtliColors.stormyTeal,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
             shape: const StadiumBorder(),
           ),
         ),
         const SizedBox(height: 24),
       ],
+      ),
     );
   }
 
