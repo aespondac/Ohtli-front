@@ -14,6 +14,7 @@ import '../construction_page.dart'; // RouteBackgroundPainter
 import '../../utils/friendly_errors.dart';
 import '../../models/poi_model.dart';
 import '../../services/saved_places.dart';
+import '../../services/onboarding_afines.dart';
 import '../../theme/cdmx_photos.dart';
 import '../places/places_page.dart';
 import '../../services/profile_directory.dart';
@@ -193,16 +194,21 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
 
   // Lugares (se guardan en "Mis lugares" y entran al vector de gustos)
   final List<String> _seedPlaceIds = [];
-  // Lugares marcados «no me late»: alejan el vector de gusto (no se excluyen)
-  final List<String> _seedNegativeIds = [];
-  // «¿Cuál te late más?»: par que se muestra (cuando llega a _pairCount, se oculta)
-  int _pairIndex = 0;
-  List<(Poi, Poi)>? _pairs;
-  // Categorías de cada par, para traer otros dos de las mismas al tocar «Ninguno»
-  final List<(String, String)> _pairCats = [];
-  // Lugares ya mostrados en los pares: no se repiten al recargar
+  // «¿Cuál te late más?»: 4 rondas; cada par es afín a lo que ya eligió. Los 4 elegidos van
+  // primero en _seedPlaceIds y no se pueden quitar: siempre moldean el vector de gusto.
+  static const int _pairRounds = 4;
+  final List<Poi> _chosen = [];
+  (Poi, Poi)? _pair;
+  bool _pairLoading = false;
+  // Afines pendientes de mostrar (de la última consulta al motor)
+  List<Poi> _afinesPool = const [];
+  // Lugares ya mostrados: no se repiten
   final Set<String> _pairShown = {};
   int _pairReroll = 0;
+  // Al terminar: 8 afines a su lugar más afín, y búsqueda para sumar más
+  List<Poi>? _grid;
+  bool _gridLoading = false;
+  String _placeQuery = '';
   List<Poi> _catalog = const [];
   bool _catalogLoading = false;
 
@@ -381,7 +387,6 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
       "atmosphere_preference": _selectedAtmosphere.toList(),
       if (_discoveryStyle != null) "discovery_style": _discoveryStyle,
       "seed_poi_ids": List<String>.from(_seedPlaceIds),
-      "seed_negative_ids": List<String>.from(_seedNegativeIds.where((id) => !_seedPlaceIds.contains(id))),
       "disliked_interests": _dislikedInterests.toList(),
       "accessibility_needs": _accessibilityNeeds,
       "free_bio": _bioController.text.trim(),
@@ -1050,12 +1055,11 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
       position: position,
       picked: _seedPlaceIds.contains(poi.poiId),
       onPick: (picked) {
-        if (!mounted) return;
+        if (!mounted || _chosen.any((c) => c.poiId == poi.poiId)) return;
         setState(() {
           _seedPlaceIds.remove(poi.poiId);
           if (picked) {
             _seedPlaceIds.add(poi.poiId);
-            _seedNegativeIds.remove(poi.poiId);
           }
         });
       },
@@ -1073,9 +1077,9 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     ("books", "bakery"),
   ];
 
-  late final math.Random _pairRnd = math.Random(FirebaseAuth.instance.currentUser?.uid.hashCode ?? 7);
+  late final math.Random _pairRnd = math.Random();
 
-  Poi? _pickForPair(String cat) {
+  Poi? _randomOf(String cat) {
     final list = _catalog
         .where((p) => p.category == cat && p.hasOwnPhoto && !_pairShown.contains(p.poiId))
         .take(40)
@@ -1083,120 +1087,168 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     return list.isEmpty ? null : list[_pairRnd.nextInt(list.length)];
   }
 
-  (Poi, Poi)? _newPair(String a, String b) {
-    final pa = _pickForPair(a), pb = _pickForPair(b);
-    if (pa == null || pb == null) return null;
-    _pairShown..add(pa.poiId)..add(pb.poiId);
-    return _pairRnd.nextBool() ? (pa, pb) : (pb, pa);
-  }
-
-  List<(Poi, Poi)> get _contrastPlaces {
-    if (_pairs != null || _catalog.isEmpty) return _pairs ?? const [];
-    final out = <(Poi, Poi)>[];
-    for (final (a, b) in _contrastPairs) {
-      final pair = _newPair(a, b);
-      if (pair == null) continue;
-      out.add(pair);
-      _pairCats.add((a, b));
+  /// Primer par (o sin respuesta del motor): dos categorías que se contrastan, al azar.
+  (Poi, Poi)? _randomPair() {
+    for (final (ca, cb) in [..._contrastPairs]..shuffle(_pairRnd)) {
+      final a = _randomOf(ca), b = _randomOf(cb);
+      if (a != null && b != null) return _pairRnd.nextBool() ? (a, b) : (b, a);
     }
-    _pairs = out;
-    return out;
+    return null;
   }
 
-  /// Mientras haya pares por contestar, el paso muestra solo el par.
-  bool get _pairsActive {
-    final pairs = _contrastPlaces;
-    return pairs.isNotEmpty && _pairIndex < pairs.length;
+  /// Dos afines de la reserva, de distinta categoría si se puede (para que elegir diga algo).
+  (Poi, Poi)? _pairFromPool() {
+    final pool = _afinesPool.where((p) => !_pairShown.contains(p.poiId)).toList();
+    if (pool.length < 2) return null;
+    final first = pool.first;
+    final second = pool.skip(1).firstWhere((p) => p.category != first.category, orElse: () => pool[1]);
+    return _pairRnd.nextBool() ? (first, second) : (second, first);
   }
 
-  Widget _buildContrastCard(double width) {
-    final pairs = _contrastPlaces;
-    final (a, b) = pairs[_pairIndex];
+  // Ya no hay lugares para armar otro par
+  bool _pairsExhausted = false;
+
+  void _showPair((Poi, Poi)? pair) {
+    _pair = pair;
+    _pairsExhausted = pair == null;
+    if (pair != null) _pairShown..add(pair.$1.poiId)..add(pair.$2.poiId);
+    _pairReroll++;
+  }
+
+  List<String> get _chosenRecentFirst => _chosen.reversed.map((p) => p.poiId).toList();
+
+  /// Siguiente par: el primero al azar; los demás, afines a lo que ya eligió.
+  Future<void> _nextPair() async {
+    if (_chosen.isEmpty) {
+      setState(() => _showPair(_randomPair()));
+      return;
+    }
+    var pair = _pairFromPool();
+    if (pair == null) {
+      setState(() => _pairLoading = true);
+      _afinesPool = await OnboardingAfines.fetch(_chosenRecentFirst, _pairShown, limit: 12);
+      if (!mounted) return;
+      pair = _pairFromPool() ?? _randomPair();
+    }
+    setState(() {
+      _pairLoading = false;
+      _showPair(pair);
+    });
+  }
+
+  Future<void> _choosePair(Poi p) async {
+    setState(() {
+      _chosen.add(p);
+      _seedPlaceIds.remove(p.poiId);
+      // Los elegidos en los pares van primero: el motor usa los primeros 12
+      _seedPlaceIds.insert(_chosen.length - 1, p.poiId);
+      _afinesPool = const []; // la siguiente consulta parte de esta elección
+    });
+    if (_chosen.length < _pairRounds) {
+      await _nextPair();
+    } else {
+      await _loadGrid();
+    }
+  }
+
+  Future<void> _loadGrid() async {
+    setState(() => _gridLoading = true);
+    final exclude = {..._pairShown, ..._chosen.map((c) => c.poiId)};
+    var grid = await OnboardingAfines.fetch(_chosenRecentFirst, exclude, limit: 8);
+    if (grid.isEmpty) {
+      // Sin motor: de la misma categoría que su lugar más afín
+      final top = _chosen.last;
+      grid = _catalog
+          .where((p) => p.hasOwnPhoto && !exclude.contains(p.poiId) && p.category == top.category)
+          .take(8)
+          .toList();
+    }
+    if (!mounted) return;
+    setState(() {
+      _grid = grid;
+      _gridLoading = false;
+    });
+  }
+
+  void _toggleExtra(Poi poi) => setState(() {
+        if (_chosen.any((c) => c.poiId == poi.poiId)) return;
+        if (!_seedPlaceIds.remove(poi.poiId)) _seedPlaceIds.add(poi.poiId);
+      });
+
+  List<Poi> get _searchResults {
+    final q = _norm(_placeQuery.trim());
+    if (q.length < 2) return const [];
+    return _catalog.where((p) => _norm(p.name).contains(q)).take(12).toList();
+  }
+
+  Widget _buildPairStep(double width) {
+    final pair = _pair;
     final optionHeight = width < 420 ? 230.0 : 300.0;
-    void choose(Poi p) => setState(() {
-          if (!_seedPlaceIds.contains(p.poiId)) {
-            _seedPlaceIds.add(p.poiId);
-            _seedNegativeIds.remove(p.poiId);
-          }
-          _pairIndex++;
-        });
-    // «Ninguno de los dos»: otros dos de las mismas categorías; si ya no hay, el siguiente par
-    void reroll() => setState(() {
-          final (ca, cb) = _pairCats[_pairIndex];
-          var pair = _newPair(ca, cb);
-          // Sin más lugares con foto de esas categorías: otro contraste cualquiera
-          if (pair == null) {
-            final others = [..._contrastPairs]..shuffle(_pairRnd);
-            for (final (oa, ob) in others) {
-              pair = _newPair(oa, ob);
-              if (pair != null) {
-                _pairCats[_pairIndex] = (oa, ob);
-                break;
-              }
-            }
-          }
-          if (pair == null) {
-            _pairIndex++;
-          } else {
-            _pairs![_pairIndex] = pair;
-            _pairReroll++;
-          }
-        });
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Text("Par ${_pairIndex + 1} de ${pairs.length}",
+            Text("Lugar ${_chosen.length + 1} de $_pairRounds",
                 style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700, color: OhtliColors.accentText)),
             const Spacer(),
-            for (var i = 0; i < pairs.length; i++)
+            for (var i = 0; i < _pairRounds; i++)
               AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
                 margin: const EdgeInsets.only(left: 4),
-                width: i == _pairIndex ? 18 : 7,
+                width: i == _chosen.length ? 18 : 7,
                 height: 7,
                 decoration: BoxDecoration(
-                  color: i <= _pairIndex ? OhtliColors.accentText : OhtliColors.cardBorder,
+                  color: i <= _chosen.length ? OhtliColors.accentText : OhtliColors.cardBorder,
                   borderRadius: BorderRadius.circular(4),
                 ),
               ),
           ],
         ),
         const SizedBox(height: 12),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 250),
-          child: Stack(
-            key: ValueKey('par-$_pairIndex-$_pairReroll'),
-            alignment: Alignment.center,
-            children: [
-              Row(
-                children: [
-                  Expanded(child: _ContrastOption(poi: a, height: optionHeight, onTap: () => choose(a), onView: () => _openSeedPlace(a, 0))),
-                  const SizedBox(width: 10),
-                  Expanded(child: _ContrastOption(poi: b, height: optionHeight, onTap: () => choose(b), onView: () => _openSeedPlace(b, 1))),
-                ],
-              ),
-              IgnorePointer(
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: OhtliColors.stormyTeal,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 2),
-                  ),
-                  child: Text("o", style: GoogleFonts.outfit(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white)),
+        if (_pairLoading || pair == null)
+          SizedBox(
+            height: optionHeight,
+            child: Center(
+              child: _pairsExhausted
+                  ? Text("No hay más lugares para comparar.", style: GoogleFonts.inter(color: OhtliColors.subtleText))
+                  : const CircularProgressIndicator(color: OhtliColors.stormyTeal),
+            ),
+          )
+        else
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 250),
+            child: Stack(
+              key: ValueKey('par-$_pairReroll'),
+              alignment: Alignment.center,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: _ContrastOption(poi: pair.$1, height: optionHeight, onTap: () => _choosePair(pair.$1), onView: () => _openSeedPlace(pair.$1, 0))),
+                    const SizedBox(width: 10),
+                    Expanded(child: _ContrastOption(poi: pair.$2, height: optionHeight, onTap: () => _choosePair(pair.$2), onView: () => _openSeedPlace(pair.$2, 1))),
+                  ],
                 ),
-              ),
-            ],
+                IgnorePointer(
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: OhtliColors.stormyTeal,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2),
+                    ),
+                    child: Text("o", style: GoogleFonts.outfit(fontSize: 17, fontWeight: FontWeight.w800, color: Colors.white)),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
         const SizedBox(height: 16),
         Center(
           child: OutlinedButton.icon(
-            onPressed: reroll,
+            onPressed: _pairLoading ? null : _nextPair,
             icon: Icon(Icons.refresh_rounded, size: 18, color: OhtliColors.accentText),
             label: Text("Ninguno de los dos",
                 style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: OhtliColors.accentText)),
@@ -1211,74 +1263,120 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     );
   }
 
-  /// Al terminar los pares: cuántos se sumaron, otra ronda o buscar uno en específico.
-  Widget _buildPairsDone() {
-    final n = _seedPlaceIds.length;
-    return SizedBox(
-      width: double.infinity,
-      child: Column(
-      crossAxisAlignment: CrossAxisAlignment.center,
+  Widget _buildPlacesGrid(List<Poi> pois, double width) {
+    final columns = width < 420 ? 2 : 4;
+    const spacing = 10.0;
+    final tileWidth = (width - spacing * (columns - 1)) / columns;
+    return Wrap(
+      spacing: spacing,
+      runSpacing: spacing,
       children: [
-        const SizedBox(height: 24),
-        Container(
-          width: 64,
-          height: 64,
-          decoration: BoxDecoration(color: OhtliColors.stormyTeal, shape: BoxShape.circle),
-          child: const Icon(Icons.check_rounded, size: 34, color: Colors.white),
+        for (final (i, poi) in pois.indexed)
+          SizedBox(
+            width: tileWidth,
+            child: _StaggerIn(
+              index: i,
+              child: _ContrastOption(
+                poi: poi,
+                height: 150,
+                selected: _seedPlaceIds.contains(poi.poiId),
+                onTap: () => _toggleExtra(poi),
+                onView: () => _openSeedPlace(poi, i),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildAfinesStep(double width) {
+    final top = _chosen.last;
+    final others = _chosen.sublist(0, _chosen.length - 1).reversed.toList();
+    final extras = _seedPlaceIds.length - _chosen.length;
+    final results = _searchResults;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildStepHeader(
+          eyebrow: "Tu lugar más afín",
+          title: top.name,
+          description: "Este y los otros que elegiste siempre cuentan para tu gusto.",
         ),
-        const SizedBox(height: 16),
-        Text(n == 0 ? "Listo" : (n == 1 ? "Listo, sumaste 1 lugar" : "Listo, sumaste $n lugares"),
-            textAlign: TextAlign.center,
-            style: GoogleFonts.outfit(fontSize: 24, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
-        const SizedBox(height: 6),
-        Text("Se guardaron en Mis lugares. Puedes seguir o elegir más.",
-            textAlign: TextAlign.center,
-            style: GoogleFonts.inter(fontSize: 14, color: OhtliColors.subtleText)),
-        const SizedBox(height: 22),
-        FilledButton.icon(
-          onPressed: () => setState(() {
-            // Otra ronda con lugares que no se han mostrado
-            _pairs = null;
-            _pairCats.clear();
-            _pairIndex = 0;
-            _pairReroll++;
-          }),
-          icon: const Icon(Icons.refresh_rounded, size: 18),
-          label: Text("Ver otros dos", style: GoogleFonts.inter(fontWeight: FontWeight.w700)),
-          style: FilledButton.styleFrom(
-            backgroundColor: OhtliColors.stormyTeal,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-            shape: const StadiumBorder(),
+        const SizedBox(height: 14),
+        _ContrastOption(poi: top, height: width < 420 ? 190 : 230, selected: true, onTap: () {}, onView: () => _openSeedPlace(top, 0)),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final p in others)
+              Chip(
+                avatar: Icon(Icons.check_circle_rounded, size: 18, color: OhtliColors.accentText),
+                label: Text(p.name, style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 24),
+        _buildGroupLabel("Parecidos a ${top.name}", trailing: _buildSelectionCounter(extras)),
+        const SizedBox(height: 4),
+        Text("Elige los que también te llamen.", style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText)),
+        const SizedBox(height: 12),
+        if (_gridLoading || _grid == null)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 40),
+            child: Center(child: CircularProgressIndicator(color: OhtliColors.stormyTeal)),
+          )
+        else
+          _buildPlacesGrid(_grid!, width),
+        const SizedBox(height: 24),
+        _buildGroupLabel("¿Falta alguno?"),
+        const SizedBox(height: 10),
+        TextField(
+          onChanged: (v) => setState(() => _placeQuery = v),
+          style: GoogleFonts.inter(color: OhtliColors.onyx),
+          decoration: InputDecoration(
+            hintText: "Busca un lugar para agregarlo",
+            hintStyle: GoogleFonts.inter(color: OhtliColors.subtleText, fontSize: 14),
+            prefixIcon: Icon(Icons.search_rounded, color: OhtliColors.accentText),
+            filled: true,
+            fillColor: OhtliColors.innerCardBg,
+            contentPadding: const EdgeInsets.symmetric(vertical: 14),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: OhtliColors.cardBorder)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: OhtliColors.cardBorder)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: OhtliColors.accentText, width: 1.6)),
           ),
         ),
-        const SizedBox(height: 24),
+        if (_placeQuery.trim().length >= 2) ...[
+          const SizedBox(height: 12),
+          if (results.isEmpty)
+            Text("No encontramos lugares con ese nombre.", style: GoogleFonts.inter(color: OhtliColors.subtleText))
+          else
+            _buildPlacesGrid(results, width),
+        ],
       ],
-      ),
     );
   }
 
   Widget _buildSeedPlacesStep(double width) {
-    final waiting = _catalogLoading && _catalog.isEmpty;
+    if (_chosen.length >= _pairRounds) return _buildAfinesStep(width);
+    if (_pair == null && !_pairLoading && !_pairsExhausted && _catalog.isNotEmpty) {
+      // Primer par en cuanto llega el catálogo
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pair == null && !_pairLoading && !_pairsExhausted) _nextPair();
+      });
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (_pairsActive) ...[
-          _buildStepHeader(
-            eyebrow: "Empecemos por los lugares",
-            title: "¿Cuál te late más?",
-            description:
-                "Toca el que prefieras; se guarda en Mis lugares. Si ninguno va contigo, te mostramos otros dos.",
-          ),
-          const SizedBox(height: 18),
-          _buildContrastCard(width),
-        ] else if (waiting)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 60),
-            child: Center(child: CircularProgressIndicator(color: OhtliColors.stormyTeal)),
-          )
-        else
-          _buildPairsDone(),
+        _buildStepHeader(
+          eyebrow: "Empecemos por los lugares",
+          title: "¿Cuál te late más?",
+          description: _chosen.isEmpty
+              ? "Toca el que prefieras. Con cada elección te mostramos dos más parecidos a lo que te gusta."
+              : "Estos se parecen a lo que elegiste. Toca el que más te llame.",
+        ),
+        const SizedBox(height: 18),
+        _buildPairStep(width),
       ],
     );
   }
@@ -1909,18 +2007,21 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
 
 /// Una de las dos opciones de «¿Cuál te late más?»: foto baja con el nombre encima.
 class _ContrastOption extends StatelessWidget {
-  const _ContrastOption({required this.poi, required this.height, required this.onTap, required this.onView});
+  const _ContrastOption({required this.poi, required this.height, required this.onTap, required this.onView, this.selected = false});
 
   final Poi poi;
   final double height;
   final VoidCallback onTap;
   final VoidCallback onView;
+  // Marcado (cuadrícula del final)
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
     return Semantics(
       button: true,
-      label: 'Me late más ${poi.name}',
+      selected: selected,
+      label: poi.name,
       child: Material(
         color: poi.categoryColor.withValues(alpha: 0.2),
         borderRadius: BorderRadius.circular(18),
@@ -1971,6 +2072,28 @@ class _ContrastOption extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (selected)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: OhtliColors.accentText, width: 3),
+                    ),
+                  ),
+                if (selected)
+                  Positioned(
+                    top: 10,
+                    left: 10,
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: OhtliColors.stormyTeal,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                      child: const Icon(Icons.check_rounded, size: 17, color: Colors.white),
+                    ),
+                  ),
                 Positioned(
                   top: 10,
                   right: 10,
