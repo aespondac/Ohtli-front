@@ -11,7 +11,8 @@ import '../../utils/friendly_errors.dart';
 import '../../widgets/ohtli_ui.dart';
 
 /// Fotos donadas y reportes de lugares (solo superusuario). Aprobar una foto la vuelve la foto
-/// del lugar; aprobar un reporte aplica los datos corregidos.
+/// del lugar. Los reportes solo se filtran aquí: se mandan a «Lugares por verificar» (donde se
+/// comparan con la ficha y se decide), se rechazan o, si dicen que no existe, se eliminan del catálogo.
 class PlaceFeedbackPage extends StatefulWidget {
   /// Solo fotos donadas ([kFeedbackPhoto]) o solo reportes ([kFeedbackReport]); null = las dos.
   final String? type;
@@ -115,125 +116,19 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
     await _run(f, 'Aprobando…', () => PlaceFeedbackService.approvePhoto(f), 'Listo: ${f.poiName} ya tiene la foto nueva.');
   }
 
-  Future<void> _approveReport(PlaceFeedback f) async {
-    // Lo que se puede aplicar directo en /pois, prellenado con lo que mandó la persona
-    final applicable = [
-      for (final i in f.issues)
-        if (placeFieldOf(i.field).applies != null) i,
-    ];
-    final controllers = {for (final i in applicable) i.field: TextEditingController(text: i.value)};
-    // Solo «Cerró definitivamente» marca el lugar como cerrado (temporal o mudanza se revisan a mano)
-    final closedReported = f.issues.any((i) => i.field == 'closed' && (i.extra['status'] ?? 'definitivo') == 'definitivo');
-    bool markClosed = closedReported;
-    // «Ya volvió a abrir»: al aprobar, el lugar deja de estar cerrado
-    final reopenReported = f.issues.any((i) => i.field == 'closed' && i.extra['status'] == 'reabrio');
-    bool markReopened = reopenReported;
-    // «Solo para adultos (+18)»: lo que dijo la persona ("si" | "no"); al aprobar se aplica si queda marcado
-    final adultReported = adultReportedLevel(f.issues);
-    bool markAdult = adultReported != null;
-    // Fechas en las que no abre (del horario reportado)
-    final closedDates = [
-      for (final i in f.issues)
-        if (i.field == 'opening_hours' && i.extra['closedDates'] is List) ...(i.extra['closedDates'] as List).map((e) => e.toString()),
-    ];
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          title: Text('Aprobar reporte de ${f.poiName}', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
-          content: SizedBox(
-            width: 480,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    applicable.isEmpty && !closedReported && adultReported == null
-                        ? 'Nada de esto se aplica solo: corrígelo a mano si hace falta y apruébalo para avisarle a ${f.byName}.'
-                        : 'Revisa los datos que se van a guardar en el lugar. Deja vacío lo que no quieras cambiar.',
-                    style: GoogleFonts.inter(fontSize: 13),
-                  ),
-                  if (f.issues.any((i) => i.field == 'duplicate')) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                        f.duplicateOutcome == 'creado' || f.duplicateOutcome == 'sumado'
-                            ? 'Lo de «Está repetido» ya está en «Posibles duplicados»: fusionar se decide ahí.'
-                            : 'Al aprobarlo, los lugares pasan a «Posibles duplicados»: fusionar se decide ahí.',
-                        style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600)),
-                  ],
-                  const SizedBox(height: 12),
-                  for (final i in applicable) ...[
-                    TextField(
-                      controller: controllers[i.field],
-                      keyboardType: i.field == 'price' ? TextInputType.number : TextInputType.text,
-                      decoration: InputDecoration(labelText: placeFieldOf(i.field).label, border: const OutlineInputBorder()),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  if (reopenReported)
-                    CheckboxListTile(
-                      value: markReopened,
-                      contentPadding: EdgeInsets.zero,
-                      onChanged: (v) => setD(() => markReopened = v ?? false),
-                      title: const Text('Marcar el lugar como abierto de nuevo'),
-                    ),
-                  if (adultReported != null)
-                    CheckboxListTile(
-                      key: const ValueKey('approve_solo_adultos'),
-                      value: markAdult,
-                      contentPadding: EdgeInsets.zero,
-                      onChanged: (v) => setD(() => markAdult = v ?? false),
-                      title: Text(adultReported == 'si'
-                          ? 'Marcar el lugar como solo para adultos (+18)'
-                          : 'Marcar que no es solo para adultos'),
-                      subtitle: const Text('Queda con fuente «comunidad».'),
-                    ),
-                  if (closedReported)
-                    CheckboxListTile(
-                      value: markClosed,
-                      contentPadding: EdgeInsets.zero,
-                      onChanged: (v) => setD(() => markClosed = v ?? false),
-                      title: const Text('Marcar el lugar como cerrado definitivamente'),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              style: ElevatedButton.styleFrom(backgroundColor: OhtliColors.stormyTeal, foregroundColor: Colors.white),
-              child: const Text('Aprobar y aplicar'),
-            ),
-          ],
-        ),
-      ),
-    );
-    final values = <String, dynamic>{};
-    for (final e in controllers.entries) {
-      final text = e.value.text.trim();
-      final target = placeFieldOf(e.key).applies!;
-      if (text.isEmpty) continue;
-      if (e.key == 'price') {
-        final n = double.tryParse(text.replaceAll(RegExp(r'[^0-9.]'), ''));
-        if (n != null) values[target] = n;
-      } else {
-        values[target] = text;
-      }
-    }
-    if (closedDates.isNotEmpty) values['closed_dates'] = closedDates;
-    if (markAdult && adultReported != null) values['solo_adultos_nivel'] = adultReported;
-    for (final c in controllers.values) {
-      c.dispose();
-    }
-    if (ok != true) return;
-    Object? duplicate;
-    await _run(f, 'Aplicando…', () async {
-      final res = await PlaceFeedbackService.approveReport(f, values, closed: markClosed, reopened: markReopened);
-      duplicate = res['duplicado'];
-    }, 'Reporte aprobado${values.isEmpty && !markClosed ? '' : ' y aplicado'}.', extra: () => duplicateOutcomeText(duplicate));
+  /// La bandeja de reportes es solo un prefiltro: el reporte pasa a «Lugares por verificar», donde se ve la
+  /// ficha completa con lo sugerido (antes y después) y se decide. Al decidir allá se le avisa a quien reportó.
+  Future<void> _sendToReview(PlaceFeedback f) async {
+    Map<String, dynamic> res = const {};
+    await _run(f, 'Mandando a revisar…', () async {
+      res = await PlaceFeedbackService.toReview(f);
+    }, 'Listo: ${f.poiName} está en «Lugares por verificar».', extra: () {
+      final suggested = res['sugerencias'] is List ? (res['sugerencias'] as List).length : 0;
+      final what = suggested == 0
+          ? ' No trae datos que proponer: revisa la ficha.'
+          : ' Trae ${suggested == 1 ? 'un dato' : '$suggested datos'} para comparar con la ficha.';
+      return what + duplicateOutcomeText(res['duplicado']);
+    });
   }
 
   /// «No existe o no es un lugar»: saca el lugar del catálogo (con respaldo; se puede deshacer).
@@ -303,13 +198,14 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
   }
 
   Future<void> _reject(PlaceFeedback f) async {
-    final controller = TextEditingController();
+    // Sin controlador que haya que desechar: desecharlo al cerrar rompía el campo durante la salida del diálogo.
+    var note = '';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(f.isPhoto ? '¿Rechazar la foto?' : '¿Rechazar el reporte?', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
         content: TextField(
-          controller: controller,
+          onChanged: (v) => note = v,
           decoration: const InputDecoration(labelText: 'Motivo (se le muestra a quien la mandó)', border: OutlineInputBorder()),
         ),
         actions: [
@@ -322,8 +218,6 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
         ],
       ),
     );
-    final note = controller.text;
-    controller.dispose();
     if (ok != true) return;
     await _run(f, 'Rechazando…', () => PlaceFeedbackService.reject(f, note: note), 'Rechazado.');
   }
@@ -382,7 +276,7 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
                   return PlaceFeedbackCard(
                     feedback: f,
                     busyLabel: _busy[f.id],
-                    onApprove: () => f.isPhoto ? _approvePhoto(f) : _approveReport(f),
+                    onApprove: () => f.isPhoto ? _approvePhoto(f) : _sendToReview(f),
                     onReject: () => _reject(f),
                     onRemovePlace: () => _removePlace(f),
                     onRestorePlace: () => _restorePlace(f),
@@ -433,6 +327,7 @@ class PlaceFeedbackCard extends StatelessWidget {
   });
   final PlaceFeedback feedback;
   final String? busyLabel;
+  /// Fotos: «Aprobar y usar». Reportes: «Mandar a revisar» (a «Lugares por verificar», donde se decide).
   final VoidCallback onApprove;
   final VoidCallback onReject;
 
@@ -489,6 +384,7 @@ class PlaceFeedbackCard extends StatelessWidget {
       kFeedbackApproved => ('Aprobado', OhtliColors.stormyTeal),
       kFeedbackRejected => ('Rechazado', OhtliColors.subtleText),
       kFeedbackInDuplicates => ('En duplicados', OhtliColors.stormyTeal),
+      kFeedbackInReview => ('En revisión', OhtliColors.stormyTeal),
       _ => ('Pendiente', OhtliColors.accent),
     };
     return OhtliSurface(
@@ -583,6 +479,19 @@ class PlaceFeedbackCard extends StatelessWidget {
               Text('«${f.note}»', style: GoogleFonts.inter(fontSize: 13, fontStyle: FontStyle.italic, color: OhtliColors.subtleText)),
             ],
           ],
+          if (f.inReview) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Icon(Icons.fact_check_outlined, size: 18, color: OhtliColors.stormyTeal),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text('Se decide en «Lugares por verificar», con la ficha completa y lo que sugirió.',
+                      style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: OhtliColors.stormyTeal)),
+                ),
+              ],
+            ),
+          ],
           if (!f.pending && (f.reviewNote ?? '').isNotEmpty) ...[
             const SizedBox(height: 8),
             Text('Motivo: ${f.reviewNote}', style: OhtliUi.body(size: 12.5)),
@@ -626,15 +535,18 @@ class PlaceFeedbackCard extends StatelessWidget {
                     spacing: 10,
                     runSpacing: 10,
                     children: [
-                      OhtliPrimaryButton(
-                        label: f.isPhoto ? 'Aprobar y usar' : 'Aprobar',
-                        icon: Icons.check_rounded,
-                        onPressed: onApprove,
-                      ),
+                      f.isPhoto
+                          ? OhtliPrimaryButton(label: 'Aprobar y usar', icon: Icons.check_rounded, onPressed: onApprove)
+                          : OhtliPrimaryButton(
+                              key: const ValueKey('send_to_review'),
+                              label: 'Mandar a revisar',
+                              icon: Icons.fact_check_outlined,
+                              onPressed: onApprove,
+                            ),
                       OhtliSecondaryButton(label: 'Rechazar', onPressed: onReject),
-                      // «No existe o no es un lugar»: cualquier reporte puede terminar así (p. ej. «Cerró
-                      // definitivamente» con «no es un lugar físico»); se resalta cuando lo dijo quien reportó.
-                      if (!f.isPhoto && onRemovePlace != null)
+                      // «Cerró, se mudó o no existe»: puede terminar en eliminarlo (p. ej. «Cerró definitivamente»
+                      // con «no es un lugar físico»); se resalta cuando dijo que no existe. Lo demás se decide al revisar.
+                      if (!f.isPhoto && f.reportsClosed && onRemovePlace != null)
                         f.saysNotExists
                             ? OhtliPrimaryButton(
                                 key: const ValueKey('remove_place'),

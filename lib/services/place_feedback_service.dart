@@ -22,6 +22,11 @@ const String kFeedbackRejected = 'rejected';
 /// Un reporte que solo decía «Está repetido»: ya no espera en «Reportes», vive en «Posibles duplicados».
 const String kFeedbackInDuplicates = 'duplicates';
 
+/// Un reporte que el administrador mandó a «Lugares por verificar» (la bandeja de reportes es solo un
+/// prefiltro): ahí se ve la ficha completa con lo sugerido y se decide. Al decidir, el motor lo cierra
+/// (aprobado o rechazado) y le avisa a quien reportó (api/admin_places.close_reviewed_reports).
+const String kFeedbackInReview = 'in_review';
+
 /// «Cerró o se mudó» → «No existe o no es un lugar» (extra.status). El administrador lo puede eliminar
 /// del catálogo desde el reporte (motor: api/admin_places.remove_reported_place).
 const String kClosedNotExists = 'no_existe';
@@ -223,6 +228,12 @@ class PlaceFeedback {
   bool get placeRemoved => removed != null && removed!['restaurado'] == null;
   bool get pending => status == kFeedbackPending;
 
+  /// Mandado a «Lugares por verificar»: se decide allá.
+  bool get inReview => status == kFeedbackInReview;
+
+  /// «Cerró, se mudó o no existe»: el único caso en que la bandeja ofrece «Eliminar del catálogo».
+  bool get reportsClosed => issues.any((i) => i.field == 'closed');
+
   /// Pendiente con «Está repetido» que todavía no se intentó llevar a «Posibles duplicados».
   bool get duplicateToRoute => pending && duplicateOutcome == null && issues.any((i) => i.field == 'duplicate');
 
@@ -325,14 +336,10 @@ class PlaceFeedbackService {
     await PoiSuggestionService.postAdmin('/v1/admin/place-feedback/${f.id}/approve', const {});
   }
 
-  /// Aprueba un reporte y aplica los datos corregidos ([values]: campo de /pois → valor; puede ir
-  /// vacío si se resolvió a mano). "Cerró definitivamente" marca el lugar como cerrado.
-  /// Devuelve la respuesta del motor (con `duplicado` si el aporte traía «Está repetido»).
-  static Future<Map<String, dynamic>> approveReport(PlaceFeedback f, Map<String, dynamic> values,
-      {bool closed = false, bool reopened = false}) {
-    return PoiSuggestionService.postAdmin(
-        '/v1/admin/place-feedback/${f.id}/approve', {'values': values, 'closed': closed, 'reopened': reopened});
-  }
+  /// Manda un reporte pendiente a «Lugares por verificar» (motor: api/admin_places.send_report_to_review).
+  /// Devuelve `status` (in_review), `poi_id`, `revision` y `sugerencias` (campo de la ficha → valor).
+  static Future<Map<String, dynamic>> toReview(PlaceFeedback f) =>
+      PoiSuggestionService.postAdmin('/v1/admin/place-feedback/${f.id}/to-review', const {});
 
   /// «No existe o no es un lugar»: elimina el lugar del catálogo (sale de la app, la búsqueda y las
   /// recomendaciones; el motor guarda un respaldo) y aprueba el reporte. [note]: por qué, para el registro.
