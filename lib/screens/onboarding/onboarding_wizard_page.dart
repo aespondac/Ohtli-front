@@ -1241,7 +1241,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           eyebrow: "Empecemos por los lugares",
           title: "¿Qué lugares te llaman?",
           description:
-              "Elige los que conoces o quieres conocer; toca «Ver» para conocer cada uno. Se guardan en Mis lugares y con ellos marcamos tus gustos en el siguiente paso. Si alguno no va contigo, márcalo con el pulgar abajo.",
+              "Elige los que conoces o quieres conocer; toca «Ver» para conocer cada uno. Se guardan en Mis lugares y nos dicen qué te gusta. Si alguno no va contigo, márcalo con el pulgar abajo.",
         ),
         const SizedBox(height: 18),
         if (_placeQuery.trim().isEmpty) _buildContrastCard(width),
