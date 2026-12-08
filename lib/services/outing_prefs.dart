@@ -41,6 +41,20 @@ class OutingPref {
     return out.isEmpty ? [fallback] : out;
   }
 
+  /// Solo lo que la persona eligió (vacía si no contestó): para no presentar el valor por
+  /// defecto como si fuera su respuesta.
+  List<String> readChosen(Map? profile) {
+    if (profile == null || (profile[listKey] == null && profile[legacyKey] == null)) return [];
+    return read(profile);
+  }
+
+  /// Como [write], pero sin respuesta no guarda nada (el motor no recibe un valor inventado).
+  Map<String, Object> writeChosen(Iterable<String> values) {
+    final list = values.where((v) => v.trim().isNotEmpty).toSet().toList();
+    if (list.isEmpty) return const {};
+    return {listKey: list, legacyKey: list.first};
+  }
+
   /// Campos a guardar para [values]: la lista y el valor único con la primera opción.
   Map<String, Object> write(Iterable<String> values) {
     final list = values.where((v) => v.trim().isNotEmpty).toSet().toList();

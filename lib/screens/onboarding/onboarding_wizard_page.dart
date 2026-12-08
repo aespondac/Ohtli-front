@@ -33,7 +33,7 @@ import '../../utils/web_helpers.dart';
 class OnboardingWizardPage extends StatefulWidget {
   /// Versión del cuestionario. Si app_config/onboarding.requiredVersion es mayor que la
   /// que completó la persona (onboarding_version), main.dart se lo vuelve a mostrar.
-  static const int currentVersion = 2;
+  static const int currentVersion = 3;
 
   final VoidCallback onCompleted;
 
@@ -191,13 +191,14 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
 
   // Paso 3: Dinámica Social y Nivel de Descubrimiento
   // Con quién, a qué hora, ritmo y cómo te mueves admiten varias opciones (en el orden en que se eligen)
-  final Set<String> _socialCompanions = {"pareja"};
+  // Sin respuesta preseleccionada (8-dic-2026): lo no contestado no se guarda como si lo hubiera dicho
+  final Set<String> _socialCompanions = {};
   String _discoveryStyle = "equilibrado";
-  final Set<String> _preferredTimeWindows = {"tarde"};
+  final Set<String> _preferredTimeWindows = {};
 
   // Paso 4: Ritmo, Movilidad, Presupuesto y Accesibilidad
-  final Set<String> _travelPaces = {"moderado"};
-  final Set<String> _transportPrefs = {"caminata"};
+  final Set<String> _travelPaces = {};
+  final Set<String> _transportPrefs = {};
   String _accessibilityNeeds = "estandar";
 
   // Paso 4: gasto promedio por salida (estimado con las respuestas; la persona lo ajusta)
@@ -205,6 +206,11 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
 
   // Paso 5: primeros lugares (se guardan en "Mis lugares" y entran al vector de gustos)
   final List<String> _seedPlaceIds = [];
+  // Lugares marcados «no me late»: alejan el vector de gusto (no se excluyen)
+  final List<String> _seedNegativeIds = [];
+  // «¿Cuál te late más?»: par que se muestra (cuando llega a _pairCount, se oculta)
+  int _pairIndex = 0;
+  List<(Poi, Poi)>? _pairs;
   List<Poi> _catalog = const [];
   bool _catalogLoading = false;
   String _placeQuery = '';
@@ -213,8 +219,12 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   final List<Map<String, dynamic>> _newAddresses = [];
   bool _addingAddress = false;
 
-  // Texto libre de versiones anteriores (ya no se pide; se conserva si existía)
+  // En una frase, qué le gusta (entra al vector de gusto; opcional)
   String _existingBio = '';
+  final TextEditingController _bioController = TextEditingController();
+
+  // Lo que no va con la persona (core/gustos_evitados.py del motor: castigo suave, no entra al vector)
+  final Set<String> _dislikedInterests = {};
 
   // Gustos prellenados con los lugares elegidos (solo si la persona no los ha tocado)
   bool _tastesTouched = false;
@@ -327,6 +337,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
               ..addAll((profile['atmosphere_preference'] as List).map((e) => e.toString()));
           }
           // Lista nueva o valor único de perfiles anteriores
+          // Solo lo que eligió: sin respuesta, la pregunta queda sin marcar
           for (final (pref, target) in [
             (OutingPref.companion, _socialCompanions),
             (OutingPref.timeWindow, _preferredTimeWindows),
@@ -335,7 +346,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           ]) {
             target
               ..clear()
-              ..addAll(pref.read(profile));
+              ..addAll(pref.readChosen(profile));
           }
           if (profile['discovery_style'] is String) {
             _discoveryStyle = profile['discovery_style'];
@@ -345,6 +356,17 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           }
           if (profile['free_bio'] is String) {
             _existingBio = profile['free_bio'];
+            _bioController.text = _existingBio;
+          }
+          if (profile['disliked_interests'] is List) {
+            _dislikedInterests
+              ..clear()
+              ..addAll((profile['disliked_interests'] as List).map((e) => e.toString()));
+          }
+          if (profile['seed_negative_ids'] is List) {
+            _seedNegativeIds
+              ..clear()
+              ..addAll((profile['seed_negative_ids'] as List).map((e) => e.toString()));
           }
           // Ya tenía gustos: no se reemplazan con los de los lugares
           _tastesTouched = _selectedCultural.isNotEmpty || _selectedCulinary.isNotEmpty;
@@ -364,6 +386,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
   @override
   void dispose() {
     _tagController.dispose();
+    _bioController.dispose();
     _firstNameController.dispose();
     _lastNameController.dispose();
     _tagDebounce?.cancel();
@@ -415,7 +438,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     final atmoLabels = _selectedAtmosphere.isEmpty
         ? "ambiente auténtico"
         : _selectedAtmosphere.join(", ");
-    final bio = _existingBio.trim();
+    final bio = _bioController.text.trim();
 
     return {
       "Eje 1 • Vocación Cultural y Gastronómica":
@@ -452,16 +475,18 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
       "cultural_interests": _selectedCultural.toList(),
       "culinary_interests": _selectedCulinary.toList(),
       "atmosphere_preference": _selectedAtmosphere.toList(),
-      ...OutingPref.companion.write(_socialCompanions),
+      ...OutingPref.companion.writeChosen(_socialCompanions),
       "discovery_style": _discoveryStyle,
-      ...OutingPref.timeWindow.write(_preferredTimeWindows),
-      ...OutingPref.pace.write(_travelPaces),
+      ...OutingPref.timeWindow.writeChosen(_preferredTimeWindows),
+      ...OutingPref.pace.writeChosen(_travelPaces),
       "budget_tier": _budgetTierFor(_avgBudget),
       "avg_budget_mxn": _avgBudget,
       "seed_poi_ids": List<String>.from(_seedPlaceIds),
-      ...OutingPref.transport.write(_transportPrefs),
+      "seed_negative_ids": List<String>.from(_seedNegativeIds.where((id) => !_seedPlaceIds.contains(id))),
+      "disliked_interests": _dislikedInterests.toList(),
+      ...OutingPref.transport.writeChosen(_transportPrefs),
       "accessibility_needs": _accessibilityNeeds,
-      "free_bio": _existingBio,
+      "free_bio": _bioController.text.trim(),
     };
 
     // Lugares y direcciones primero: no dependen del motor y no deben perderse si este falla
@@ -1111,7 +1136,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
     );
   }
 
-  // Grupo de selección múltiple con pastillas; siempre queda al menos una opción
+  // Grupo de selección múltiple con pastillas; se puede dejar sin respuesta (opcional)
   Widget _buildMultiChoiceGroup({
     required List<Map<String, dynamic>> options,
     required Set<String> selected,
@@ -1129,7 +1154,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           onTap: () => setState(() {
             if (!isSelected) {
               selected.add(id);
-            } else if (selected.length > 1) {
+            } else {
               selected.remove(id);
             }
           }),
@@ -1145,7 +1170,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         _buildStepHeader(
           eyebrow: "Tus salidas",
           title: "¿Cómo te gusta salir?",
-          description: "No es lo mismo recorrer la ciudad solo que con niños o con amigos de noche.",
+          description: "No es lo mismo recorrer la ciudad solo que con niños o con amigos de noche. Todo es opcional: lo que no contestes lo decides en cada viaje.",
         ),
         const SizedBox(height: 26),
         _buildGroupLabel("¿Con quién acostumbras recorrer la ciudad?", trailing: _buildMultiHint()),
@@ -1194,7 +1219,7 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         _buildStepHeader(
           eyebrow: "Ritmo y presupuesto",
           title: "¿A qué ritmo y cuánto gastas?",
-          description: "Calculamos un gasto promedio con lo que elegiste; ajústalo si quieres.",
+          description: "Opcional. Calculamos un gasto promedio con lo que elegiste; ajústalo si quieres.",
         ),
         const SizedBox(height: 26),
         _buildGroupLabel("Ritmo de la jornada", trailing: _buildMultiHint()),
@@ -1467,9 +1492,126 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         if (!mounted) return;
         setState(() {
           _seedPlaceIds.remove(poi.poiId);
-          if (picked) _seedPlaceIds.add(poi.poiId);
+          if (picked) {
+            _seedPlaceIds.add(poi.poiId);
+            _seedNegativeIds.remove(poi.poiId);
+          }
         });
       },
+    );
+  }
+
+  void _toggleSeed(Poi poi) => setState(() {
+        if (!_seedPlaceIds.remove(poi.poiId)) {
+          _seedPlaceIds.add(poi.poiId);
+          _seedNegativeIds.remove(poi.poiId);
+        }
+      });
+
+  void _toggleNegative(Poi poi) => setState(() {
+        if (!_seedNegativeIds.remove(poi.poiId)) {
+          _seedNegativeIds.add(poi.poiId);
+          _seedPlaceIds.remove(poi.poiId);
+        }
+      });
+
+  /// Pares de categorías que se contrastan: elegir uno distingue más a una persona de otra que
+  /// marcar lugares que a casi todos les gustan.
+  static const List<(String, String)> _contrastPairs = [
+    ("museum", "bar"),
+    ("park", "cafe"),
+    ("marketplace", "restaurant"),
+    ("gallery", "cantina"),
+    ("theatre", "viewpoint"),
+    ("books", "bakery"),
+  ];
+
+  List<(Poi, Poi)> get _contrastPlaces {
+    if (_pairs != null || _catalog.isEmpty) return _pairs ?? const [];
+    final rnd = math.Random(FirebaseAuth.instance.currentUser?.uid.hashCode ?? 7);
+    Poi? pick(String cat, Set<String> used) {
+      final list = _catalog.where((p) => p.category == cat && p.hasOwnPhoto && !used.contains(p.poiId)).take(12).toList();
+      return list.isEmpty ? null : list[rnd.nextInt(list.length)];
+    }
+    final used = <String>{};
+    final out = <(Poi, Poi)>[];
+    for (final (a, b) in _contrastPairs) {
+      final pa = pick(a, used), pb = pick(b, used);
+      if (pa == null || pb == null) continue;
+      used..add(pa.poiId)..add(pb.poiId);
+      out.add(rnd.nextBool() ? (pa, pb) : (pb, pa));
+    }
+    _pairs = out;
+    return out;
+  }
+
+  Widget _buildContrastCard(double width) {
+    final pairs = _contrastPlaces;
+    if (pairs.isEmpty || _pairIndex >= pairs.length) return const SizedBox.shrink();
+    final (a, b) = pairs[_pairIndex];
+    final tileWidth = ((width - 10) / 2).clamp(120.0, 260.0);
+    void choose(Poi? p) => setState(() {
+          if (p != null && !_seedPlaceIds.contains(p.poiId)) {
+            _seedPlaceIds.add(p.poiId);
+            _seedNegativeIds.remove(p.poiId);
+          }
+          _pairIndex++;
+        });
+    return Container(
+      margin: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: OhtliColors.accent.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: OhtliColors.accent.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text("¿Cuál te late más?",
+                    style: GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w800, color: OhtliColors.onyx)),
+              ),
+              Text("${_pairIndex + 1} de ${pairs.length}",
+                  style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w600, color: OhtliColors.subtleText)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text("Toca el que prefieras; se suma a tus lugares.",
+              style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText)),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final (i, p) in [(0, a), (1, b)])
+                SizedBox(
+                  key: ValueKey('par-$_pairIndex-$i'),
+                  width: tileWidth,
+                  child: _StaggerIn(
+                    index: i,
+                    child: _SeedPlaceTile(
+                      poi: p,
+                      selected: _seedPlaceIds.contains(p.poiId),
+                      onTap: () => choose(p),
+                      onView: () => _openSeedPlace(p, i),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => choose(null),
+              child: Text("Ninguno de los dos", style: GoogleFonts.inter(fontWeight: FontWeight.w600, color: OhtliColors.accentText)),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1485,9 +1627,10 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
           eyebrow: "Empecemos por los lugares",
           title: "¿Qué lugares te llaman?",
           description:
-              "Elige los que conoces o quieres conocer; toca «Ver» para conocer cada uno. Se guardan en Mis lugares y con ellos marcamos tus gustos en el siguiente paso.",
+              "Elige los que conoces o quieres conocer; toca «Ver» para conocer cada uno. Se guardan en Mis lugares y con ellos marcamos tus gustos en el siguiente paso. Si alguno no va contigo, márcalo con el pulgar abajo.",
         ),
         const SizedBox(height: 18),
+        if (_placeQuery.trim().isEmpty) _buildContrastCard(width),
         TextField(
           onChanged: (v) => setState(() => _placeQuery = v),
           style: GoogleFonts.inter(color: OhtliColors.onyx),
@@ -1544,9 +1687,9 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
                   child: _StaggerIn(index: suggestions.indexOf(poi), child: _SeedPlaceTile(
                     poi: poi,
                     selected: _seedPlaceIds.contains(poi.poiId),
-                    onTap: () => setState(() {
-                      if (!_seedPlaceIds.remove(poi.poiId)) _seedPlaceIds.add(poi.poiId);
-                    }),
+                    disliked: _seedNegativeIds.contains(poi.poiId),
+                    onTap: () => _toggleSeed(poi),
+                    onDislike: () => _toggleNegative(poi),
                     onView: () => _openSeedPlace(poi, suggestions.indexOf(poi)),
                   )),
                 ),
@@ -1903,9 +2046,68 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
         _buildGroupLabel("Ambiente", trailing: _buildSelectionCounter(_selectedAtmosphere.length)),
         const SizedBox(height: 12),
         grid(_atmosphereOptions, _selectedAtmosphere, OhtliColors.xoconostle),
+        const SizedBox(height: 28),
+        _buildGroupLabel("En una frase, ¿qué te gusta hacer en la ciudad?"),
+        const SizedBox(height: 6),
+        Text("Opcional. Con tus palabras distinguimos mejor tu gusto que con las casillas.",
+            style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText, height: 1.45)),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _bioController,
+          maxLength: 200,
+          minLines: 2,
+          maxLines: 4,
+          textCapitalization: TextCapitalization.sentences,
+          style: GoogleFonts.inter(color: OhtliColors.onyx),
+          decoration: InputDecoration(
+            hintText: "Ej.: perderme en librerías de viejo, cafés tranquilos y murales del Centro",
+            hintStyle: GoogleFonts.inter(color: OhtliColors.subtleText, fontSize: 14),
+            filled: true,
+            fillColor: OhtliColors.innerCardBg,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: OhtliColors.cardBorder)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: OhtliColors.cardBorder)),
+            focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(16), borderSide: BorderSide(color: OhtliColors.accentText, width: 1.6)),
+          ),
+        ),
+        const SizedBox(height: 20),
+        _buildGroupLabel("¿Algo que no va contigo?", trailing: _buildSelectionCounter(_dislikedInterests.length)),
+        const SizedBox(height: 6),
+        Text("Opcional. Lo proponemos menos, salvo que lo pidas para un viaje.",
+            style: GoogleFonts.inter(fontSize: 13, color: OhtliColors.subtleText, height: 1.45)),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final o in _dislikeOptions)
+              OhtliChoiceChip(
+                label: o.$2,
+                icon: o.$3,
+                selected: _dislikedInterests.contains(o.$1),
+                onTap: () => setState(() {
+                  if (!_dislikedInterests.remove(o.$1)) _dislikedInterests.add(o.$1);
+                }),
+              ),
+          ],
+        ),
       ],
     );
   }
+
+  /// Claves de core/gustos_evitados.py del motor (CATEGORIAS).
+  static const List<(String, String, IconData)> _dislikeOptions = [
+    ("bares_cantinas", "Bares y cantinas", Icons.sports_bar_outlined),
+    ("antros", "Antros", Icons.nightlife_outlined),
+    ("museos", "Museos y galerías", Icons.museum_outlined),
+    ("iglesias", "Iglesias y templos", Icons.church_outlined),
+    ("parques", "Parques y jardines", Icons.park_outlined),
+    ("comida_rapida", "Comida rápida", Icons.fastfood_outlined),
+    ("mercados", "Mercados", Icons.storefront_outlined),
+    ("teatro_cine", "Teatro y cine", Icons.theater_comedy_outlined),
+    ("arte_publico", "Monumentos y arte público", Icons.account_balance_outlined),
+    ("parques_tematicos", "Zoológicos y parques temáticos", Icons.attractions_outlined),
+  ];
 
   // ==========================================================
   // Paso: amigos en Ohtli
@@ -2516,12 +2718,22 @@ class _OnboardingWizardPageState extends State<OnboardingWizardPage> {
 
 /// Lugar del catálogo con foto, para elegir los primeros lugares.
 class _SeedPlaceTile extends StatelessWidget {
-  const _SeedPlaceTile({required this.poi, required this.selected, required this.onTap, required this.onView});
+  const _SeedPlaceTile({
+    required this.poi,
+    required this.selected,
+    required this.onTap,
+    required this.onView,
+    this.disliked = false,
+    this.onDislike,
+  });
 
   final Poi poi;
   final bool selected;
   final VoidCallback onTap;
   final VoidCallback onView;
+  // «No me late»: aleja el gusto de este lugar (opcional)
+  final bool disliked;
+  final VoidCallback? onDislike;
 
   @override
   Widget build(BuildContext context) {
@@ -2540,8 +2752,8 @@ class _SeedPlaceTile extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(16),
               border: Border.all(
-                color: selected ? OhtliColors.accentText : OhtliColors.cardBorder,
-                width: selected ? 2 : 1,
+                color: selected ? OhtliColors.accentText : (disliked ? OhtliColors.subtleText : OhtliColors.cardBorder),
+                width: selected || disliked ? 2 : 1,
               ),
             ),
             child: Column(
@@ -2582,6 +2794,34 @@ class _SeedPlaceTile extends StatelessWidget {
                           child: Icon(selected ? Icons.check_rounded : Icons.add_rounded, size: 17, color: Colors.white),
                         ),
                       ),
+                      if (disliked) Container(color: Colors.black.withValues(alpha: 0.35)),
+                      if (onDislike != null)
+                        Positioned(
+                          top: 8,
+                          left: 8,
+                          child: Semantics(
+                            button: true,
+                            selected: disliked,
+                            label: disliked ? 'Quitar «no me late» de ${poi.name}' : 'No me late ${poi.name}',
+                            excludeSemantics: true,
+                            child: Tooltip(
+                              message: 'No me late',
+                              child: Material(
+                                color: disliked ? OhtliColors.xoconostle : Colors.black.withValues(alpha: 0.45),
+                                shape: const CircleBorder(side: BorderSide(color: Colors.white, width: 1.5)),
+                                child: InkWell(
+                                  customBorder: const CircleBorder(),
+                                  onTap: onDislike,
+                                  child: const SizedBox(
+                                    width: 28,
+                                    height: 28,
+                                    child: Icon(Icons.thumb_down_alt_outlined, size: 15, color: Colors.white),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       // Ver el detalle sin marcarlo
                       Positioned(
                         left: 8,
