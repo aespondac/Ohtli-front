@@ -238,7 +238,8 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
 
   /// «No existe o no es un lugar»: saca el lugar del catálogo (con respaldo; se puede deshacer).
   Future<void> _removePlace(PlaceFeedback f) async {
-    final controller = TextEditingController(text: f.note.isNotEmpty ? f.note : f.issues.map((i) => i.value).where((v) => v.trim().isNotEmpty).join(' · '));
+    // Sin controlador que haya que desechar: desecharlo al cerrar rompía el campo durante la salida del diálogo.
+    var note = f.note.isNotEmpty ? f.note : f.issues.map((i) => i.value).where((v) => v.trim().isNotEmpty).join(' · ');
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -255,8 +256,9 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
                 style: GoogleFonts.inter(fontSize: 13),
               ),
               const SizedBox(height: 12),
-              TextField(
-                controller: controller,
+              TextFormField(
+                initialValue: note,
+                onChanged: (v) => note = v,
                 maxLines: 2,
                 decoration: const InputDecoration(labelText: 'Por qué (queda en el registro)', border: OutlineInputBorder()),
               ),
@@ -275,8 +277,6 @@ class _PlaceFeedbackPageState extends State<PlaceFeedbackPage> {
         ],
       ),
     );
-    final note = controller.text;
-    controller.dispose();
     if (ok != true) return;
     await _run(f, 'Eliminando del catálogo…', () => PlaceFeedbackService.removePlace(f, note: note),
         '${f.poiName} ya no está en el catálogo. El reporte quedó aprobado.');
