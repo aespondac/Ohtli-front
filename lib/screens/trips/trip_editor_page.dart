@@ -6208,6 +6208,8 @@ class _TripEditorPageState extends State<TripEditorPage> {
 
     final i = _idx(sid);
     final (a, b) = i >= 0 ? _placesAround(i) : (null, null);
+    // «Cómo llegar» en todos los traslados, también la salida del punto de partida y el regreso.
+    final ends = directionsEnds(_sections, i, _routeEnds);
     final SplitSection? transferSplit = i >= 0 ? splitBefore(_sections, i) : null;
     final mode = transferModeOf(t.mode);
 
@@ -6257,9 +6259,9 @@ class _TripEditorPageState extends State<TripEditorPage> {
               icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
               label: Text('Estimar con el mapa', style: GoogleFonts.inter(fontSize: 12.5, fontWeight: FontWeight.w700)),
             ),
-            if (a != null && b != null)
+            if (ends != null)
               OutlinedButton.icon(
-                onPressed: () => _showTransferDirections(sid, a, b, isDark),
+                onPressed: () => _showTransferDirections(sid, ends.from, ends.to, isDark),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: isDark ? Colors.white : OhtliColors.stormyTeal,
                   side: BorderSide(color: OhtliColors.stormyTeal.withValues(alpha: 0.5)),
@@ -6326,22 +6328,23 @@ class _TripEditorPageState extends State<TripEditorPage> {
     );
   }
 
-  /// "Cómo llegar" de un traslado: la ruta gratis del motor y la de Google Maps (si hay cupo). La que se
-  /// elija llena el tiempo, la distancia y las líneas del traslado.
-  void _showTransferDirections(String sid, PlaceSection from, PlaceSection to, bool isDark) {
+  /// "Cómo llegar" de un traslado: la ruta del motor de Ohtli y la de Google Maps (si hay cupo). La que
+  /// se elija llena el tiempo, la distancia y las líneas del traslado.
+  void _showTransferDirections(String sid, DirectionsStop from, DirectionsStop to, bool isDark) {
     final i = _idx(sid);
     if (i < 0 || _sections[i] is! TransferSection) return;
     final t = _sections[i] as TransferSection;
     showRouteDirectionsSheet(
       context,
-      fromLabel: from.title.trim().isEmpty ? 'Parada anterior' : from.title.trim(),
-      toLabel: to.title.trim().isEmpty ? 'Siguiente parada' : to.title.trim(),
-      origin: placeQuery(from),
-      destination: placeQuery(to),
-      fromPoint: from.lat != null && from.lng != null ? (lat: from.lat!, lng: from.lng!) : null,
-      toPoint: to.lat != null && to.lng != null ? (lat: to.lat!, lng: to.lng!) : null,
+      noticeScope: 'trip:${widget.trip.id}',
+      fromLabel: from.name,
+      toLabel: to.name,
+      origin: from.query,
+      destination: to.query,
+      fromPoint: from.point,
+      toPoint: to.point,
       modeId: t.mode,
-      departure: plannedDeparture(_travelDate, from.departureTime ?? from.arrivalTime),
+      departure: plannedDeparture(_travelDate, from.leaveAt),
       isDark: isDark,
       onUseRoute: (route) {
               _replaceTransfer(sid, (x) => x.copyWith(

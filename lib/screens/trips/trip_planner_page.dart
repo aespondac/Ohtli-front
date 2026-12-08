@@ -33,7 +33,9 @@ import '../../services/trip_service.dart';
 import '../../services/outing_prefs.dart';
 import '../../services/trip_transfers.dart';
 import '../../services/route_paths.dart' show LatLng, optionPieces;
-import '../../services/trip_endpoints.dart' show optionEndpointsOf;
+import '../../services/route_directions.dart' show plannedDeparture;
+import '../../widgets/route_directions_sheet.dart';
+import '../../services/trip_endpoints.dart' show kSameEndpointMeters, metersBetween, optionEndpointsOf;
 import '../../theme/cdmx_photos.dart';
 import '../../theme/colors.dart';
 import '../../widgets/ohtli_ui.dart';
@@ -326,9 +328,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   // lectura o la llamada falló; entonces se buscan las palabras de utils/mood_tags.dart.
   List<IntentInterest>? _readingInterests;
   String? _readingInterestsText;
-  // «Con indicaciones»: paso a paso del motor de Ohtli y, si hay cupo, de Google Maps (servicio
-  // externo); el aviso se muestra una vez
-  bool _wantsDirections = false;
   // Foco de cada menú de etiquetas (Ruta, Cuándo, Plan, Con quién): con él se usa con teclado
   final Map<String, FocusNode> _menuFocus = {};
   // Grupo «Admin» (solo superusuario): opciones del Agente Evaluador elegidas, por clave del motor
@@ -342,7 +341,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   double? _zoneRadiusKm;
   final Set<String> _avoidCategories = {};
   double? _stayFactor;
-  bool _directionsNoticeShown = false;
   List<(String, String)> _endpointIssues = [];
   bool _showAllDetail = false;
 
@@ -637,17 +635,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
   /// Etiquetas del estilo del día y las palabras que las delatan en el texto (utils/mood_tags.dart).
   static const Map<String, List<String>> _moodTagKeywords = kMoodTagKeywords;
 
-  static String _fold(String s) {
-    const from = 'áéíóúüñÁÉÍÓÚÜÑ';
-    const to = 'aeiouunaeiouun';
-    final b = StringBuffer();
-    for (final ch in s.toLowerCase().split('')) {
-      final i = from.indexOf(ch);
-      b.write(i >= 0 ? to[i] : ch);
-    }
-    return b.toString();
-  }
-
   /// Etiquetas que leyó el motor en lo que escribió la persona (`interests`, con su tramo). Si no hay
   /// lectura de este texto ni viene una en camino, o la llamada falló, se buscan sus palabras: por
   /// palabra completa y sin contar los tramos que la lectura marcó como lugar (inicio, final, zona,
@@ -759,6 +746,57 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         _optionsNote = note;
       });
     } catch (_) {}
+  }
+
+  /// Ubicación de una parada del motor (en la parada o en `location`), para «Cómo llegar».
+  static LatLng? _stopPoint(Map s) {
+    for (final raw in [s, s['location'], s['coords'], s['coordinates']]) {
+      if (raw is! Map) continue;
+      final lat = raw['lat'] ?? raw['latitude'], lng = raw['lng'] ?? raw['longitude'];
+      if (lat is num && lng is num) return (lat: lat.toDouble(), lng: lng.toDouble());
+    }
+    return null;
+  }
+
+  /// Día del plan: el de la solicitud (planes abiertos desde Mis viajes) o el del formulario.
+  DateTime get _planTravelDate =>
+      DateTime.tryParse((_routeRequest?['travel_date'] ?? '').toString()) ?? _selectedTravelDate;
+
+  /// «Cómo llegar» en un traslado del plan: la misma hoja que en los viajes (una ruta de Ohtli y una
+  /// de Google Maps). El aviso sale la primera vez en cada plan.
+  Widget _planDirectionsButton({
+    required String fromName,
+    required LatLng? from,
+    required String toName,
+    required LatLng? to,
+    required String modeId,
+    String? leaveAt,
+    required bool isDark,
+  }) {
+    String query(String name, LatLng? p) => p != null ? '${p.lat},${p.lng}' : '$name, Ciudad de México';
+    return TextButton.icon(
+      onPressed: () => showRouteDirectionsSheet(
+        context,
+        noticeScope: 'plan:${_activeJobId ?? 'nuevo'}',
+        fromLabel: fromName,
+        toLabel: toName,
+        origin: query(fromName, from),
+        destination: query(toName, to),
+        fromPoint: from,
+        toPoint: to,
+        modeId: normalizeTransferMode(modeId),
+        departure: plannedDeparture(_planTravelDate, leaveAt),
+        isDark: isDark,
+      ),
+      style: TextButton.styleFrom(
+        foregroundColor: isDark ? Color.lerp(OhtliColors.stormyTeal, Colors.white, 0.5) : OhtliColors.stormyTeal,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(0, 30),
+        visualDensity: VisualDensity.compact,
+      ),
+      icon: const Icon(Icons.directions_rounded, size: 15),
+      label: Text('Cómo llegar', style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w700)),
+    );
   }
 
   static LatLng? _latLngOf(Map<String, dynamic>? p) {
@@ -1347,7 +1385,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         startTime: _scheduleSet ? _fmtTime(_startTime!) : null,
         endTime: _scheduleSet ? _fmtTime(_endTime!) : null,
         requiredPoiIds: [for (final p in _requiredPlaces) p.poiId],
-        wantsDirections: _wantsDirections ? true : null,
         zoneName: _zoneName,
         zoneCenter: _zoneCenter,
         zoneRadiusKm: _zoneRadiusKm,
@@ -2992,62 +3029,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     }
   }
 
-  /// Indicaciones paso a paso (Ohtli y Google Maps): opción del formulario, desactivada por defecto.
-  /// Al activarla se muestra el aviso del servicio externo.
-  Widget _buildDirectionsToggle() {
-    return OhtliSurface(
-      radius: 18,
-      padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
-      child: SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        value: _wantsDirections,
-        activeThumbColor: OhtliColors.stormyTeal,
-        secondary: Icon(Icons.turn_right_rounded, color: OhtliColors.accentText),
-        title: Text('Indicaciones paso a paso',
-            style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: OhtliColors.onyx)),
-        subtitle: Text('De cada traslado: una ruta de Ohtli y otra de Google Maps (servicio externo). Sin ellas por defecto.',
-            style: OhtliUi.body(size: 12)),
-        onChanged: (v) {
-          setState(() => _wantsDirections = v);
-          if (v) _showDirectionsNotice();
-        },
-      ),
-    );
-  }
-
-  /// La primera vez que aparece la etiqueta «Con indicaciones»: aviso de que parte del paso a paso
-  /// lo ofrece un servicio externo (Google Maps).
-  Future<void> _maybeShowDirectionsNotice() async {
-    if (_directionsNoticeShown || !mounted) return;
-    if (!_customMoodController.chips.any((c) => c.kind == 'directions')) return;
-    await _showDirectionsNotice();
-  }
-
-  Future<void> _showDirectionsNotice() async {
-    if (_directionsNoticeShown || !mounted) return;
-    _directionsNoticeShown = true;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        icon: const Icon(Icons.turn_right_rounded, color: OhtliColors.stormyTeal),
-        title: Text('Indicaciones de un servicio externo', style: GoogleFonts.outfit(fontWeight: FontWeight.w800)),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Text(
-            'Cada traslado trae una ruta de Ohtli, hecha con datos abiertos (OpenStreetMap y el GTFS de la CDMX), '
-            'y otra de Google Maps, un servicio externo a Ohtli, mientras haya consultas disponibles en el mes. '
-            'Ninguna refleja siempre obras, cierres, cambios en el transporte o situaciones de riesgo, y Ohtli no '
-            'controla la información de terceros. Revisa el camino antes de salir y durante el recorrido.',
-            style: OhtliUi.body(size: 14),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Entendido')),
-        ],
-      ),
-    );
-  }
-
   void _insertPinned(PromptChip chip) {
     _customMoodController.insertChip(chip);
     _scheduleDetect();
@@ -4020,13 +4001,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
             kind: 'friend', text: t, label: f.name.split(' ').first, icon: Icons.person_rounded,
             photoUrl: f.photoUrl, friendUid: f.uid, warning: people.warnFor(mf)), 2));
     }
-    // Indicaciones paso a paso («con indicaciones», «paso a paso», «cómo llegar»)
-    final directions = RegExp(r'\b(con |y |quiero )?(indicaciones( paso a paso)?|paso a paso|como llegar)\b')
-        .firstMatch(_fold(plain));
-    if (directions != null) {
-      spans.add((directions.start, directions.end, (t) => PromptChip(
-            kind: 'directions', text: t, label: 'Con indicaciones', icon: Icons.turn_right_rounded), 2));
-    }
     final word = people.surpriseWord;
     if (word != null) {
       spans.add((word.$1, word.$2, (t) => PromptChip(
@@ -4045,13 +4019,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       if (kept.every((k) => sp.$2 <= k.$1 || sp.$1 >= k.$2)) kept.add(sp);
     }
     _customMoodController.applySpans([for (final k in kept) DetectedSpan(k.$1, k.$2, k.$3)]);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowDirectionsNotice());
     setState(() {
       _liveConflicts = conflicts;
       _people = people;
       _readingInterests = it?.interests;
       _readingInterestsText = plain;
-      if (_customMoodController.chips.any((c) => c.kind == 'directions')) _wantsDirections = true;
       final kinds = {for (final c in _customMoodController.chips) if (!c.pinned) c.kind};
       _endpointIssues = [for (final e in _endpointIssues) if (kinds.contains(e.$1)) e];
     });
@@ -4640,11 +4612,6 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           _buildGroupDeadlines(),
         ],
       ]),
-      if (_showAllDetail)
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          label('INDICACIONES'),
-          _buildDirectionsToggle(),
-        ]),
       if (_showAllDetail && (_requiredPlaces.isNotEmpty || _placesNotFound.isNotEmpty))
         Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           label('LUGARES QUE SÍ O SÍ QUIERES VISITAR'),
@@ -7706,6 +7673,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     }
 
     Widget walkConnector(int idx) {
+      final stop = rawStops[idx] as Map<String, dynamic>;
       final nextStop = rawStops[idx + 1] as Map<String, dynamic>;
       final nextWalkMins = (nextStop['travel_time_from_prev_mins'] as num?)?.toInt() ?? 10;
       final nextDistKm = (nextStop['travel_distance_from_prev_km'] as num?)?.toDouble() ?? 0.8;
@@ -7719,10 +7687,71 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
           children: [
             Icon(legMode.icon, size: 15, color: OhtliColors.stormyTeal),
             const SizedBox(width: 6),
-            Text(
-              '$nextWalkMins min · ${nextDistKm.toStringAsFixed(1)} km $legLabel'
-              '${legCost > 0 ? ' · ~\$${legCost.toStringAsFixed(0)}' : ''}',
-              style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: textSecondary),
+            Flexible(
+              child: Text(
+                '$nextWalkMins min · ${nextDistKm.toStringAsFixed(1)} km $legLabel'
+                '${legCost > 0 ? ' · ~\$${legCost.toStringAsFixed(0)}' : ''}',
+                style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: textSecondary),
+              ),
+            ),
+            const SizedBox(width: 4),
+            _planDirectionsButton(
+              fromName: (stop['name'] ?? 'Parada ${idx + 1}').toString(),
+              from: _stopPoint(stop),
+              toName: (nextStop['name'] ?? 'Parada ${idx + 2}').toString(),
+              to: _stopPoint(nextStop),
+              modeId: legMode.id,
+              leaveAt: (stop['departure_time'] ?? stop['arrival_time'])?.toString(),
+              isDark: isDark,
+            ),
+          ],
+        ),
+      );
+    }
+
+    // Salida del punto de partida a la primera parada (cuando es un punto aparte), con su «Cómo
+    // llegar»: el viaje guardado la lleva como primer traslado (ver departureLeg).
+    Widget? departureConnector() {
+      if (rawStops.isEmpty || rawStops.first is! Map) return null;
+      final first = rawStops.first as Map<String, dynamic>;
+      final mins = (first['travel_time_from_prev_mins'] as num?)?.toInt() ?? 0;
+      final km = (first['travel_distance_from_prev_km'] as num?)?.toDouble() ?? 0.0;
+      final start = _optionEndpoints(option).start;
+      final startPoint = _latLngOf(start);
+      final firstPoint = _stopPoint(first);
+      if (km <= 0.05 || startPoint == null) return null;
+      if (firstPoint != null &&
+          metersBetween(startPoint.lat, startPoint.lng, firstPoint.lat, firstPoint.lng) < kSameEndpointMeters) {
+        return null;
+      }
+      final legMode = plannerModeOf((first['transport_mode'] ?? option['transport_mode'])?.toString() ?? 'walking');
+      final cost = (first['transport_cost_mxn'] as num?)?.toDouble() ?? 0.0;
+      final arrival = parseClockMinutes(first['arrival_time']?.toString());
+      final leave = arrival == null || arrival < mins ? null : arrival - mins;
+      String two(int n) => n.toString().padLeft(2, '0');
+      return Padding(
+        padding: const EdgeInsets.only(left: 46, bottom: 8),
+        child: Row(
+          children: [
+            Icon(Icons.trip_origin_rounded, size: 15, color: OhtliColors.stormyTeal),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                'Salida desde ${(start?['name'] ?? 'el punto de partida')} · $mins min · ${km.toStringAsFixed(1)} km '
+                '${legMode.id == 'walking' ? 'a pie' : legMode.label.toLowerCase()}'
+                '${cost > 0 ? ' · ~\$${cost.toStringAsFixed(0)}' : ''}',
+                style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: textSecondary),
+              ),
+            ),
+            const SizedBox(width: 4),
+            _planDirectionsButton(
+              fromName: (start?['name'] ?? 'Punto de partida').toString(),
+              from: startPoint,
+              toName: (first['name'] ?? 'Parada 1').toString(),
+              to: firstPoint,
+              modeId: legMode.id,
+              leaveAt: leave == null ? null : '${two(leave ~/ 60)}:${two(leave % 60)}',
+              isDark: isDark,
             ),
           ],
         ),
@@ -7738,6 +7767,9 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
       final cost = (leg['transport_cost_mxn'] as num?)?.toDouble() ?? 0.0;
       final toOrigin = leg['to'] == 'origin';
       final where = toOrigin ? 'Regreso al punto de partida' : 'Llegada al punto final';
+      final last = rawStops.isEmpty ? null : rawStops.last as Map<String, dynamic>;
+      final end = _optionEndpoints(option).end;
+      final endPoint = _latLngOf(end);
       final how = km <= 0.05
           ? 'ya estás ahí'
           : '$mins min · ${km.toStringAsFixed(1)} km ${legMode.id == 'walking' ? 'a pie' : legMode.label.toLowerCase()}'
@@ -7754,6 +7786,18 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 style: GoogleFonts.inter(fontSize: 11.5, fontWeight: FontWeight.w600, color: textSecondary),
               ),
             ),
+            if (km > 0.05 && last != null && endPoint != null) ...[
+              const SizedBox(width: 4),
+              _planDirectionsButton(
+                fromName: (last['name'] ?? 'Última parada').toString(),
+                from: _stopPoint(last),
+                toName: (end?['name'] ?? (toOrigin ? 'Punto de partida' : 'Punto final')).toString(),
+                to: endPoint,
+                modeId: legMode.id,
+                leaveAt: (last['departure_time'] ?? last['arrival_time'])?.toString(),
+                isDark: isDark,
+              ),
+            ],
           ],
         ),
       );
@@ -7961,6 +8005,7 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
                 ),
         ),
         const SizedBox(height: 18),
+        ?departureConnector(),
         timeline,
         const SizedBox(height: 36),
         Center(

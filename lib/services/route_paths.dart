@@ -148,6 +148,48 @@ class LegRequest {
   return (from, to);
 }
 
+/// Un extremo de «Cómo llegar»: una parada o el inicio o fin del recorrido. [query] es lo que se
+/// le pasa a Google Maps (coordenadas si las hay; si no, el nombre) y [leaveAt], la hora de salida
+/// ("HH:mm") si se sabe.
+typedef DirectionsStop = ({String name, String query, LatLng? point, String? leaveAt});
+
+/// Los extremos de «Cómo llegar» del traslado [i]: sus paradas vecinas y, en la salida y el
+/// regreso, el inicio y el fin del recorrido ([ends]) cuando son un punto aparte de las paradas
+/// (el punto de partida de un plan, el regreso a casa). Null si le falta alguno. [coordsOf] da la
+/// ubicación de una parada (por defecto, su lat/lng).
+({DirectionsStop from, DirectionsStop to})? directionsEnds(
+  List<TripSection> sections,
+  int i,
+  RouteEndpoints ends, {
+  (double, double)? Function(PlaceSection p)? coordsOf,
+}) {
+  if (i < 0 || i >= sections.length || sections[i] is! TransferSection) return null;
+  final (prev, next) = transferEnds(sections, i);
+  final firstPlace = sections.indexWhere((s) => s is PlaceSection);
+  final lastPlace = sections.lastIndexWhere((s) => s is PlaceSection);
+  final bool beforeAll = firstPlace < 0 || i < firstPlace;
+  final bool afterAll = lastPlace < 0 || i > lastPlace;
+
+  DirectionsStop place(PlaceSection p, String fallback) {
+    final c = coordsOf != null ? coordsOf(p) : (p.lat != null && p.lng != null ? (p.lat!, p.lng!) : null);
+    final name = p.title.trim().isEmpty ? fallback : p.title.trim();
+    return (
+      name: name,
+      query: c != null ? '${c.$1},${c.$2}' : '$name, Ciudad de México',
+      point: c == null ? null : (lat: c.$1, lng: c.$2),
+      leaveAt: p.departureTime ?? p.arrivalTime,
+    );
+  }
+
+  DirectionsStop? point(RouteEndpoint? e) => (e == null || e.sectionId != null)
+      ? null
+      : (name: e.name, query: '${e.lat},${e.lng}', point: (lat: e.lat, lng: e.lng), leaveAt: null);
+
+  final from = prev != null ? place(prev, 'Parada anterior') : (beforeAll ? point(ends.start) : null);
+  final to = next != null ? place(next, 'Siguiente parada') : (afterAll ? point(ends.end) : null);
+  return from == null || to == null ? null : (from: from, to: to);
+}
+
 /// Los tramos cuyo trazo ya no corresponde (o nunca se trazó): sus paradas vecinas o su medio
 /// cambiaron. La salida y el regreso van del inicio ([start]) y al fin ([end]) del recorrido
 /// (ver [legEndpoints]); sin ellos, conservan los puntos que guardó su clave.

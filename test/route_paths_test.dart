@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:othli_front/models/trip_model.dart';
 import 'package:othli_front/services/route_paths.dart';
+import 'package:othli_front/services/trip_endpoints.dart' show routeEndpointsOf;
 
 PlaceSection p(String id, double lat, double lng) =>
     PlaceSection(id: id, title: id, description: '', rating: 0, mainPhotoUrl: '', secondaryPhotoUrls: const [], lat: lat, lng: lng);
@@ -405,6 +406,50 @@ void main() {
       ];
       final pieces = routePieces(sections);
       expect(pieces.map((x) => '${x.fromId}>${x.toId}'), ['A>B', 'A>C']);
+    });
+  });
+
+  group('«Cómo llegar» en todos los traslados', () {
+    // Ida y vuelta desde un punto de partida aparte: salida, tramo entre paradas y regreso.
+    final sections = <TripSection>[
+      TransferSection(id: 'salida', isEstimated: true),
+      PlaceSection(
+          id: 'A', title: 'Café de Tacuba', description: '', rating: 0, mainPhotoUrl: '', secondaryPhotoUrls: const [],
+          lat: 19.436, lng: -99.137, arrivalTime: '13:00', departureTime: '14:00'),
+      TransferSection(id: 'ab', isEstimated: true),
+      p('B', 19.48, -99.11),
+      TransferSection(id: 'regreso', isEstimated: true, notes: 'Regreso al punto de partida'),
+    ];
+    final ends = routeEndpointsOf(startPoint: {'name': 'ESCOM', 'lat': 19.504, 'lng': -99.146}, sections: sections);
+
+    test('la salida va del punto de partida a la primera parada', () {
+      final d = directionsEnds(sections, 0, ends)!;
+      expect(d.from.name, 'ESCOM');
+      expect(d.from.query, '19.504,-99.146');
+      expect(d.from.point, (lat: 19.504, lng: -99.146));
+      expect(d.to.name, 'Café de Tacuba');
+      expect(d.to.point, (lat: 19.436, lng: -99.137));
+    });
+
+    test('entre paradas, de una a otra y con la hora de salida', () {
+      final d = directionsEnds(sections, 2, ends)!;
+      expect(d.from.name, 'Café de Tacuba');
+      expect(d.from.leaveAt, '14:00');
+      expect(d.to.name, 'B');
+    });
+
+    test('el regreso va de la última parada al punto de partida', () {
+      final d = directionsEnds(sections, 4, ends)!;
+      expect(d.from.name, 'B');
+      expect(d.to.name, 'ESCOM');
+      expect(d.to.point, (lat: 19.504, lng: -99.146));
+    });
+
+    test('sin punto de partida aparte, la salida no tiene a dónde ir', () {
+      // El inicio es la primera parada: no hay tramo de salida que mostrar.
+      final noStart = routeEndpointsOf(sections: sections);
+      expect(directionsEnds(sections, 0, noStart), isNull);
+      expect(directionsEnds(sections, 1, ends), isNull, reason: 'no es un traslado');
     });
   });
 }

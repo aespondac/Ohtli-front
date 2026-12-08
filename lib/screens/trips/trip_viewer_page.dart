@@ -986,21 +986,41 @@ class _TripViewerPageState extends State<TripViewerPage> {
     return null;
   }
 
-  void _openDirectionsTo(PlaceSection p) {
-    FeedbackService.directions(_catalogPoiOf(p), surface: 'trip');
-    final c = _coordsOf(p);
-    final dest = c != null
-        ? '${c.$1},${c.$2}'
-        : Uri.encodeComponent('${p.title}, Ciudad de México');
-    final t = transferBefore(_sections, _sections.indexOf(p));
-    final travelMode = t != null ? transferModeOf(t.mode).googleTravelMode : 'walking';
-    web.window.open('https://www.google.com/maps/dir/?api=1&destination=$dest&travelmode=$travelMode', '_blank');
+  /// Plan o viaje para el aviso de «Cómo llegar» (sale la primera vez en cada uno).
+  String get _directionsScope => 'trip:${_trip?.id ?? widget.tripId ?? 'muestra'}';
+
+  /// Hoja «Cómo llegar» de un traslado ([t]) entre dos extremos (ver [directionsEnds]).
+  void _showDirections(TransferSection t, DirectionsStop from, DirectionsStop to, {PlaceSection? toPlace}) {
+    showRouteDirectionsSheet(
+      context,
+      noticeScope: _directionsScope,
+      fromLabel: from.name,
+      toLabel: to.name,
+      origin: from.query,
+      destination: to.query,
+      fromPoint: from.point,
+      toPoint: to.point,
+      modeId: t.mode,
+      departure: plannedDeparture(_trip?.travelDate, from.leaveAt),
+      isDark: _dark,
+      onOpenMaps: toPlace == null ? null : () => FeedbackService.directions(_catalogPoiOf(toPlace), surface: 'trip'),
+    );
   }
 
-  /// Ubicación de una parada para pedirle la ruta al motor (null si no tiene).
-  LatLng? _legPoint(PlaceSection p) {
+  /// «Cómo llegar» a la siguiente parada en el modo viaje: la misma hoja que en su traslado (desde
+  /// la parada anterior o el punto de partida). Sin traslado, Google Maps desde donde estés.
+  void _openDirectionsTo(PlaceSection p) {
+    FeedbackService.directions(_catalogPoiOf(p), surface: 'trip');
+    final t = transferBefore(_sections, _sections.indexOf(p));
+    final ends = t == null ? null : directionsEnds(_sections, _sections.indexOf(t), _routeEnds, coordsOf: _coordsOf);
+    if (t != null && ends != null) {
+      _showDirections(t, ends.from, ends.to);
+      return;
+    }
     final c = _coordsOf(p);
-    return c == null ? null : (lat: c.$1, lng: c.$2);
+    final dest = c != null ? '${c.$1},${c.$2}' : Uri.encodeComponent('${p.title}, Ciudad de México');
+    final travelMode = t != null ? transferModeOf(t.mode).googleTravelMode : 'walking';
+    web.window.open('https://www.google.com/maps/dir/?api=1&destination=$dest&travelmode=$travelMode', '_blank');
   }
 
   /// Bloque de traslado en la lectura: un conector compacto entre paradas.
@@ -1008,11 +1028,12 @@ class _TripViewerPageState extends State<TripViewerPage> {
     final mode = transferModeOf(t.mode);
     final i = _sections.indexOf(t);
     // Si el grupo va separado, el tramo sale de la parada anterior de su misma rama.
-    final (PlaceSection? from, PlaceSection? to) = i < 0 ? (null, null) : transferEnds(_sections, i);
+    final (_, PlaceSection? to) = i < 0 ? (null, null) : transferEnds(_sections, i);
     final bv = BranchView.of(_sections);
     final lane = bv.branchOf(t.id);
     final Color tint = lane == null ? OhtliColors.stormyTeal : branchColor(bv.indexOf(lane.id));
-    final bool canRoute = from != null && to != null;
+    // Todos los traslados llevan «Cómo llegar», también la salida del punto de partida y el regreso.
+    final ends = directionsEnds(_sections, i, _routeEnds, coordsOf: _coordsOf);
     final Color sub = isDark ? Colors.white60 : OhtliColors.subtleText;
 
     return Row(
@@ -1067,22 +1088,10 @@ class _TripViewerPageState extends State<TripViewerPage> {
                   const SizedBox(height: 4),
                   Text(t.notes.trim(), style: GoogleFonts.inter(fontSize: 13, height: 1.4, color: sub)),
                 ],
-                if (canRoute && !_isPreview)
+                if (ends != null)
                   TextButton.icon(
                     // La ruta del motor y la de Google Maps (si hay cupo), paso a paso, y el enlace a Google Maps.
-                    onPressed: () => showRouteDirectionsSheet(
-                      context,
-                      fromLabel: from.title.trim().isEmpty ? 'Parada anterior' : from.title.trim(),
-                      toLabel: to.title.trim().isEmpty ? 'Siguiente parada' : to.title.trim(),
-                      origin: placeQuery(from),
-                      destination: placeQuery(to),
-                      fromPoint: _legPoint(from),
-                      toPoint: _legPoint(to),
-                      modeId: t.mode,
-                      departure: plannedDeparture(_trip?.travelDate, from.departureTime ?? from.arrivalTime),
-                      isDark: isDark,
-                      onOpenMaps: () => FeedbackService.directions(_catalogPoiOf(to), surface: 'trip'),
-                    ),
+                    onPressed: () => _showDirections(t, ends.from, ends.to, toPlace: to),
                     style: TextButton.styleFrom(
                       foregroundColor: OhtliColors.stormyTeal,
                       padding: EdgeInsets.zero,
