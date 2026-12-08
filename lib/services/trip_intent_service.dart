@@ -311,7 +311,8 @@ class IntentFill {
   /// Texto listo para mostrar («En transporte público»).
   final String text;
 
-  /// `habitual` (lo que la persona suele pedir) o `defecto`.
+  /// `habitual` (lo que la persona suele pedir), `texto` (deducido de sus palabras: «cenar al
+  /// final» da un horario) o `defecto`. Una fuente desconocida cuenta como `defecto`.
   final String source;
 
   const IntentFill(this.field, this.value, this.text, this.source);
@@ -340,7 +341,7 @@ class IntentFill {
     final field = (raw['campo'] ?? '').toString();
     final text = (raw['texto'] ?? '').toString().trim();
     if (!fields.contains(field) || text.isEmpty) return null;
-    return IntentFill(field, raw['valor'], text, raw['fuente'] == 'habitual' ? 'habitual' : 'defecto');
+    return IntentFill(field, raw['valor'], text, const {'habitual', 'texto'}.contains(raw['fuente']) ? raw['fuente'] as String : 'defecto');
   }
 }
 

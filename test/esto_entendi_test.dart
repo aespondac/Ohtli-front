@@ -24,6 +24,13 @@ void main() {
     expect(it.fills.first.text, 'En transporte público');
     expect(it.fills.first.source, 'habitual');
     expect(it.fills.last.times, ('10:00', '17:30'));
+    // La fuente: habitual, texto (deducido de sus palabras) o defecto; una desconocida es defecto.
+    IntentFill src(Object? fuente) =>
+        IntentFill.fromJson({'campo': 'schedule', 'valor': ['15:00', '22:00'], 'texto': 'de 15:00 a 22:00', 'fuente': fuente})!;
+    expect(src('texto').source, 'texto');
+    expect(src('texto').times, ('15:00', '22:00'));
+    expect(src('otra').source, 'defecto');
+    expect(src(null).source, 'defecto');
     // Un motor que todavía no lo manda: lista vacía, nada que mostrar.
     expect(TripIntent.fromJson({'fields': {}}).fills, isEmpty);
     // Lo que la persona dejó como texto no borra el relleno.

@@ -68,7 +68,7 @@ class UnderstoodLine extends StatelessWidget {
         ),
         if (canEdit) ...[
           const SizedBox(height: 4),
-          Text('Lo subrayado lo elegimos por ti. Toca una parte para cambiarla.', style: OhtliUi.body(size: 12.5)),
+          Text('Lo subrayado no lo dijiste tal cual. Toca una parte para cambiarla.', style: OhtliUi.body(size: 12.5)),
         ],
       ],
     );

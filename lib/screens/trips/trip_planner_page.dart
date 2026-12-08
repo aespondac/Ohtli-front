@@ -4355,7 +4355,11 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
     return [
       for (final f in fills)
         UnderstoodPart(f.field, f.text,
-            hint: f.source == 'habitual' ? 'Es lo que sueles pedir. Toca para cambiarlo.' : 'Lo elegimos por ti. Toca para cambiarlo.',
+            hint: switch (f.source) {
+              'habitual' => 'Es lo que sueles pedir. Toca para cambiarlo.',
+              'texto' => 'Lo dedujimos de lo que escribiste. Toca para cambiarlo.',
+              _ => 'Lo elegimos por ti. Toca para cambiarlo.',
+            },
             onTap: () => _openFill(f)),
       if (_prefilled.contains('origin') && _selectedOriginName.trim().isNotEmpty && !_askFields.contains('endpoints'))
         UnderstoodPart('origin', 'desde ${_selectedOriginName.trim()}',
