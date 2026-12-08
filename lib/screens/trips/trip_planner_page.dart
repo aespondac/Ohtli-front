@@ -35,7 +35,7 @@ import '../../services/trip_transfers.dart';
 import '../../services/route_paths.dart' show LatLng, optionPieces;
 import '../../services/route_directions.dart' show plannedDeparture;
 import '../../widgets/route_directions_sheet.dart';
-import '../../services/trip_endpoints.dart' show kSameEndpointMeters, metersBetween, optionEndpointsOf;
+import '../../services/trip_endpoints.dart' show kSameEndpointMeters, metersBetween, optionEndpointsOf, optionGoogleMapsUrl;
 import '../../theme/cdmx_photos.dart';
 import '../../theme/colors.dart';
 import '../../widgets/ohtli_ui.dart';
@@ -7344,34 +7344,10 @@ class _TripPlannerPageState extends State<TripPlannerPage> with SingleTickerProv
         (option['osm_route'] is Map ? (option['osm_route']['total_distance_km'] as num?)?.toDouble() : null) ??
         rawStops.fold<double>(0.0, (acc, s) => acc + (s is Map ? ((s['travel_distance_from_prev_km'] as num?)?.toDouble() ?? 0.0) : 0.0));
 
-    // Enlace opcional a Google Maps con las paradas como waypoints
-    final waypointNames = <String>[];
-    for (int i = 0; i < rawStops.length; i++) {
-      final s = rawStops[i] as Map<String, dynamic>;
-      final stopName = (s['name'] ?? 'Parada ${i + 1}').toString();
-      double? lat = (s['lat'] as num?)?.toDouble() ?? (s['latitude'] as num?)?.toDouble();
-      double? lng = (s['lng'] as num?)?.toDouble() ?? (s['longitude'] as num?)?.toDouble();
-      final loc = s['location'] ?? s['coords'] ?? s['coordinates'];
-      if (loc != null) {
-        if (loc is Map) {
-          lat ??= (loc['lat'] as num?)?.toDouble() ?? (loc['latitude'] as num?)?.toDouble();
-          lng ??= (loc['lng'] as num?)?.toDouble() ?? (loc['longitude'] as num?)?.toDouble();
-        } else {
-          try {
-            lat ??= (loc as dynamic).latitude as double?;
-            lng ??= (loc as dynamic).longitude as double?;
-          } catch (_) {}
-        }
-      }
-      waypointNames.add(lat != null && lng != null ? '$lat,$lng' : Uri.encodeComponent('$stopName, CDMX'));
-    }
-    String googleMapsDirectionsUrl = '';
-    if (waypointNames.isNotEmpty) {
-      final waypoints = waypointNames.length > 2 ? waypointNames.sublist(1, waypointNames.length - 1).join('|') : '';
-      googleMapsDirectionsUrl = 'https://www.google.com/maps/dir/?api=1&origin=${waypointNames.first}'
-          '&destination=${waypointNames.last}${waypoints.isNotEmpty ? '&waypoints=$waypoints' : ''}'
-          '&travelmode=${optionMode.googleTravelMode}';
-    }
+    // Enlace a Google Maps de todo el recorrido: del punto de partida al punto final por las paradas
+    final optionEnds = _optionEndpoints(option);
+    final googleMapsDirectionsUrl = optionGoogleMapsUrl(
+        route: rawStops, start: optionEnds.start, end: optionEnds.end, travelMode: optionMode.googleTravelMode);
 
     final textPrimary = isDark ? Colors.white : OhtliColors.onyx;
     final textSecondary = isDark ? Colors.white70 : OhtliColors.subtleText;

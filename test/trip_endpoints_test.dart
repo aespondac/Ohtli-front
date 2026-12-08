@@ -156,5 +156,54 @@ void main() {
       expect(e.end, isNull);
     });
   });
-}
 
+  group('enlace a Google Maps de una alternativa', () {
+    const escom = {'lat': 19.504, 'lng': -99.146};
+    final route = [
+      {'name': 'Bellas Artes', 'lat': 19.4352, 'lng': -99.1412},
+      {'name': 'Museo Frida Kahlo', 'location': {'lat': 19.3551, 'lng': -99.1626}},
+    ];
+
+    test('ruta abierta: del inicio a las paradas y al punto final', () {
+      final url = optionGoogleMapsUrl(route: route, start: escom, end: zocalo, travelMode: 'transit');
+      expect(url, contains('origin=19.504,-99.146'));
+      expect(url, contains('destination=19.4326,-99.1332'));
+      expect(url, contains('waypoints=19.4352,-99.1412|19.3551,-99.1626'));
+      expect(url, endsWith('&travelmode=transit'));
+    });
+
+    test('ida y vuelta: sale y regresa al mismo punto', () {
+      final url = optionGoogleMapsUrl(route: route, start: escom, end: escom, travelMode: 'walking');
+      expect(url, contains('origin=19.504,-99.146'));
+      expect(url, contains('destination=19.504,-99.146'));
+      expect(url, contains('waypoints=19.4352,-99.1412|19.3551,-99.1626'));
+    });
+
+    test('una parada con punto final: no se queda en la parada', () {
+      final url = optionGoogleMapsUrl(route: [route.first], start: escom, end: coyoacan, travelMode: 'driving');
+      expect(url, contains('origin=19.504,-99.146'));
+      expect(url, contains('destination=19.3497,-99.1622'));
+      expect(url, contains('waypoints=19.4352,-99.1412'));
+    });
+
+    test('inicio y fin en las paradas: no se repiten', () {
+      final url = optionGoogleMapsUrl(
+          route: route, start: {'lat': 19.4352, 'lng': -99.1412}, end: {'lat': 19.3551, 'lng': -99.1626}, travelMode: 'walking');
+      expect(url, contains('origin=19.4352,-99.1412'));
+      expect(url, contains('destination=19.3551,-99.1626'));
+      expect(url, isNot(contains('waypoints')));
+    });
+
+    test('una sola parada sin inicio ni fin: Google parte de donde esté la persona', () {
+      final url = optionGoogleMapsUrl(route: [route.first], travelMode: 'walking');
+      expect(url, isNot(contains('origin=')));
+      expect(url, contains('destination=19.4352,-99.1412'));
+    });
+
+    test('parada sin coordenadas: va por nombre; sin paradas, vacío', () {
+      expect(optionGoogleMapsUrl(route: [{'name': 'Mercado de Jamaica'}], end: zocalo, travelMode: 'walking'),
+          contains('origin=Mercado%20de%20Jamaica%2C%20CDMX'));
+      expect(optionGoogleMapsUrl(route: const [], start: escom, travelMode: 'walking'), isEmpty);
+    });
+  });
+}

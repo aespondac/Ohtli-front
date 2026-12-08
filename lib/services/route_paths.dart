@@ -185,8 +185,23 @@ typedef DirectionsStop = ({String name, String query, LatLng? point, String? lea
       ? null
       : (name: e.name, query: '${e.lat},${e.lng}', point: (lat: e.lat, lng: e.lng), leaveAt: null);
 
-  final from = prev != null ? place(prev, 'Parada anterior') : (beforeAll ? point(ends.start) : null);
-  final to = next != null ? place(next, 'Siguiente parada') : (afterAll ? point(ends.end) : null);
+  // Viajes que no guardan su inicio o fin (startPoint/endPoint): los puntos con que se trazó el
+  // tramo (su clave), como en el mapa.
+  final t = sections[i] as TransferSection;
+  final stored = legEnds(t.pathKey);
+  DirectionsStop? storedPoint(LatLng? p, RouteEndpoint? saved, String name) => (p == null || (saved != null && !saved.derived))
+      ? null
+      : (name: name, query: '${p.lat},${p.lng}', point: p, leaveAt: null);
+
+  final from = prev != null
+      ? place(prev, 'Parada anterior')
+      : (beforeAll ? point(ends.start) ?? storedPoint(stored?.$1, ends.start, 'Punto de partida') : null);
+  final to = next != null
+      ? place(next, 'Siguiente parada')
+      : (afterAll
+          ? point(ends.end) ??
+              storedPoint(stored?.$2, ends.end, t.notes.contains('Regreso') ? 'Punto de partida' : 'Punto final')
+          : null);
   return from == null || to == null ? null : (from: from, to: to);
 }
 

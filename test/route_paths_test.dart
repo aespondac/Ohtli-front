@@ -452,4 +452,40 @@ void main() {
       expect(directionsEnds(sections, 1, ends), isNull, reason: 'no es un traslado');
     });
   });
+
+  group('«Cómo llegar» sin inicio ni fin guardados', () {
+    // Viajes viejos sin startPoint/endPoint: los extremos salen de la clave con que se trazó.
+    const escom = (lat: 19.504, lng: -99.146);
+    const zocalo = (lat: 19.4326, lng: -99.1332);
+    final a = p('A', 19.436, -99.137), b = p('B', 19.48, -99.11);
+    final sections = <TripSection>[
+      TransferSection(id: 'salida', isEstimated: true, pathKey: legKey(escom, (lat: 19.436, lng: -99.137), 'walk')),
+      a,
+      TransferSection(id: 'ab', isEstimated: true),
+      b,
+      TransferSection(id: 'final', isEstimated: true, pathKey: legKey((lat: 19.48, lng: -99.11), zocalo, 'walk')),
+    ];
+
+    test('la salida y el último tramo usan los puntos con que se trazaron', () {
+      final ends = routeEndpointsOf(sections: sections);
+      final salida = directionsEnds(sections, 0, ends)!;
+      expect(salida.from.name, 'Punto de partida');
+      expect(salida.from.point, escom);
+      expect(salida.to.name, 'A');
+      final fin = directionsEnds(sections, 4, ends)!;
+      expect(fin.from.name, 'B');
+      expect(fin.to.name, 'Punto final');
+      expect(fin.to.point, zocalo);
+    });
+
+    test('un inicio o fin elegido a propósito manda sobre la clave', () {
+      final ends = routeEndpointsOf(startPoint: {'name': 'Casa', 'lat': 19.3, 'lng': -99.2}, sections: sections);
+      expect(directionsEnds(sections, 0, ends)!.from.name, 'Casa');
+    });
+
+    test('sin clave ni punto aparte, el último tramo no tiene a dónde ir', () {
+      final sinClave = [...sections.take(4), TransferSection(id: 'final', isEstimated: true)];
+      expect(directionsEnds(sinClave, 4, routeEndpointsOf(sections: sinClave)), isNull);
+    });
+  });
 }

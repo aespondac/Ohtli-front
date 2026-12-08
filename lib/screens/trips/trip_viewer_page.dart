@@ -1131,6 +1131,20 @@ class _TripViewerPageState extends State<TripViewerPage> {
     }
     final done = places.where((p) => p.arrivedAt != null || _visited.contains(p.id)).length;
     final PlaceSection? focus = here ?? next;
+    // Sin siguiente parada: el traslado que queda tras la última (al punto final o de regreso).
+    ({TransferSection t, ({DirectionsStop from, DirectionsStop to}) ends})? lastLeg;
+    if (next == null) {
+      final lastPlace = _sections.lastIndexWhere((s) => s is PlaceSection);
+      for (int i = _sections.length - 1; i > lastPlace && lastPlace >= 0; i--) {
+        final s = _sections[i];
+        if (s is TransferSection) {
+          final e = directionsEnds(_sections, i, _routeEnds, coordsOf: _coordsOf);
+          if (e != null) lastLeg = (t: s, ends: e);
+          break;
+        }
+      }
+    }
+    final finalLeg = lastLeg;
 
     Widget chip(IconData icon, String label, Future<void> Function() onTap) => ActionChip(
           avatar: Icon(icon, size: 16, color: isDark ? Color.lerp(OhtliColors.stormyTeal, Colors.white, 0.45) : OhtliColors.stormyTeal),
@@ -1336,6 +1350,19 @@ class _TripViewerPageState extends State<TripViewerPage> {
             ),
             icon: const Icon(Icons.directions_rounded, size: 18),
             label: Text('Ruta a la siguiente', style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
+          )
+        else if (finalLeg != null)
+          // En la última parada: el tramo al punto final o de regreso al inicio.
+          OutlinedButton.icon(
+            onPressed: () => _showDirections(finalLeg.t, finalLeg.ends.from, finalLeg.ends.to),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: isDark ? Color.lerp(OhtliColors.stormyTeal, Colors.white, 0.5) : OhtliColors.stormyTeal,
+              side: const BorderSide(color: OhtliColors.stormyTeal),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            icon: const Icon(Icons.directions_rounded, size: 18),
+            label: Text(_routeEnds.roundTrip ? 'Ruta de regreso' : 'Ruta al punto final',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
           ),
       ]));
       if (edit) {

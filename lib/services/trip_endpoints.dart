@@ -178,3 +178,48 @@ const Set<String> kTopologiesWithoutOwnEnd = {'radio', 'libre', 'anillo'};
       : point(request['destination'], (request['destination_name'] ?? 'Punto final').toString());
   return (start: start, end: (dest != null && !same(dest, start)) ? dest : lastStop);
 }
+
+/// Enlace a Google Maps de una alternativa completa: del inicio ([start]) al fin ([end]) pasando por
+/// sus paradas ([route]). El inicio y el fin (ver [optionEndpointsOf]) solo se agregan si son un
+/// punto aparte de la primera y la última parada. Hasta el 8-dic-2026 el enlace iba de la primera a
+/// la última parada: en una ruta abierta no llegaba al punto final y con una sola parada no daba ruta.
+/// Vacío si no hay paradas.
+String optionGoogleMapsUrl({
+  required List<dynamic> route,
+  Map<String, dynamic>? start,
+  Map<String, dynamic>? end,
+  required String travelMode,
+}) {
+  (double, double)? at(Object? raw) {
+    if (raw is! Map) return null;
+    final lat = raw['lat'] ?? raw['latitude'], lng = raw['lng'] ?? raw['longitude'];
+    return lat is num && lng is num ? (lat.toDouble(), lng.toDouble()) : null;
+  }
+
+  final stops = <(String, (double, double)?)>[];
+  for (int i = 0; i < route.length; i++) {
+    final s = route[i];
+    if (s is! Map) continue;
+    stops.add(((s['name'] ?? 'Parada ${i + 1}').toString(), at(s) ?? at(s['location']) ?? at(s['coords']) ?? at(s['coordinates'])));
+  }
+  if (stops.isEmpty) return '';
+  String q((String, (double, double)?) p) =>
+      p.$2 != null ? '${p.$2!.$1},${p.$2!.$2}' : Uri.encodeComponent('${p.$1}, CDMX');
+  bool apart((double, double)? e, (double, double)? stop) =>
+      e != null && (stop == null || metersBetween(e.$1, e.$2, stop.$1, stop.$2) >= kSameEndpointMeters);
+
+  final s = at(start), e = at(end);
+  final points = [
+    if (apart(s, stops.first.$2)) ('Inicio', s),
+    ...stops,
+    if (apart(e, stops.last.$2)) ('Fin', e),
+  ];
+  // Una sola parada sin inicio ni fin aparte: Google parte de donde esté la persona.
+  if (points.length == 1) {
+    return 'https://www.google.com/maps/dir/?api=1&destination=${q(points.first)}&travelmode=$travelMode';
+  }
+  final waypoints = points.length > 2 ? points.sublist(1, points.length - 1).map(q).join('|') : '';
+  return 'https://www.google.com/maps/dir/?api=1&origin=${q(points.first)}'
+      '&destination=${q(points.last)}${waypoints.isNotEmpty ? '&waypoints=$waypoints' : ''}'
+      '&travelmode=$travelMode';
+}
