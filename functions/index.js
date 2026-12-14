@@ -349,9 +349,11 @@ exports.itineraryJobAlert = onDocumentWritten(
   }
 );
 
-// Cada 5 minutos: avisos de «hora de salir» del modo viaje y avisos en espera que ya tocan.
+// Cada 15 minutos (era cada 5 hasta el 14-dic-2026, para bajar el costo): avisos de «hora de salir»
+// del modo viaje y avisos en espera que ya tocan. El de «es hora» tiene 20 min de ventana y siempre
+// llega; el de «ya casi» (10 min antes) puede no alcanzar a salir.
 exports.pushTick = onSchedule(
-  { schedule: 'every 5 minutes', region: 'us-central1', memory: '256MiB', timeoutSeconds: 120, maxInstances: 1, retryCount: 0 },
+  { schedule: 'every 15 minutes', region: 'us-central1', memory: '256MiB', timeoutSeconds: 120, maxInstances: 1, retryCount: 0 },
   async () => {
     const db = admin.firestore();
     const now = new Date();
@@ -412,8 +414,10 @@ exports.placeFeedbackEmail = onDocumentCreated(
 
 // Mantenimiento: al empezar (manual o por ventana) se cierran las sesiones de todos menos el
 // superusuario, una vez por activación (sessionsRevokedAt). Ver functions/maintenance.js.
+// Cada 15 minutos (era cada minuto hasta el 14-dic-2026, para bajar el costo): las sesiones se
+// cierran a más tardar 15 minutos después de empezar el mantenimiento.
 exports.maintenanceTick = onSchedule(
-  { schedule: 'every 1 minutes', region: 'us-central1', memory: '256MiB', timeoutSeconds: 300, maxInstances: 1, retryCount: 0 },
+  { schedule: 'every 15 minutes', region: 'us-central1', memory: '256MiB', timeoutSeconds: 300, maxInstances: 1, retryCount: 0 },
   async () => {
     const ref = admin.firestore().collection('app_config').doc('maintenance');
     const snap = await ref.get();
